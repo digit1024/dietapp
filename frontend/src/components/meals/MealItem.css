@@ -1,0 +1,87 @@
+.meal-item {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 20px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 20px;
+  align-items: center;
+  transition: transform 0.2s;
+}
+
+.meal-item:hover {
+  transform: translateX(5px);
+}
+
+.meal-type-badge {
+  font-size: 2rem;
+}
+
+.meal-info {
+  flex: 1;
+}
+
+.meal-name {
+  font-size: 1.2rem;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.meal-macros {
+  display: flex;
+  gap: 15px;
+  color: var(--text-light);
+  font-size: 0.9rem;
+  flex-wrap: wrap;
+}
+
+.meal-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.btn-edit,
+.btn-delete {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  transition: all 0.2s;
+  font-weight: 500;
+}
+
+.btn-edit {
+  background: var(--secondary);
+  color: white;
+}
+
+.btn-edit:hover {
+  background: #1976D2;
+  transform: translateY(-2px);
+}
+
+.btn-delete {
+  background: var(--danger);
+  color: white;
+}
+
+.btn-delete:hover {
+  background: #d32f2f;
+  transform: translateY(-2px);
+}
+
+@media (max-width: 768px) {
+  .meal-item {
+    grid-template-columns: auto 1fr;
+  }
+
+  .meal-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .meal-macros {
+    font-size: 0.85rem;
+  }
+}
