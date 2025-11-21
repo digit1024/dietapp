@@ -1,20 +1,35 @@
 .meal-item {
-  background: var(--bg);
-  border-radius: 12px;
-  padding: 20px;
+  padding: 16px 20px;
+  border-radius: var(--radius-large);
   display: grid;
   grid-template-columns: auto 1fr auto;
-  gap: 20px;
+  gap: 16px;
   align-items: center;
-  transition: transform 0.2s;
+  transition: all var(--transition-fast);
+  
+  /* Fluent 2 Acrylic - Semi-transparent with blur */
+  background: rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(30px) saturate(120%);
+  -webkit-backdrop-filter: blur(30px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow: var(--shadow-2);
 }
 
 .meal-item:hover {
-  transform: translateX(5px);
+  background: rgba(255, 255, 255, 0.75);
+  box-shadow: var(--shadow-8);
+  border-color: rgba(255, 255, 255, 0.6);
+  transform: translateX(4px) translateY(-2px);
 }
 
 .meal-type-badge {
   font-size: 2rem;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.1));
+  transition: transform var(--transition-normal);
+}
+
+.meal-item:hover .meal-type-badge {
+  transform: scale(1.1);
 }
 
 .meal-info {
@@ -22,58 +37,74 @@
 }
 
 .meal-name {
-  font-size: 1.2rem;
+  font-size: 1.125rem;
   font-weight: 600;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
 .meal-macros {
   display: flex;
-  gap: 15px;
-  color: var(--text-light);
-  font-size: 0.9rem;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
   flex-wrap: wrap;
 }
 
 .meal-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
 }
 
 .btn-edit,
 .btn-delete {
   padding: 8px 16px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   cursor: pointer;
-  font-size: 0.9rem;
-  transition: all 0.2s;
-  font-weight: 500;
+  font-size: 0.875rem;
+  transition: all var(--transition-fast);
+  font-weight: 600;
+  box-shadow: var(--shadow-2);
+  color: white;
 }
 
 .btn-edit {
   background: var(--secondary);
-  color: white;
 }
 
 .btn-edit:hover {
-  background: #1976D2;
+  background: #00A0AA;
+  box-shadow: var(--shadow-4);
   transform: translateY(-2px);
+}
+
+.btn-edit:active {
+  transform: translateY(0);
+  box-shadow: var(--shadow-2);
 }
 
 .btn-delete {
   background: var(--danger);
-  color: white;
 }
 
 .btn-delete:hover {
-  background: #d32f2f;
+  background: #B92B2F;
+  box-shadow: var(--shadow-4);
   transform: translateY(-2px);
+}
+
+.btn-delete:active {
+  transform: translateY(0);
+  box-shadow: var(--shadow-2);
 }
 
 @media (max-width: 768px) {
   .meal-item {
     grid-template-columns: auto 1fr;
+    padding: 16px;
   }
 
   .meal-actions {
@@ -83,5 +114,6 @@
 
   .meal-macros {
     font-size: 0.85rem;
+    gap: 10px;
   }
 }
