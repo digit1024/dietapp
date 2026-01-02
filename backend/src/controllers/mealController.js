@@ -1,6 +1,12 @@
 import MealService from '../services/MealService.js';
 import { HTTP_STATUS } from '../config/constants.js';
 import { validateMealData } from '../utils/validators.js';
+import {
+  parsePaginationParams,
+  getOffsetPaginationMeta,
+  getCursorPaginationMeta,
+  shouldPaginate
+} from '../utils/pagination.js';
 
 /**
  * Meal Controller
@@ -8,16 +14,83 @@ import { validateMealData } from '../utils/validators.js';
  */
 
 /**
- * Get all meals
+ * Get all meals with optional filtering and pagination
+ * Supports both offset-based (page/limit) and cursor-based (after/limit) pagination
  */
 export const getAllMeals = async (req, res) => {
   try {
-    const meals = await MealService.getAllMeals();
-    res.status(HTTP_STATUS.OK).json({
+    const { date } = req.query;
+    const paginationParams = parsePaginationParams(req.query);
+    
+    // Handle "today" special value
+    let normalizedDate = date;
+    if (date === 'today') {
+      normalizedDate = new Date().toISOString().split('T')[0];
+    }
+
+    // Determine if pagination should be applied
+    const usePagination = shouldPaginate(normalizedDate, paginationParams);
+
+    let meals;
+    let pagination = null;
+    let total = null;
+
+    if (usePagination) {
+      // Get total count for offset-based pagination
+      if (paginationParams.page) {
+        total = await MealService.countMeals({ date: normalizedDate || null });
+      }
+
+      // Get paginated meals
+      meals = await MealService.getAllMeals({
+        date: normalizedDate || null,
+        pagination: paginationParams
+      });
+
+      // Build pagination metadata
+      if (paginationParams.page) {
+        // Offset-based pagination
+        pagination = getOffsetPaginationMeta(
+          paginationParams.page,
+          paginationParams.limit,
+          total
+        );
+      } else if (paginationParams.after !== null) {
+        // Cursor-based pagination
+        const lastId = meals.length > 0 ? meals[meals.length - 1].id : null;
+        pagination = getCursorPaginationMeta(
+          paginationParams.limit,
+          meals.length,
+          lastId
+        );
+      } else {
+        // Default pagination (limit only, no page or after)
+        // This is a simple limit-based response
+        total = await MealService.countMeals({ date: normalizedDate || null });
+        pagination = {
+          limit: paginationParams.limit,
+          total,
+          hasNext: meals.length === paginationParams.limit && meals.length < total
+        };
+      }
+    } else {
+      // No pagination - return all meals for the date
+      meals = await MealService.getAllMeals({
+        date: normalizedDate || null
+      });
+    }
+
+    const response = {
       success: true,
       count: meals.length,
       data: meals
-    });
+    };
+
+    if (pagination) {
+      response.pagination = pagination;
+    }
+
+    res.status(HTTP_STATUS.OK).json(response);
   } catch (error) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
       success: false,

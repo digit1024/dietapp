@@ -11,8 +11,33 @@ class MealService {
     return 'other';                                    // 9 PM - 5:59 AM
   }
 
-  async getAllMeals() {
-    return await MealRepository.findAll();
+  async getAllMeals(options = {}) {
+    const { date, pagination } = options;
+    
+    // If date is specified and no pagination requested, return all meals for that date
+    if (date && !pagination) {
+      return await this.getMealsByDate(date);
+    }
+
+    // Apply pagination
+    const repositoryOptions = {
+      date: date || null,
+      ...(pagination?.offset !== undefined && { offset: pagination.offset }),
+      ...(pagination?.limit && { limit: pagination.limit }),
+      ...(pagination?.after && { after: pagination.after })
+    };
+
+    const meals = await MealRepository.findAll(repositoryOptions);
+    
+    return meals.map(meal => ({
+      ...meal.toJSON(),
+      mealType: this.getMealTypeByTime(meal.time)
+    }));
+  }
+
+  async countMeals(options = {}) {
+    const { date } = options;
+    return await MealRepository.count({ date: date || null });
   }
 
   async getMealById(id) {

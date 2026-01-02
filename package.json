@@ -7,7 +7,9 @@
     "test:all": "cd backend && npm test && cd ../frontend && npm test -- --run",
     "backend": "cd backend && npm run dev",
     "frontend": "cd frontend && npm run dev",
-    "build:frontend": "cd frontend && npm run build"
+    "build:frontend": "cd frontend && npm run build",
+    "start:production": "./start-production.sh",
+    "start:prod": "./start-production.sh"
   },
   "keywords": ["diet", "tracker", "express", "react", "full-stack"],
   "author": "",

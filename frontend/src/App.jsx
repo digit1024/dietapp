@@ -5,6 +5,7 @@ import SummaryCards from './components/summary/SummaryCards';
 import MealForm from './components/meals/MealForm';
 import MealList from './components/meals/MealList';
 import EditMealModal from './components/meals/EditMealModal';
+import CaloriesChart from './components/charts/CaloriesChart';
 import { useMeals } from './hooks/useMeals';
 import { getToday } from './utils/dateUtils';
 import './App.css';
@@ -58,6 +59,8 @@ function App() {
           <DateSelector selectedDate={selectedDate} onDateChange={setSelectedDate} />
           <SummaryCards summary={summary} />
         </section>
+
+        <CaloriesChart goalCalories={2500} />
 
         {error && (
           <div className="error-message">

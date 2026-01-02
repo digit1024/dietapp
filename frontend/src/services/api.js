@@ -3,7 +3,9 @@
  * Handles all HTTP requests to the backend
  */
 
-const API_BASE = 'http://localhost:5000/api/v1';
+// Use environment variable or default to relative path for production
+// In production, the frontend is served from the same origin as the backend
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 /**
  * Generic fetch wrapper with error handling
@@ -37,11 +39,32 @@ const fetchWithErrorHandling = async (url, options = {}) => {
 };
 
 /**
- * Get all meals
+ * Get all meals with optional filtering and pagination
+ * @param {Object} options - Query options
+ * @param {string} options.date - Filter by date (YYYY-MM-DD or 'today')
+ * @param {number} options.page - Page number for offset-based pagination
+ * @param {number} options.limit - Number of items per page (default: 20, max: 100)
+ * @param {number} options.after - Cursor ID for cursor-based pagination
+ * @returns {Promise<Object>} Response with data and optional pagination metadata
  */
-export const getAllMeals = async () => {
-  const response = await fetchWithErrorHandling(`${API_BASE}/meals`);
-  return response.data;
+export const getAllMeals = async (options = {}) => {
+  const { date, page, limit, after } = options;
+  const params = new URLSearchParams();
+  
+  if (date) params.append('date', date);
+  if (page) params.append('page', page.toString());
+  if (limit) params.append('limit', limit.toString());
+  if (after) params.append('after', after.toString());
+  
+  const queryString = params.toString();
+  const url = `${API_BASE}/meals${queryString ? `?${queryString}` : ''}`;
+  const response = await fetchWithErrorHandling(url);
+  
+  return {
+    meals: response.data || [],
+    count: response.count || 0,
+    pagination: response.pagination || null
+  };
 };
 
 /**

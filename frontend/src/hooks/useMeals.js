@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getAllMeals, createMeal as apiCreateMeal, updateMeal as apiUpdateMeal, deleteMeal as apiDeleteMeal, getDailySummary, convertToBackendFormat, convertToFrontendFormat } from '../services/api';
+import { createMeal as apiCreateMeal, updateMeal as apiUpdateMeal, deleteMeal as apiDeleteMeal, getDailySummary, convertToBackendFormat, convertToFrontendFormat } from '../services/api';
 
 /**
  * Custom hook for managing meals data
@@ -24,9 +24,15 @@ export const useMeals = (selectedDate) => {
       // Convert backend meals to frontend format
       const frontendMeals = summaryData.meals ? summaryData.meals.map(convertToFrontendFormat) : [];
 
-      // Update summary with converted meals
+      // Update summary with converted meals and convert totalFat to totalFats
+      const { totalFat, ...restSummary } = summaryData;
+      // Ensure totalFats is always a valid number (handle undefined, null, or NaN)
+      const totalFatsValue = (totalFat !== undefined && totalFat !== null && !isNaN(totalFat)) 
+        ? Number(totalFat) 
+        : 0;
       const frontendSummary = {
-        ...summaryData,
+        ...restSummary,
+        totalFats: totalFatsValue, // Convert totalFat to totalFats for frontend
         meals: frontendMeals
       };
 

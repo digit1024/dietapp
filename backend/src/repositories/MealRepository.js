@@ -1,8 +1,41 @@
 import Meal from '../models/Meal.js';
+import { Op } from 'sequelize';
 
 class MealRepository {
-  async findAll() {
-    return await Meal.findAll();
+  async findAll(options = {}) {
+    const { offset, limit, after, date } = options;
+    const where = {};
+    const order = [['date', 'DESC'], ['time', 'ASC']];
+
+    // Date filter
+    if (date) {
+      where.date = date;
+    }
+
+    // Cursor-based pagination
+    if (after) {
+      where.id = { [Op.gt]: after };
+    }
+
+    const queryOptions = {
+      where,
+      order,
+      ...(limit && { limit }),
+      ...(offset !== undefined && { offset })
+    };
+
+    return await Meal.findAll(queryOptions);
+  }
+
+  async count(options = {}) {
+    const { date } = options;
+    const where = {};
+
+    if (date) {
+      where.date = date;
+    }
+
+    return await Meal.count({ where });
   }
 
   async findById(id) {
