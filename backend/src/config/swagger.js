@@ -39,6 +39,10 @@ const options = {
       {
         name: 'Health',
         description: 'Health check endpoints'
+      },
+      {
+        name: 'Foods',
+        description: 'Food search and details endpoints'
       }
     ],
     components: {
@@ -364,6 +368,162 @@ const options = {
               nullable: true,
               description: 'ID of the last item in current page (use as "after" parameter for next page)',
               example: 123
+            }
+          }
+        },
+        Pagination: {
+          type: 'object',
+          description: 'Pagination metadata (offset-based)',
+          properties: {
+            page: {
+              type: 'integer',
+              description: 'Current page number',
+              example: 1
+            },
+            limit: {
+              type: 'integer',
+              description: 'Number of items per page',
+              example: 20
+            },
+            total: {
+              type: 'integer',
+              description: 'Total number of items',
+              example: 150
+            },
+            totalPages: {
+              type: 'integer',
+              description: 'Total number of pages',
+              example: 8
+            },
+            hasNext: {
+              type: 'boolean',
+              description: 'Whether there is a next page',
+              example: true
+            },
+            hasPrev: {
+              type: 'boolean',
+              description: 'Whether there is a previous page',
+              example: false
+            }
+          }
+        },
+        Food: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'integer',
+              description: 'Internal database ID',
+              example: 1
+            },
+            fdcId: {
+              type: 'integer',
+              description: 'Food Data Central ID',
+              example: 321358
+            },
+            ndbNumber: {
+              type: 'integer',
+              nullable: true,
+              description: 'NDB number',
+              example: 16158
+            },
+            description: {
+              type: 'string',
+              description: 'Food name/description',
+              example: 'Hummus, commercial'
+            },
+            foodClass: {
+              type: 'string',
+              nullable: true,
+              description: 'Food class',
+              example: 'FinalFood'
+            },
+            foodCategory: {
+              type: 'string',
+              nullable: true,
+              description: 'Food category',
+              example: 'Legumes and Legume Products'
+            },
+            scientificName: {
+              type: 'string',
+              nullable: true,
+              description: 'Scientific name',
+              example: null
+            },
+            calories: {
+              type: 'number',
+              nullable: true,
+              format: 'float',
+              description: 'Calories per 100g',
+              example: 166.0
+            },
+            protein: {
+              type: 'number',
+              nullable: true,
+              format: 'float',
+              description: 'Protein (g) per 100g',
+              example: 7.9
+            },
+            carbs: {
+              type: 'number',
+              nullable: true,
+              format: 'float',
+              description: 'Carbohydrates (g) per 100g',
+              example: 14.3
+            },
+            fat: {
+              type: 'number',
+              nullable: true,
+              format: 'float',
+              description: 'Fat (g) per 100g',
+              example: 9.6
+            },
+            foodPortions: {
+              type: 'array',
+              description: 'Array of portion sizes',
+              items: {
+                type: 'object',
+                properties: {
+                  value: {
+                    type: 'number',
+                    example: 2.0
+                  },
+                  measureUnit: {
+                    type: 'object',
+                    properties: {
+                      name: {
+                        type: 'string',
+                        example: 'tablespoon'
+                      },
+                      abbreviation: {
+                        type: 'string',
+                        example: 'tbsp'
+                      }
+                    }
+                  },
+                  gramWeight: {
+                    type: 'number',
+                    example: 33.9
+                  }
+                }
+              }
+            },
+            allNutrients: {
+              type: 'array',
+              description: 'Complete array of all nutrients (only included when includeNutrients=true)',
+              items: {
+                type: 'object'
+              }
+            },
+            dataType: {
+              type: 'string',
+              description: 'Data type',
+              example: 'Foundation'
+            },
+            publicationDate: {
+              type: 'string',
+              nullable: true,
+              description: 'Publication date',
+              example: '4/1/2019'
             }
           }
         }

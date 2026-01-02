@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { API_PREFIX, NODE_ENV } from './config/constants.js';
 import mealRoutes from './routes/mealRoutes.js';
+import foodRoutes from './routes/foodRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/logger.js';
 import swaggerSpec from './config/swagger.js';
@@ -77,6 +78,7 @@ app.get('/api-docs.json', (req, res) => {
 
 // API routes
 app.use(`${API_PREFIX}/meals`, mealRoutes);
+app.use(`${API_PREFIX}/foods`, foodRoutes);
 
 // Serve static files from frontend build in production
 if (NODE_ENV === 'production') {
