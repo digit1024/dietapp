@@ -3,9 +3,50 @@
  * Handles all HTTP requests to the backend
  */
 
+import { getApiKey } from '../auth/session.js';
+
 // Use environment variable or default to relative path for production
 // In production, the frontend is served from the same origin as the backend
-const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+export const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+
+export class ApiAuthError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.name = 'ApiAuthError';
+    this.code = code;
+  }
+}
+
+function buildAuthHeaders(extra = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...extra,
+  };
+  const key = getApiKey();
+  if (key) {
+    headers.Authorization = `ApiKey ${key}`;
+  }
+  return headers;
+}
+
+/**
+ * Check whether the server requires an API key.
+ * Uses VITE_API_KEY_REQUIRED when set; otherwise probes GET /meals?limit=1.
+ */
+export async function probeAuthRequired() {
+  const envFlag = import.meta.env.VITE_API_KEY_REQUIRED;
+  if (envFlag === 'true' || envFlag === '1') return true;
+  if (envFlag === 'false' || envFlag === '0') return false;
+
+  try {
+    const response = await fetch(`${API_BASE}/meals?limit=1`, {
+      headers: { 'Content-Type': 'application/json' },
+    });
+    return response.status === 401;
+  } catch {
+    return true;
+  }
+}
 
 /**
  * Generic fetch wrapper with error handling
@@ -13,11 +54,8 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 const fetchWithErrorHandling = async (url, options = {}) => {
   try {
     const response = await fetch(url, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...options.headers,
-      },
       ...options,
+      headers: buildAuthHeaders(options.headers),
     });
 
     // Handle 204 No Content
@@ -27,12 +65,22 @@ const fetchWithErrorHandling = async (url, options = {}) => {
 
     const data = await response.json();
 
+    if (response.status === 401) {
+      throw new ApiAuthError(
+        data.error || 'Invalid or missing API key',
+        data.code || 'UNAUTHORIZED',
+      );
+    }
+
     if (!response.ok) {
       throw new Error(data.error || 'Request failed');
     }
 
     return data;
   } catch (error) {
+    if (error instanceof ApiAuthError) {
+      throw error;
+    }
     console.error('API Error:', error);
     throw error;
   }
@@ -40,30 +88,24 @@ const fetchWithErrorHandling = async (url, options = {}) => {
 
 /**
  * Get all meals with optional filtering and pagination
- * @param {Object} options - Query options
- * @param {string} options.date - Filter by date (YYYY-MM-DD or 'today')
- * @param {number} options.page - Page number for offset-based pagination
- * @param {number} options.limit - Number of items per page (default: 20, max: 100)
- * @param {number} options.after - Cursor ID for cursor-based pagination
- * @returns {Promise<Object>} Response with data and optional pagination metadata
  */
 export const getAllMeals = async (options = {}) => {
   const { date, page, limit, after } = options;
   const params = new URLSearchParams();
-  
+
   if (date) params.append('date', date);
   if (page) params.append('page', page.toString());
   if (limit) params.append('limit', limit.toString());
   if (after) params.append('after', after.toString());
-  
+
   const queryString = params.toString();
   const url = `${API_BASE}/meals${queryString ? `?${queryString}` : ''}`;
   const response = await fetchWithErrorHandling(url);
-  
+
   return {
     meals: response.data || [],
     count: response.count || 0,
-    pagination: response.pagination || null
+    pagination: response.pagination || null,
   };
 };
 
@@ -122,15 +164,15 @@ export const convertToBackendFormat = (frontendMeal) => {
     mealName: frontendMeal.name,
     date: frontendMeal.date,
     time: getTimeForMealType(frontendMeal.mealType),
-    quantity: 1, // Default quantity
-    unit: 'serving', // Default unit
+    quantity: 1,
+    unit: 'serving',
     calories: frontendMeal.calories,
     protein: frontendMeal.protein || 0,
     carbs: frontendMeal.carbs || 0,
     fat: frontendMeal.fats || 0,
-    fiber: 0, // Default
-    sugar: 0, // Default
-    notes: '' // Default
+    fiber: 0,
+    sugar: 0,
+    notes: '',
   };
 };
 
@@ -150,29 +192,23 @@ export const convertToFrontendFormat = (backendMeal) => {
     time: backendMeal.time,
     quantity: backendMeal.quantity,
     unit: backendMeal.unit,
-    createdAt: backendMeal.createdAt
+    createdAt: backendMeal.createdAt,
   };
 };
 
-/**
- * Get time based on meal type
- */
 const getTimeForMealType = (mealType) => {
   const times = {
     breakfast: '09:00',
     lunch: '14:00',
     dinner: '19:00',
     snack: '16:00',
-    other: '20:00'
+    other: '20:00',
   };
   return times[mealType] || '12:00';
 };
 
-/**
- * Get meal type based on time
- */
 const getMealTypeFromTime = (time) => {
-  const hour = parseInt(time.split(':')[0]);
+  const hour = parseInt(time.split(':')[0], 10);
 
   if (hour >= 6 && hour < 11) return 'breakfast';
   if (hour >= 11 && hour < 14) return 'lunch';

@@ -8,7 +8,9 @@ Modern React application built with Vite, featuring component-based architecture
 
 ```
 src/
+├── auth/                # API key crypto, storage, AuthContext
 ├── components/
+│   ├── auth/            # SetupScreen, UnlockScreen
 │   ├── layout/          # Layout components
 │   │   ├── Header
 │   │   └── DateSelector
@@ -308,6 +310,45 @@ npm run test:ui
 }
 ```
 
+## API key authentication
+
+When the backend has `API_KEY_REQUIRED=true`, the app requires an API key before showing the diary.
+
+### First-time setup
+
+1. Issue a key on the server: `npm run auth:issue-key -- --label "Browser"`
+2. Open the web app and enter the API key plus an **encryption password** (min 8 characters).
+3. The key is encrypted and saved in `localStorage`. The password is never stored.
+
+### Returning visits
+
+- If credentials exist but the tab has no active session, enter your password to unlock.
+- The decrypted key stays in `sessionStorage` until you close the tab or click **Lock** (encrypted blob remains in `localStorage`).
+
+### Dev mode
+
+If the server allows unauthenticated access (`API_KEY_REQUIRED=false`), setup offers **Continue without API key**. This is for local development only.
+
+### Header actions
+
+| Action | Effect |
+|--------|--------|
+| **Lock** | Clears session key; shows unlock screen |
+| **Remove key** | Deletes encrypted credentials; shows setup |
+
+### Security notes
+
+- Encrypted `localStorage` deters casual inspection; `sessionStorage` holds the plaintext key while the tab is open.
+- No password recovery — forgot password requires a new server key and setup again.
+- XSS while unlocked can access the API as you.
+
+### Environment variables
+
+| Variable | Purpose |
+|----------|---------|
+| `VITE_API_BASE_URL` | API base (default `/api/v1`) |
+| `VITE_API_KEY_REQUIRED` | Optional `true`/`false` to skip server probe in tests |
+
 ## ⚙️ Configuration
 
 ### Vite Config (`vite.config.js`)
@@ -395,12 +436,10 @@ DEBUG=vite:* npm run dev
 - `@testing-library/jest-dom` - DOM matchers
 - `@testing-library/user-event` - User interaction simulation
 
-## 🔄 State Management
+## State management
 
-Currently using React hooks and component state. For larger apps, consider:
-- Context API
-- Zustand
-- Redux Toolkit
+- **Auth:** `AuthContext` gates the app (setup / unlock / diary).
+- **Data:** React hooks (`useMeals`, `useHistoricalCalories`) and component state.
 
 ## 📚 Resources
 

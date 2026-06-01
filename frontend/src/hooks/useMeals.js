@@ -1,14 +1,32 @@
 import { useState, useEffect } from 'react';
-import { createMeal as apiCreateMeal, updateMeal as apiUpdateMeal, deleteMeal as apiDeleteMeal, getDailySummary, convertToBackendFormat, convertToFrontendFormat } from '../services/api';
+import {
+  createMeal as apiCreateMeal,
+  updateMeal as apiUpdateMeal,
+  deleteMeal as apiDeleteMeal,
+  getDailySummary,
+  convertToBackendFormat,
+  convertToFrontendFormat,
+  ApiAuthError,
+} from '../services/api';
+import { useAuth } from '../auth/useAuth.js';
 
 /**
  * Custom hook for managing meals data
  */
 export const useMeals = (selectedDate) => {
+  const { handleAuthFailure } = useAuth();
   const [meals, setMeals] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const handleApiError = (err) => {
+    if (err instanceof ApiAuthError) {
+      handleAuthFailure(err.message);
+      return 'API key invalid or revoked. Unlock again or set up a new key.';
+    }
+    return err.message;
+  };
 
   // Fetch data when date changes
   useEffect(() => {
@@ -39,7 +57,7 @@ export const useMeals = (selectedDate) => {
       setSummary(frontendSummary);
       setMeals(frontendMeals);
     } catch (err) {
-      setError(err.message);
+      setError(handleApiError(err));
       console.error('Error fetching meals:', err);
     } finally {
       setLoading(false);
@@ -54,7 +72,7 @@ export const useMeals = (selectedDate) => {
       await fetchData(); // Refresh data
       return convertToFrontendFormat(newMeal);
     } catch (err) {
-      setError(err.message);
+      setError(handleApiError(err));
       throw err;
     }
   };
@@ -67,7 +85,7 @@ export const useMeals = (selectedDate) => {
       await fetchData(); // Refresh data
       return convertToFrontendFormat(updated);
     } catch (err) {
-      setError(err.message);
+      setError(handleApiError(err));
       throw err;
     }
   };
@@ -77,7 +95,7 @@ export const useMeals = (selectedDate) => {
       await apiDeleteMeal(id);
       await fetchData(); // Refresh data
     } catch (err) {
-      setError(err.message);
+      setError(handleApiError(err));
       throw err;
     }
   };

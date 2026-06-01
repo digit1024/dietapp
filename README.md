@@ -180,6 +180,8 @@ npm run auth:issue-key -- --label "My Phone"
 Authorization: ApiKey dk_your_secret_here
 ```
 
+**Web UI:** The React frontend stores your API key encrypted in `localStorage` (PBKDF2 + AES-GCM). You choose a password to encrypt it; the password is never stored. While a tab is open, the decrypted key lives in `sessionStorage` until you close the tab or click **Lock**. See [`frontend/README.md`](frontend/README.md#api-key-authentication).
+
 ---
 
 ## API cheat sheet
