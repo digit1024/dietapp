@@ -7,9 +7,12 @@ import { fileURLToPath } from 'url';
 import { API_PREFIX, NODE_ENV } from './config/constants.js';
 import mealRoutes from './routes/mealRoutes.js';
 import foodRoutes from './routes/foodRoutes.js';
+import authRoutes from './routes/authRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/logger.js';
+import { apiKeyAuth } from './middleware/apiKeyAuth.js';
 import swaggerSpec from './config/swagger.js';
+import rateLimit from 'express-rate-limit';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,9 +79,27 @@ app.get('/api-docs.json', (req, res) => {
   res.send(swaggerSpec);
 });
 
-// API routes
-app.use(`${API_PREFIX}/meals`, mealRoutes);
-app.use(`${API_PREFIX}/foods`, foodRoutes);
+// Public auth routes (pairing)
+app.use(`${API_PREFIX}/auth`, authRoutes);
+
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'test' ? 10000 : 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(429).json({
+      success: false,
+      error: 'Too many requests',
+      code: 'RATE_LIMITED',
+    });
+  },
+});
+
+// Protected API routes
+app.use(`${API_PREFIX}`, apiLimiter);
+app.use(`${API_PREFIX}/meals`, apiKeyAuth, mealRoutes);
+app.use(`${API_PREFIX}/foods`, apiKeyAuth, foodRoutes);
 
 // Serve static files from frontend build in production
 if (NODE_ENV === 'production') {

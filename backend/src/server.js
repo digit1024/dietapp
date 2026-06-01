@@ -1,6 +1,10 @@
 import app from './app.js';
 import { PORT, NODE_ENV } from './config/constants.js';
 import sequelize from './config/database.js';
+import './models/Meal.js';
+import './models/Food.js';
+import './models/ApiKey.js';
+import './models/PairingCode.js';
 import https from 'https';
 import http from 'http';
 import fs from 'fs';

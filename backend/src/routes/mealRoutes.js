@@ -5,7 +5,8 @@ import {
   createMeal,
   updateMeal,
   deleteMeal,
-  getDailySummary
+  getDailySummary,
+  getWeeklySummary
 } from '../controllers/mealController.js';
 
 const router = express.Router();
@@ -150,6 +151,7 @@ router.get('/', getAllMeals);
  *       500:
  *         $ref: '#/components/responses/InternalServerError'
  */
+router.get('/summary/weekly', getWeeklySummary);
 router.get('/summary/:date', getDailySummary);
 
 /**

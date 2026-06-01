@@ -12,7 +12,10 @@
     "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "test:coverage": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
     "migrate:foods": "node src/migrations/createFoodsTable.js",
-    "import:foods": "node scripts/importFoodData.js"
+    "import:foods": "node scripts/importFoodData.js",
+    "auth:issue-key": "node scripts/issueApiKey.js",
+    "auth:revoke-key": "node scripts/revokeApiKey.js",
+    "auth:pairing-code": "node scripts/generatePairingCode.js"
   },
   "keywords": [
     "express",
@@ -26,6 +29,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.3.1",
     "express": "^4.18.2",
+    "express-rate-limit": "^7.5.1",
     "helmet": "^7.1.0",
     "joi": "^17.11.0",
     "morgan": "^1.10.0",

@@ -203,6 +203,27 @@ export const deleteMeal = async (req, res) => {
 };
 
 /**
+ * Get weekly summary
+ */
+export const getWeeklySummary = async (req, res) => {
+  try {
+    const end = req.query.end || new Date().toISOString().split('T')[0];
+    const days = req.query.days || 7;
+    const summary = await MealService.getWeeklySummary(end, days);
+
+    res.status(HTTP_STATUS.OK).json({
+      success: true,
+      data: summary,
+    });
+  } catch (error) {
+    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      error: error.message,
+    });
+  }
+};
+
+/**
  * Get daily summary
  */
 export const getDailySummary = async (req, res) => {

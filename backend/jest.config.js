@@ -1,5 +1,7 @@
 export default {
   testEnvironment: 'node',
+  setupFiles: ['<rootDir>/tests/helpers/envSetup.js'],
+  setupFilesAfterEnv: ['<rootDir>/tests/helpers/testSetup.js'],
   transform: {},
   moduleNameMapper: {
     '^(\\.{1,2}/.*)\\.js$': '$1',
