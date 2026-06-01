@@ -32,6 +32,15 @@ class ApiClient {
     return _parseResponse(response, parser);
   }
 
+  Future<T> putData<T>(
+    String path, {
+    Object? data,
+    T Function(dynamic json)? parser,
+  }) async {
+    final response = await _dio.put<Map<String, dynamic>>(path, data: data);
+    return _parseResponse(response, parser);
+  }
+
   Future<void> delete(String path) async {
     final response = await _dio.delete(path);
     if (response.statusCode == 204) return;

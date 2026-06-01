@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/env.dart';
+import '../../core/config/test_keys.dart';
 import '../../data/repositories/auth_repository.dart';
 
 class PairingScreen extends ConsumerStatefulWidget {
@@ -176,11 +177,13 @@ class _PairingScreenState extends ConsumerState<PairingScreen> {
             ],
             const SizedBox(height: 24),
             FilledButton.tonal(
+              key: TestKeys.pairingTestConnection,
               onPressed: _loading ? null : _testConnection,
               child: const Text('Test connection'),
             ),
             const SizedBox(height: 12),
             FilledButton(
+              key: TestKeys.pairingContinue,
               onPressed: _loading ? null : _continue,
               child: _loading
                   ? const SizedBox(

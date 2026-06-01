@@ -5,8 +5,12 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/api/api_exception.dart';
+import '../../core/config/test_keys.dart';
+import 'edit_meal_sheet.dart';
 import '../../data/repositories/goals_repository.dart';
 import '../../data/repositories/meal_repository.dart';
+import '../../domain/models/daily_summary.dart';
+import '../../domain/models/meal.dart';
 import 'today_provider.dart';
 import 'widgets/calorie_ring.dart';
 import 'widgets/macro_chips.dart';
@@ -41,6 +45,7 @@ class TodayScreen extends ConsumerWidget {
         title: const Text('Today'),
         actions: [
           IconButton(
+            key: TestKeys.todayPrevDay,
             icon: const Icon(Icons.chevron_left),
             onPressed: () {
               ref.read(selectedDateProvider.notifier).state =
@@ -62,6 +67,7 @@ class TodayScreen extends ConsumerWidget {
             },
           ),
           IconButton(
+            key: TestKeys.todayNextDay,
             icon: const Icon(Icons.chevron_right),
             onPressed: () {
               ref.read(selectedDateProvider.notifier).state =
@@ -116,6 +122,7 @@ class TodayScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 8),
               Text(
+                key: TestKeys.todayMealCount,
                 '${summary.mealCount} meals logged',
                 style: Theme.of(context).textTheme.labelLarge,
               ),
@@ -131,16 +138,21 @@ class TodayScreen extends ConsumerWidget {
   List<Widget> _mealSections(
     BuildContext context,
     WidgetRef ref,
-    dynamic summary,
+    DailySummary summary,
     String dateStr,
   ) {
     final grouped = summary.mealsByType();
     if (grouped.isEmpty) {
       return [
-        const Card(
+        Card(
           child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: Text('No meals logged yet')),
+            padding: const EdgeInsets.all(24),
+            child: Center(
+              child: Text(
+                'No meals logged yet',
+                key: TestKeys.todayEmpty,
+              ),
+            ),
           ),
         ),
       ];
@@ -149,7 +161,7 @@ class TodayScreen extends ConsumerWidget {
     return grouped.entries.map((entry) {
       final type = entry.key;
       final meals = entry.value;
-      final kcal = meals.fold<int>(0, (s, m) => s + m.calories);
+      final kcal = meals.fold<int>(0, (int s, Meal m) => s + m.calories);
       return Card(
         margin: const EdgeInsets.only(bottom: 8),
         child: ExpansionTile(
@@ -161,7 +173,7 @@ class TodayScreen extends ConsumerWidget {
           children: meals
               .map(
                 (meal) => Dismissible(
-                  key: ValueKey(meal.id),
+                  key: TestKeys.mealDismissible(meal.id),
                   direction: DismissDirection.endToStart,
                   background: Container(
                     color: Theme.of(context).colorScheme.error,
@@ -180,6 +192,7 @@ class TodayScreen extends ConsumerWidget {
                                 child: const Text('Cancel'),
                               ),
                               FilledButton(
+                                key: TestKeys.deleteConfirm,
                                 onPressed: () => Navigator.pop(ctx, true),
                                 child: const Text('Delete'),
                               ),
@@ -209,11 +222,18 @@ class TodayScreen extends ConsumerWidget {
                     }
                   },
                   child: ListTile(
+                    key: TestKeys.mealTile(meal.id),
                     title: Text(meal.mealName),
                     subtitle: Text(
                       '${meal.time} · ${meal.quantity} ${meal.unit}',
                     ),
                     trailing: Text('${meal.calories} kcal'),
+                    onTap: () => showEditMealSheet(
+                      context: context,
+                      ref: ref,
+                      meal: meal,
+                      dateStr: dateStr,
+                    ),
                   ),
                 ),
               )

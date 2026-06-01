@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class FoodSearchItem {
   FoodSearchItem({
     required this.id,
@@ -44,11 +46,24 @@ class FoodPortion {
   final String? modifier;
 
   factory FoodPortion.fromJson(Map<String, dynamic> json) {
+    final measureUnit = json['measureUnit'];
+    String? modifier;
+    if (measureUnit is Map<String, dynamic>) {
+      modifier = measureUnit['abbreviation'] as String? ??
+          measureUnit['name'] as String?;
+    } else if (measureUnit is String) {
+      modifier = measureUnit;
+    }
+    modifier ??= json['modifier'] as String?;
+    if (modifier != null && modifier.isEmpty) modifier = null;
+
     return FoodPortion(
       id: json['id'] as int?,
-      amount: (json['amount'] as num?)?.toDouble() ?? 1,
+      amount: (json['amount'] as num?)?.toDouble() ??
+          (json['value'] as num?)?.toDouble() ??
+          1,
       gramWeight: (json['gramWeight'] as num?)?.toDouble() ?? 100,
-      modifier: json['modifier'] as String?,
+      modifier: modifier,
     );
   }
 
@@ -80,8 +95,6 @@ class FoodDetail {
   final List<FoodPortion> portions;
 
   factory FoodDetail.fromJson(Map<String, dynamic> json) {
-    final portionsJson =
-        (json['portions'] ?? json['foodPortions']) as List<dynamic>? ?? [];
     return FoodDetail(
       id: json['id'] as int,
       description: json['description'] as String,
@@ -89,9 +102,25 @@ class FoodDetail {
       protein: (json['protein'] as num?)?.toDouble(),
       carbs: (json['carbs'] as num?)?.toDouble(),
       fat: (json['fat'] as num?)?.toDouble(),
-      portions: portionsJson
-          .map((e) => FoodPortion.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      portions: _parsePortions(json['portions'] ?? json['foodPortions']),
     );
+  }
+
+  static List<FoodPortion> _parsePortions(dynamic raw) {
+    if (raw == null) return [];
+
+    dynamic decoded = raw;
+    if (decoded is String) {
+      decoded = jsonDecode(decoded);
+      if (decoded is String) {
+        decoded = jsonDecode(decoded);
+      }
+    }
+    if (decoded is! List) return [];
+
+    return decoded
+        .whereType<Map>()
+        .map((e) => FoodPortion.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
   }
 }

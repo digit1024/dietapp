@@ -36,6 +36,14 @@ class MealRepository {
     );
   }
 
+  Future<Meal> updateMeal(int id, Map<String, dynamic> body) async {
+    return _client.putData(
+      '/api/v1/meals/$id',
+      data: body,
+      parser: (json) => Meal.fromJson(json as Map<String, dynamic>),
+    );
+  }
+
   Future<void> deleteMeal(int id) => _client.delete('/api/v1/meals/$id');
 }
 

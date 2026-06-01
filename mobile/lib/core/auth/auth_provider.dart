@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/env.dart';
-import 'auth_storage.dart';
+import 'auth_storage_base.dart';
 
 class AuthState {
   const AuthState({
@@ -14,7 +14,9 @@ class AuthState {
   final String baseUrl;
   final bool isLoading;
 
-  bool get isAuthenticated => apiKey != null && apiKey!.isNotEmpty;
+  /// Logged in when a server URL is configured (API key optional if backend allows).
+  bool get isAuthenticated =>
+      !isLoading && baseUrl.trim().isNotEmpty;
 
   AuthState copyWith({
     String? apiKey,
@@ -31,11 +33,14 @@ class AuthState {
 }
 
 class AuthNotifier extends StateNotifier<AuthState> {
-  AuthNotifier(this._storage) : super(const AuthState()) {
-    _load();
+  AuthNotifier(this._storage, {AuthState? initialState})
+      : super(initialState ?? const AuthState()) {
+    if (initialState == null) {
+      _load();
+    }
   }
 
-  final AuthStorage _storage;
+  final AuthStorageBase _storage;
 
   Future<void> _load() async {
     final key = await _storage.getApiKey();
@@ -70,7 +75,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 }
 
-final authStorageProvider = Provider<AuthStorage>((ref) {
+final authStorageProvider = Provider<AuthStorageBase>((ref) {
   throw UnimplementedError('Override authStorageProvider in main()');
 });
 

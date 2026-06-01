@@ -1,240 +1,151 @@
-# Backend API - Diet Tracker
+# Backend API — Diet Tracker
 
-Professional Express.js REST API with MVC architecture, comprehensive testing, and production-ready features.
+Express.js REST API with Sequelize, **SQLite** (`~/diet.db`), meal tracking, Food Data Central–style search (FTS5), and optional API key authentication.
 
-## 🏗️ Architecture
+## Quick start
 
-### MVC Pattern
+```bash
+npm install
+cp .env.example .env   # optional
+npm run dev            # http://0.0.0.0:5000 by default with HOST
+```
+
+Swagger: [http://localhost:5000/api-docs](http://localhost:5000/api-docs)
+
+## Architecture
 
 ```
 src/
-├── config/          # Application configuration
-├── controllers/     # Request handlers (Controller)
-├── models/          # Data models (Model)
-├── routes/          # Route definitions
-├── middleware/      # Custom middleware
-├── utils/           # Helper functions
-├── app.js           # Express app setup
-└── server.js        # Server entry point
+├── config/          # constants, database, swagger
+├── controllers/     # meal, food, auth
+├── models/          # Meal, Food, ApiKey, PairingCode
+├── repositories/    # data access
+├── services/        # business logic
+├── routes/          # mealRoutes, foodRoutes, authRoutes
+├── middleware/      # apiKeyAuth, errorHandler, logger
+├── utils/           # validators, apiKeyCrypto, pagination
+├── app.js
+└── server.js
 ```
 
-### Key Principles
+## Database
 
-- **Separation of Concerns** - Each layer has a single responsibility
-- **Dependency Injection** - Easy to test and modify
-- **Error Handling** - Centralized error handling middleware
-- **Validation** - Input validation before processing
-- **Logging** - Request/response logging
+- **SQLite** at `~/diet.db` (or `:memory:` when `NODE_ENV=test`)
+- Tables: `diet_diary` (meals), `foods`, `foods_fts`, `api_keys`, `pairing_codes`
+- Development: `sequelize.sync()` on startup
 
-## 🚀 Quick Start
+Food migration and import:
 
 ```bash
-# Install dependencies
-npm install
-
-# Development with auto-reload
-npm run dev
-
-# Production
-npm start
-
-# Run tests
-npm test
-
-# Run tests with coverage
-npm run test:coverage
+npm run migrate:foods
+npm run import:foods
 ```
 
-## 📁 File Structure
+Docs: [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md), [`FOOD_API_DESIGN.md`](FOOD_API_DESIGN.md)
 
-### Controllers (`src/controllers/`)
-Handle business logic and orchestrate model operations.
+## API routes
 
-Example: `mealController.js`
-- `getAllMeals` - Fetch all meals
-- `getMealById` - Fetch single meal
-- `createMeal` - Create new meal
-- `updateMeal` - Update existing meal
-- `deleteMeal` - Delete meal
-- `getDailySummary` - Get daily statistics
+| Method | Path | Notes |
+|--------|------|--------|
+| GET | `/health` | No auth |
+| POST | `/api/v1/auth/pair` | Exchange 6-digit code for API key |
+| GET/POST/PUT/DELETE | `/api/v1/meals` | Protected when `API_KEY_REQUIRED=true` |
+| GET | `/api/v1/meals/summary/:date` | Daily totals + meals |
+| GET | `/api/v1/meals/summary/weekly` | Query: `end`, `days` |
+| GET | `/api/v1/foods/search` | Query: `q`, pagination, calorie filters |
+| GET | `/api/v1/foods/:id` | Food detail + portions |
 
-### Models (`src/models/`)
-Define data structures and database operations.
+## Authentication
 
-Example: `Meal.js`
-- CRUD operations
-- Data validation
-- Business logic
+**Default: open API** (`API_KEY_REQUIRED=false`).
 
-### Routes (`src/routes/`)
-Define API endpoints and map to controllers.
+When `API_KEY_REQUIRED=true`:
 
-Example: `mealRoutes.js`
-```javascript
-GET    /api/v1/meals
-GET    /api/v1/meals/:id
-POST   /api/v1/meals
-PUT    /api/v1/meals/:id
-DELETE /api/v1/meals/:id
-GET    /api/v1/meals/summary/:date
-```
+- Header: `Authorization: ApiKey dk_…` or `X-API-Key: dk_…`
+- Invalid/missing key → `401` with `{ "code": "UNAUTHORIZED" }`
+- Keys stored as SHA-256 hash; prefix `dk_` for lookup
 
-### Middleware (`src/middleware/`)
-- `errorHandler.js` - Global error handling
-- `logger.js` - Request logging
-
-### Utils (`src/utils/`)
-- `validators.js` - Input validation functions
-
-## 🧪 Testing
-
-### Test Structure
-
-```
-tests/
-├── meal.test.js        # Meal API endpoint tests
-└── validators.test.js  # Validation function tests
-```
-
-### Running Tests
+CLI:
 
 ```bash
-# Run all tests
-npm test
-
-# Watch mode
-npm run test:watch
-
-# Coverage report
-npm run test:coverage
+npm run auth:issue-key -- --label "Device name"
+npm run auth:revoke-key -- --id 1
+npm run auth:pairing-code          # 5-minute 6-digit code for mobile
 ```
 
-### Test Coverage
+Optional: `ADMIN_BOOTSTRAP_KEY` in `.env` (full secret, not in DB).
 
-Current coverage targets:
-- Branches: 70%
-- Functions: 70%
-- Lines: 70%
-- Statements: 70%
+## Environment variables
 
-## 🔒 Security
-
-### Implemented Features
-
-- **Helmet** - Security headers
-- **CORS** - Cross-origin resource sharing
-- **Input Validation** - Prevent malicious data
-- **Error Sanitization** - No sensitive data in responses
-
-### Environment Variables
+See [`.env.example`](.env.example):
 
 ```env
 PORT=5000
 NODE_ENV=development
+HOST=0.0.0.0
+
+API_KEY_REQUIRED=false
+PAIRING_ENABLED=true
+
+# HTTPS_ENABLED=true
+# ADMIN_BOOTSTRAP_KEY=dk_...
 ```
 
-## 📊 API Response Format
+## Security features
 
-### Success Response
-```json
-{
-  "success": true,
-  "data": { ... }
-}
-```
+| Feature | Status |
+|---------|--------|
+| Helmet | On |
+| CORS | On |
+| Input validation | Meal + food query params |
+| API keys | Opt-in via env |
+| Rate limiting | `express-rate-limit` on `/api/v1` |
+| HTTPS | Opt-in via `HTTPS_ENABLED` + `certs/` |
 
-### Error Response
-```json
-{
-  "success": false,
-  "error": "Error message"
-}
-```
-
-## 🛠️ Development
-
-### Adding New Endpoints
-
-1. Create/update model in `src/models/`
-2. Create controller in `src/controllers/`
-3. Create route in `src/routes/`
-4. Add validation in `src/utils/validators.js`
-5. Write tests in `tests/`
-6. Update documentation
-
-### Code Style
-
-- Use ES6+ modules
-- Async/await for asynchronous operations
-- JSDoc comments for functions
-- Meaningful variable names
-- Keep functions small and focused
-
-## 🔄 Migration to Database
-
-Currently using in-memory storage. To migrate to a database:
-
-1. **Choose database** (MongoDB, PostgreSQL, etc.)
-2. **Install driver**
-   ```bash
-   npm install mongoose  # For MongoDB
-   # or
-   npm install pg        # For PostgreSQL
-   ```
-3. **Update models** in `src/models/`
-4. **Add connection** in `src/config/`
-5. **Update tests** with test database
-
-## 📝 Logging
-
-Using Morgan for HTTP request logging:
-- Development: 'dev' format (colored)
-- Production: 'combined' format (detailed)
-
-## 🐛 Debugging
+## Testing
 
 ```bash
-# Enable debug logging
-DEBUG=* npm run dev
-
-# Node inspector
-node --inspect src/server.js
+npm test
+npm run test:coverage
+npm run test:watch
 ```
 
-## 📈 Performance
+Uses in-memory SQLite (`NODE_ENV=test`).
 
-### Current Features
-- In-memory data store (fast but not persistent)
-- Efficient array operations
-- Minimal middleware stack
+## Production
 
-### Production Recommendations
-- Use database with indexes
-- Implement caching (Redis)
-- Add rate limiting
-- Enable compression
-- Use clustering for multi-core
+```bash
+NODE_ENV=production API_KEY_REQUIRED=true npm run start:prod
+```
 
-## 🔗 Dependencies
+Serves built frontend from `frontend/dist` when `NODE_ENV=production`.
 
-### Production
-- `express` - Web framework
-- `cors` - CORS middleware
-- `helmet` - Security middleware
-- `morgan` - HTTP logger
-- `dotenv` - Environment variables
+## Scripts
 
-### Development
-- `nodemon` - Auto-reload
-- `jest` - Testing framework
-- `supertest` - HTTP testing
+| Script | Description |
+|--------|-------------|
+| `npm run dev` | Nodemon |
+| `npm start` | Node |
+| `npm run migrate:foods` | Create foods + FTS tables |
+| `npm run import:foods` | Import FDC data |
+| `npm run auth:issue-key` | Create API key |
+| `npm run auth:revoke-key` | Revoke by id |
+| `npm run auth:pairing-code` | Generate pairing code |
 
-## 📚 Additional Resources
+## Response format
 
-- [Express.js Documentation](https://expressjs.com/)
-- [Jest Documentation](https://jestjs.io/)
-- [REST API Best Practices](https://restfulapi.net/)
+Success:
+
+```json
+{ "success": true, "data": { } }
+```
+
+Error:
+
+```json
+{ "success": false, "error": "message", "code": "OPTIONAL" }
+```
 
 ---
 
-Built with Node.js and Express.js
+MIT · See [root README](../README.md) for full project setup.

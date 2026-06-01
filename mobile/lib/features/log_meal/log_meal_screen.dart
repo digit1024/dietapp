@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/config/test_keys.dart';
 import '../../data/repositories/food_repository.dart';
 import '../../data/repositories/meal_repository.dart';
 import '../../domain/models/food.dart';
@@ -160,6 +161,7 @@ class _LogMealScreenState extends ConsumerState<LogMealScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           SearchBar(
+            key: TestKeys.logSearch,
             controller: _searchController,
             hintText: 'Search foods…',
             onChanged: _onSearchChanged,
@@ -175,15 +177,16 @@ class _LogMealScreenState extends ConsumerState<LogMealScreen> {
               padding: const EdgeInsets.all(8),
               child: Text(_searchError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ),
-          ..._results.map(
-            (item) => ListTile(
-              title: Text(item.description),
+          ..._results.asMap().entries.map(
+            (entry) => ListTile(
+              key: TestKeys.foodResult(entry.key),
+              title: Text(entry.value.description),
               subtitle: Text(
-                item.calories != null
-                    ? '${item.calories!.round()} kcal / 100g'
-                    : item.foodCategory ?? '',
+                entry.value.calories != null
+                    ? '${entry.value.calories!.round()} kcal / 100g'
+                    : entry.value.foodCategory ?? '',
               ),
-              onTap: () => _selectFood(item),
+              onTap: () => _selectFood(entry.value),
             ),
           ),
           if (_selected != null) ...[
@@ -233,6 +236,7 @@ class _LogMealScreenState extends ConsumerState<LogMealScreen> {
               ),
             const SizedBox(height: 16),
             FilledButton(
+              key: TestKeys.logSaveMeal,
               onPressed: _saving ? null : _save,
               child: _saving
                   ? const SizedBox(

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/config/test_keys.dart';
 import '../../data/repositories/goals_repository.dart';
 import 'trends_provider.dart';
 
@@ -17,6 +18,7 @@ class TrendsScreen extends ConsumerWidget {
     final end = ref.watch(weekEndDateProvider);
 
     return Scaffold(
+      key: TestKeys.weekScreen,
       appBar: AppBar(
         title: const Text('Week'),
         actions: [

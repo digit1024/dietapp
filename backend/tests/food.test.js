@@ -217,7 +217,36 @@ describe('Food API Endpoints', () => {
         expect(res.body.data).toHaveProperty('id');
         expect(res.body.data).toHaveProperty('description');
         expect(res.body.data).toHaveProperty('calories');
+        expect(Array.isArray(res.body.data.foodPortions)).toBe(true);
       }
+    });
+
+    it('should return foodPortions as array when stored double-encoded', async () => {
+      const food = await Food.create({
+        fdcId: 999001,
+        description: 'Double-encoded portions test',
+        calories: 100,
+        foodPortions: [],
+      });
+      await sequelize.query(
+        'UPDATE foods SET food_portions = ? WHERE id = ?',
+        {
+          replacements: [
+            JSON.stringify(JSON.stringify([
+              { id: 1, amount: 1, gramWeight: 100, modifier: 'cup' },
+            ])),
+            food.id,
+          ],
+        },
+      );
+      food.setDataValue('foodPortions', null);
+
+      const res = await request(app).get(`/api/v1/foods/${food.id}`);
+      expect(res.status).toBe(HTTP_STATUS.OK);
+      expect(Array.isArray(res.body.data.foodPortions)).toBe(true);
+      expect(res.body.data.foodPortions[0].gramWeight).toBe(100);
+
+      await food.destroy();
     });
 
     it('should return 404 for non-existent food', async () => {
