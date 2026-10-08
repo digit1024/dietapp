@@ -21,8 +21,11 @@ class SettingsScreen extends ConsumerWidget {
       body: ListView(
         children: [
           ListTile(
+            leading: const Icon(Icons.dns_outlined),
             title: const Text('Server URL'),
             subtitle: Text(auth.baseUrl),
+            trailing: const Icon(Icons.edit_outlined),
+            onTap: () => _editServerUrl(context, ref, auth.baseUrl),
           ),
           ListTile(
             title: const Text('API key'),
@@ -39,7 +42,7 @@ class SettingsScreen extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.link),
             title: const Text('Reconnect server'),
-            onTap: () => context.go('/onboarding'),
+            onTap: () => context.push('/onboarding?edit=1'),
           ),
           ListTile(
             leading: Icon(Icons.logout, color: Theme.of(context).colorScheme.error),
@@ -76,5 +79,46 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _editServerUrl(
+    BuildContext context,
+    WidgetRef ref,
+    String current,
+  ) async {
+    final controller = TextEditingController(text: current);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Server URL'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            hintText: 'http://10.0.2.2:5000',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    final url = result?.trim();
+    if (url == null || url.isEmpty) return;
+    await ref.read(authStateProvider.notifier).saveCredentials(baseUrl: url);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Server URL updated')),
+      );
+    }
   }
 }

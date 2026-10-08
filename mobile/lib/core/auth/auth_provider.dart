@@ -7,26 +7,31 @@ class AuthState {
   const AuthState({
     this.apiKey,
     this.baseUrl = kDefaultApiBaseUrl,
+    this.isConfigured = false,
     this.isLoading = true,
   });
 
   final String? apiKey;
   final String baseUrl;
+  final bool isConfigured;
   final bool isLoading;
 
-  /// Logged in when a server URL is configured (API key optional if backend allows).
+  /// Logged in once the user has configured a server (API key optional if the
+  /// backend allows anonymous access).
   bool get isAuthenticated =>
-      !isLoading && baseUrl.trim().isNotEmpty;
+      !isLoading && isConfigured && baseUrl.trim().isNotEmpty;
 
   AuthState copyWith({
     String? apiKey,
     String? baseUrl,
+    bool? isConfigured,
     bool? isLoading,
     bool clearApiKey = false,
   }) {
     return AuthState(
       apiKey: clearApiKey ? null : (apiKey ?? this.apiKey),
       baseUrl: baseUrl ?? this.baseUrl,
+      isConfigured: isConfigured ?? this.isConfigured,
       isLoading: isLoading ?? this.isLoading,
     );
   }
@@ -45,7 +50,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<void> _load() async {
     final key = await _storage.getApiKey();
     final baseUrl = _storage.getBaseUrl();
-    state = AuthState(apiKey: key, baseUrl: baseUrl, isLoading: false);
+    state = AuthState(
+      apiKey: key,
+      baseUrl: baseUrl,
+      isConfigured: _storage.isConfigured,
+      isLoading: false,
+    );
   }
 
   Future<void> saveCredentials({
@@ -60,6 +70,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = AuthState(
       apiKey: apiKey ?? state.apiKey,
       baseUrl: normalized,
+      isConfigured: true,
       isLoading: false,
     );
   }

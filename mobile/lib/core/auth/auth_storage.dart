@@ -36,6 +36,9 @@ class AuthStorage implements AuthStorageBase {
       _prefs.getString(_keyBaseUrl) ?? kDefaultApiBaseUrl;
 
   @override
+  bool get isConfigured => _prefs.containsKey(_keyBaseUrl);
+
+  @override
   Future<void> saveBaseUrl(String url) =>
       _prefs.setString(_keyBaseUrl, url);
 

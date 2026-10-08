@@ -21,8 +21,9 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       if (auth.isLoading) return null;
       final onOnboarding = state.matchedLocation == '/onboarding';
+      final editing = state.uri.queryParameters['edit'] == '1';
       if (!auth.isAuthenticated && !onOnboarding) return '/onboarding';
-      if (auth.isAuthenticated && onOnboarding) return '/today';
+      if (auth.isAuthenticated && onOnboarding && !editing) return '/today';
       return null;
     },
     routes: [

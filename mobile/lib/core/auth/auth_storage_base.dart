@@ -6,4 +6,8 @@ abstract class AuthStorageBase {
   String getBaseUrl();
   Future<void> saveBaseUrl(String url);
   Future<void> clearAll();
+
+  /// Whether the user has explicitly configured a server (survives the
+  /// dev-default fallback in [getBaseUrl]).
+  bool get isConfigured;
 }
