@@ -1,0 +1,48 @@
+name: Security Audit
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  osv-scan:
+    name: OSV vulnerability scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download osv-scanner
+        run: |
+          curl -sSfL -o osv-scanner \
+            https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64
+          chmod +x osv-scanner
+
+      - name: Scan lockfiles
+        id: scan
+        continue-on-error: true
+        run: |
+          ./osv-scanner scan lockfile \
+            --lockfile=backend/package-lock.json \
+            --lockfile=frontend/package-lock.json \
+            --lockfile=mobile/pubspec.lock \
+            --format=sarif \
+            --output=osv.sarif \
+            --fail-on-high
+
+      - name: Upload SARIF to code scanning
+        if: always() && hashFiles('osv.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: osv.sarif
+          category: osv-scanner
+
+      - name: Fail on vulnerable dependencies
+        if: steps.scan.outcome == 'failure'
+        run: echo "::error::High or critical vulnerabilities found in lockfiles" && exit 1

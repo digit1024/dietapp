@@ -1,30 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import PropTypes from 'prop-types';
 import { MEAL_TYPES, MEAL_TYPE_LABELS } from '../../utils/constants';
 import './EditMealModal.css';
 
-const EditMealModal = ({ meal, isOpen, onClose, onSubmit }) => {
-  const [formData, setFormData] = useState({
-    name: '',
-    mealType: MEAL_TYPES.BREAKFAST,
-    calories: '',
-    protein: '',
-    carbs: '',
-    fats: '',
-  });
+const EMPTY_FORM = {
+  name: '',
+  mealType: MEAL_TYPES.BREAKFAST,
+  calories: '',
+  protein: '',
+  carbs: '',
+  fats: '',
+};
 
-  useEffect(() => {
-    if (meal) {
-      setFormData({
-        name: meal.name,
-        mealType: meal.mealType || MEAL_TYPES.BREAKFAST,
-        calories: meal.calories,
-        protein: meal.protein || '',
-        carbs: meal.carbs || '',
-        fats: meal.fats || '',
-      });
-    }
-  }, [meal]);
+const EditMealModal = ({ meal, isOpen, onClose, onSubmit }) => {
+  const [formData, setFormData] = useState(EMPTY_FORM);
+  const [prevMeal, setPrevMeal] = useState(meal);
+
+  if (meal !== prevMeal) {
+    setPrevMeal(meal);
+    setFormData(
+      meal
+        ? {
+            name: meal.name,
+            mealType: meal.mealType || MEAL_TYPES.BREAKFAST,
+            calories: meal.calories,
+            protein: meal.protein || '',
+            carbs: meal.carbs || '',
+            fats: meal.fats || '',
+          }
+        : EMPTY_FORM
+    );
+  }
 
   const handleChange = (e) => {
     const { name, value } = e.target;

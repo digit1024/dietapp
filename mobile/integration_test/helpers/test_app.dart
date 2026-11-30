@@ -3,7 +3,6 @@ import 'package:dietapp_mobile/core/auth/auth_provider.dart';
 import 'package:dietapp_mobile/core/auth/memory_auth_storage.dart';
 import 'package:dietapp_mobile/core/config/test_keys.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
