@@ -4,7 +4,7 @@
 
 # Dependencies
 node_modules/
-package-lock.json
+# Lockfiles are tracked: required for npm ci in CI and Dependabot updates
 
 # Environment Variables
 .env
