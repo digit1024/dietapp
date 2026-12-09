@@ -1,0 +1,21 @@
+# Diet Tracker — server stack.
+# The FastAPI server exposes the REST API and serves the Flutter web build at /.
+# Copy .env.example to .env first (or run `python3 scripts/gen_env.py`).
+name: dietapp
+services:
+  server:
+    build: ./server
+    image: dietapp-server
+    container_name: dietapp-server
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${SERVER_PORT:-8000}:8000"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
