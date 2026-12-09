@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
-"""Import USDA Food Data Central JSON into the foods table and its FTS5 index.
+"""Import USDA Food Data Central JSON into the Postgres foods table.
 
 Supports both the Foundation Foods and Survey (FNDDS) JSON distributions.
-Rows are inserted with INSERT OR IGNORE on fdc_id, so re-running is safe.
+Rows are inserted with ON CONFLICT (fdc_id, language) DO NOTHING, so re-running
+is safe. JSON columns are stored natively as JSONB; the trigram search indexes
+maintain themselves (no FTS mirror to sync).
+
+The target database is migrated to head first (same startup path the server
+uses), so the script works against an empty database.
 
 Usage:
     python3 scripts/import_foods.py /path/to/FoodData_Central_foundation_food_json.json
-    python3 scripts/import_foods.py data.json --db ./data/diet.db
+    python3 scripts/import_foods.py data.json --language pl
+    python3 scripts/import_foods.py data.json --database-url postgresql://user:pw@host:5432/dietapp
 """
 import argparse
 import json
-import os
 import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "server"))
+
+import psycopg  # noqa: E402
+from psycopg import sql as pg_sql  # noqa: E402
+from psycopg.types.json import Jsonb  # noqa: E402
 
 # USDA nutrient number -> foods column.
 NUTRIENT_MAP = {
@@ -31,6 +41,7 @@ COLUMNS = (
     "food_class",
     "food_category",
     "scientific_name",
+    "language",
     "calories",
     "protein",
     "carbs",
@@ -42,16 +53,12 @@ COLUMNS = (
     "publication_date",
     "is_historical_reference",
 )
+JSON_COLUMNS = ("all_nutrients", "food_portions", "nutrient_conversion_factors")
 
 INSERT_SQL = (
-    f"INSERT OR IGNORE INTO foods ({', '.join(COLUMNS)})"
-    f" VALUES ({', '.join('?' for _ in COLUMNS)})"
-)
-# The FTS5 table is external-content, so it has no triggers: every insert must
-# mirror itself into the index by rowid.
-FTS_SQL = (
-    "INSERT OR REPLACE INTO foods_fts (rowid, description, food_category, scientific_name)"
-    " VALUES (?, ?, ?, ?)"
+    f"INSERT INTO foods ({', '.join(COLUMNS)})"
+    f" VALUES ({', '.join('%s' for _ in COLUMNS)})"
+    " ON CONFLICT (fdc_id, language) DO NOTHING"
 )
 
 BATCH_SIZE = 50
@@ -76,8 +83,8 @@ def extract_category(food):
     category = (food.get("foodCategory") or {}).get("description")
     if category:
         return category
-    wweia = (food.get("wweiaFoodCategory") or {}).get("wweiaFoodCategoryDescription")
-    return wweia
+    wweia = food.get("wweiaFoodCategory") or {}
+    return wweia.get("wweiaFoodCategoryDescription")
 
 
 def detect_format(data):
@@ -90,7 +97,7 @@ def detect_format(data):
     )
 
 
-def build_record(food, fallback_data_type):
+def build_record(food, fallback_data_type, language):
     macros = extract_common_nutrients(food.get("foodNutrients") or [])
     return {
         "fdc_id": food["fdcId"],
@@ -99,35 +106,38 @@ def build_record(food, fallback_data_type):
         "food_class": food.get("foodClass"),
         "food_category": extract_category(food),
         "scientific_name": food.get("scientificName"),
+        "language": language,
         **macros,
-        "all_nutrients": json.dumps(food.get("foodNutrients") or []),
-        "food_portions": json.dumps(food.get("foodPortions") or []),
-        "nutrient_conversion_factors": json.dumps(food.get("nutrientConversionFactors") or []),
+        # Native Python objects: psycopg's Jsonb wrapper stores them as JSONB.
+        "all_nutrients": food.get("foodNutrients") or [],
+        "food_portions": food.get("foodPortions") or [],
+        "nutrient_conversion_factors": food.get("nutrientConversionFactors") or [],
         "data_type": food.get("dataType") or fallback_data_type,
         "publication_date": food.get("publicationDate"),
-        "is_historical_reference": 1 if food.get("isHistoricalReference") else 0,
+        "is_historical_reference": bool(food.get("isHistoricalReference")),
     }
 
 
-def import_foods(conn, foods, fallback_data_type):
+def row_values(record):
+    return [
+        Jsonb(record[c]) if c in JSON_COLUMNS else record[c]
+        for c in COLUMNS
+    ]
+
+
+def import_foods(conn, foods, fallback_data_type, language):
     imported = skipped = errors = 0
     for i, food in enumerate(foods, start=1):
         try:
-            record = build_record(food, fallback_data_type)
+            record = build_record(food, fallback_data_type, language)
         except (KeyError, TypeError, ValueError) as exc:
             print(f"  ! skipping fdcId={food.get('fdcId')!r}: {exc}")
             errors += 1
             continue
 
-        cur = conn.execute(INSERT_SQL, [record[c] for c in COLUMNS])
+        cur = conn.execute(INSERT_SQL, row_values(record))
         if cur.rowcount:
             imported += 1
-            conn.execute(FTS_SQL, (
-                cur.lastrowid,
-                record["description"],
-                record["food_category"] or "",
-                record["scientific_name"] or "",
-            ))
         else:
             skipped += 1
 
@@ -140,17 +150,22 @@ def import_foods(conn, foods, fallback_data_type):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("json_path", help="path to the Food Data Central JSON file (required)")
-    ap.add_argument("--db", help="sqlite path (default: the server's SQLITE_PATH / ./data/diet.db)")
+    ap.add_argument("--language", default="en",
+                    help="language tag for the imported rows (default: en)")
+    ap.add_argument("--database-url",
+                    help="Postgres DSN (default: the server's DATABASE_URL setting)")
     args = ap.parse_args()
 
     source = pathlib.Path(args.json_path).expanduser()
     if not source.is_file():
         raise SystemExit(f"File not found: {source}")
 
-    if args.db:
-        os.environ["SQLITE_PATH"] = str(pathlib.Path(args.db).expanduser())
-    sys.path.insert(0, str(ROOT / "server"))
-    from app.db import get_conn, init_db  # imported late: honours SQLITE_PATH above
+    from app.config import Settings, get_settings
+    from app.db import run_migrations
+
+    settings = (
+        Settings(database_url=args.database_url) if args.database_url else get_settings()
+    )
 
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
@@ -160,29 +175,31 @@ def main():
     foods, format_name, fallback_data_type = detect_format(data)
     print(f"Reading {source}")
     print(f"Detected format: {format_name}")
-    print(f"Found {len(foods)} foods to import")
+    print(f"Found {len(foods)} foods to import (language={args.language!r})")
     if not foods:
         raise SystemExit("Nothing to import")
 
-    init_db()
-    conn = get_conn()
+    print("Applying migrations (idempotent)...")
+    run_migrations(settings)
+
+    conn = psycopg.connect(settings.database_url)
     try:
-        imported, skipped, errors = import_foods(conn, foods, fallback_data_type)
-        fts_count = conn.execute("SELECT COUNT(*) c FROM foods_fts").fetchone()["c"]
-        food_count = conn.execute("SELECT COUNT(*) c FROM foods").fetchone()["c"]
+        conn.execute(
+            pg_sql.SQL("SET search_path TO {}, public").format(
+                pg_sql.Identifier(settings.db_schema)
+            )
+        )
+        imported, skipped, errors = import_foods(conn, foods, fallback_data_type, args.language)
+        food_count = conn.execute("SELECT COUNT(*) FROM foods").fetchone()[0]
     finally:
         conn.close()
 
     print("\nImport complete")
     print(f"  imported : {imported}")
-    print(f"  skipped  : {skipped} (fdc_id already present)")
+    print(f"  skipped  : {skipped} (fdc_id, language already present)")
     print(f"  errors   : {errors}")
     print(f"  total    : {len(foods)}")
     print(f"  foods rows: {food_count}")
-    print(f"  foods_fts entries: {fts_count}")
-    if food_count != fts_count:
-        print("  ! WARNING: foods_fts is out of sync with foods; re-run to repair the index")
-        return 1
     return 0
 
 

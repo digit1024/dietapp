@@ -21,7 +21,20 @@ ADMIN_USER=admin
 ADMIN_PASSWORD={admin_password}
 ADMIN_PASSWORD_HASH=
 
-SQLITE_PATH=/data/diet.db
+POSTGRES_USER=dietapp
+POSTGRES_PASSWORD={db_password}
+POSTGRES_DB=dietapp
+POSTGRES_PORT=5433
+# Bundled compose db needs no DATABASE_URL (compose builds it from the
+# POSTGRES_* values). For an EXTERNAL instance, set the DSN here and start
+# with `docker compose up --no-deps server` (docs/DEPLOY.md). For bare
+# uvicorn/pytest on the host, use the loopback DSN:
+#   postgresql://dietapp:{db_password}@localhost:5433/dietapp
+DB_SCHEMA=dietapp
+DB_POOL_MIN_SIZE=2
+DB_POOL_MAX_SIZE=10
+DB_STATEMENT_TIMEOUT_MS=30000
+
 STATIC_DIR=/srv/static
 SERVER_PORT=8000
 
@@ -47,12 +60,16 @@ def main():
 
     admin_pw = token(16)
     jwt_secret = token(64)
-    P.write_text(TEMPLATE.format(jwt_secret=jwt_secret, admin_password=admin_pw))
+    db_password = token(24)  # alphanumeric: safe to embed in a DSN unescaped
+    P.write_text(TEMPLATE.format(
+        jwt_secret=jwt_secret, admin_password=admin_pw, db_password=db_password
+    ))
     P.chmod(0o600)
 
     print("wrote", P)
     print("ADMIN_USER = admin")
     print("ADMIN_PASSWORD =", admin_pw, " <-- store this now; it is not recoverable")
+    print("POSTGRES_PASSWORD =", db_password, " <-- store this now; it is not recoverable")
 
 
 if __name__ == "__main__":
