@@ -1,21 +1,64 @@
 # Diet Tracker — server stack.
 # The FastAPI server exposes the REST API and serves the Flutter web build at /.
-# Copy .env.example to .env first (or run `python3 scripts/gen_env.py`).
+# Postgres 17 runs as the `db` service; the server migrates its schema at
+# startup (app lifespan → alembic upgrade head, idempotent).
+#
+# First copy .env.example to .env (or run `python3 scripts/gen_env.py`), then
+# `docker compose up -d --build`.
+#
+# EXTERNAL database (e.g. the shared production instance): set DATABASE_URL in
+# .env to the external DSN and start the server without the bundled db:
+#     docker compose up --no-deps server
+# The db role then needs CREATE on the target database (for the app schema and
+# tables) — and pg_trgm/unaccent may need a one-time DBA `CREATE EXTENSION`;
+# see docs/DEPLOY.md.
 name: dietapp
 services:
+  db:
+    image: postgres:17-alpine
+    container_name: dietapp-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dietapp}
+      # gen_env.py generates a strong one into .env. Left empty here so the
+      # external-DSN flow does not need a dummy value; the postgres image
+      # itself refuses to initialize with an empty password, with a clear error.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-dietapp}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # Loopback-only and off the default port so this coexists with any other
+      # Postgres on the host. Host-run pytest/dev servers connect through it.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dietapp} -d ${POSTGRES_DB:-dietapp}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
   server:
     build: ./server
     image: dietapp-server
     container_name: dietapp-server
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Inside the compose network the database host is `db`. A DATABASE_URL
+      # in .env (external instance) takes precedence over this default.
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-dietapp}:${POSTGRES_PASSWORD:-}@db:5432/${POSTGRES_DB:-dietapp}}
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "${SERVER_PORT:-8000}:8000"
-    volumes:
-      - ./data:/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]
       interval: 30s
       timeout: 3s
       retries: 3
       start_period: 5s
+
+volumes:
+  pgdata:

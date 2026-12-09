@@ -4,9 +4,13 @@ WORKDIR /srv
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 COPY app ./app
+# Alembic travels with the image: startup migrations run in the app lifespan
+# (app/db.py), so the same code path serves compose, bare uvicorn, and tests.
+COPY alembic ./alembic
+COPY alembic.ini .
 COPY static ./static
-RUN useradd -m app && mkdir -p /data && chown -R app /data /srv
+RUN useradd -m app && chown -R app /srv
 USER app
-ENV SQLITE_PATH=/data/diet.db STATIC_DIR=/srv/static
+ENV STATIC_DIR=/srv/static
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
