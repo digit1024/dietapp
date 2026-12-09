@@ -1,9 +1,7 @@
 import json
 
 import pytest
-from conftest import seed_foods
-
-from app.db import get_conn
+from conftest import seed_foods, sync_conn
 
 FOODS = [
     {
@@ -51,7 +49,8 @@ FOODS = [
 
 @pytest.fixture
 def foods(client):
-    """Seeds the foods table and its FTS5 mirror. Returns the generated ids."""
+    """Seeds the foods table (trigram indexes maintain themselves).
+    Returns a description -> id mapping."""
     return dict(zip([f["description"] for f in FOODS], seed_foods(FOODS)))
 
 
@@ -94,21 +93,79 @@ def test_search_matches_multiple_terms(client, auth, foods):
     assert len(body["items"]) == 3
 
 
-def test_search_keeps_fts_relevance_order(client, auth, foods):
+def test_search_keeps_relevance_order(client, auth, foods):
     # The Express version re-sorted the page by id ASC and threw the ranking
-    # away; the API must return the same order as an explicit ORDER BY rank.
-    conn = get_conn()
-    try:
+    # away; the API must return the domain's relevance order. pg_trgm replaces
+    # FTS5 rank: best similarity across the searched fields, id as tiebreak.
+    # Mirror the exact expression so a silent re-sort cannot pass.
+    q = "raw"
+    with sync_conn() as conn:
+        folded = conn.execute("SELECT fold(%s) AS f", (q,)).fetchone()["f"]
+        pattern = f"%{folded}%"
         expected = [
-            r["rowid"]
+            r["id"]
             for r in conn.execute(
-                "SELECT rowid FROM foods_fts WHERE foods_fts MATCH 'raw' ORDER BY rank"
+                "SELECT f.id FROM foods f"
+                " WHERE fold(f.description) LIKE %s"
+                "    OR fold(COALESCE(f.food_category, '')) LIKE %s"
+                "    OR fold(COALESCE(f.scientific_name, '')) LIKE %s"
+                " ORDER BY GREATEST("
+                "   similarity(fold(f.description), %s),"
+                "   similarity(fold(COALESCE(f.food_category, '')), %s),"
+                "   similarity(fold(COALESCE(f.scientific_name, '')), %s)"
+                " ) DESC, f.id ASC",
+                (pattern, pattern, pattern, folded, folded, folded),
             ).fetchall()
         ]
-    finally:
-        conn.close()
     body = client.get("/api/v1/foods/search?q=raw", headers=auth).json()
     assert [f["id"] for f in body["items"]] == expected
+    assert len(expected) == 3
+
+
+def test_search_by_scientific_name(client, auth, foods):
+    # The old FTS5 index covered scientific_name; the trigram search must too.
+    body = client.get("/api/v1/foods/search?q=malus", headers=auth).json()
+    assert body["total"] == 1
+    assert body["items"][0]["description"] == "Apple, raw"
+
+
+def test_search_is_case_insensitive(client, auth, foods):
+    upper = client.get("/api/v1/foods/search?q=CHICKEN", headers=auth).json()
+    lower = client.get("/api/v1/foods/search?q=chicken", headers=auth).json()
+    assert upper["total"] == lower["total"] == 1
+    assert [f["id"] for f in upper["items"]] == [f["id"] for f in lower["items"]]
+
+
+def test_search_folds_polish_diacritics(client, auth):
+    # The headline pg_trgm+unaccent guarantee: queries typed without Polish
+    # diacritics (or with them) match the accented descriptions. postgres:17
+    # ships no `polish` tsvector config, which is exactly why search is built
+    # on fold() = unaccent(lower(x)) instead.
+    seed_foods([
+        {"fdc_id": 9001, "description": "Mięso mielone wołowe", "calories": 250.0},
+        {"fdc_id": 9002, "description": "Łosoś atlantycki", "calories": 208.0},
+        {"fdc_id": 9003, "description": "Kurczak, pierś ze skórką", "calories": 165.0},
+    ])
+    for q, expected in [
+        ("mieso", "Mięso mielone wołowe"),
+        ("mięso", "Mięso mielone wołowe"),
+        ("losos", "Łosoś atlantycki"),
+        ("Łosoś", "Łosoś atlantycki"),
+        ("piers", "Kurczak, pierś ze skórką"),
+    ]:
+        body = client.get("/api/v1/foods/search", headers=auth, params={"q": q}).json()
+        assert body["total"] >= 1, q
+        assert body["items"][0]["description"] == expected, q
+
+
+def test_search_treats_like_wildcards_literally(client, auth, foods):
+    # % and _ are LIKE metacharacters; user input must be escaped so a
+    # wildcard query matches literally (nothing here) instead of everything.
+    for q in ("%", "_", "ra%", "%aw%"):
+        body = client.get("/api/v1/foods/search", headers=auth, params={"q": q}).json()
+        assert body["total"] == 0, q
+    # Sanity: the un-wildcarded substring still matches.
+    assert client.get("/api/v1/foods/search?q=aw", headers=auth).json()["total"] == 3
 
 
 def test_search_pagination_metadata(client, auth, foods):
@@ -155,20 +212,32 @@ def test_search_non_numeric_calories(client, auth, foods):
     assert client.get("/api/v1/foods/search?q=raw&maxCalories=abc", headers=auth).status_code == 422
 
 
-def test_search_malformed_fts_query_is_empty_not_500(client, auth, foods):
-    for bad in ('"', "*", "AND", "NEAR(a b)"):
-        r = client.get("/api/v1/foods/search", headers=auth, params={"q": bad})
-        assert r.status_code == 200, (bad, r.text)
-        assert r.json()["total"] == 0
-        assert r.json()["items"] == []
+def test_search_special_syntax_queries_never_500(client, auth, foods):
+    # FTS5 had a query syntax that could be malformed; trigram LIKE has none —
+    # every string is literal text. Weird input must yield 200 with whatever
+    # it literally matches (usually nothing), never a 500. (Under FTS5 "AND"
+    # was a syntax error; as literal text it now matches "Fruits *and* Fruit
+    # Juices" — substring semantics, not a regression.)
+    for weird in ('"', "*", "NEAR(a b)", "OR", "!", "%%%", "  x  "):
+        r = client.get("/api/v1/foods/search", headers=auth, params={"q": weird})
+        assert r.status_code == 200, (weird, r.text)
+    body = client.get("/api/v1/foods/search?q=AND", headers=auth).json()
+    # 'and' literally matches two categories: "Fruits and Fruit Juices" and
+    # "Finfish and Shellfish Products".
+    assert body["total"] == 2
+    assert {f["food_category"] for f in body["items"]} == {
+        "Fruits and Fruit Juices", "Finfish and Shellfish Products",
+    }
 
 
 def test_search_query_is_bound_not_interpolated(client, auth, foods):
-    # Hostile input must be treated as FTS text, never spliced into SQL.
-    for hostile in ('apple" OR "x', "'; DROP TABLE foods; --", '" OR 1=1 --', 'a"b'):
+    # Hostile input must be treated as LIKE text via bound parameters, never
+    # spliced into SQL.
+    for hostile in ('apple" OR "x', "'; DROP TABLE foods; --", '" OR 1=1 --', 'a"b',
+                    "%' OR '1'='1"):
         r = client.get("/api/v1/foods/search", headers=auth, params={"q": hostile})
         assert r.status_code == 200, (hostile, r.text)
-    # The table and its FTS mirror survived untouched.
+    # The table survived untouched.
     assert client.get("/api/v1/foods/search?q=raw", headers=auth).json()["total"] == 3
 
 

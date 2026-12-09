@@ -1,0 +1,252 @@
+"""Schema, migration, and pool-plumbing guarantees.
+
+Covers what the endpoint tests cannot see: Alembic runs cleanly from empty
+(and is idempotent), everything lands in the configured schema — never
+public — the pool pins search_path and statement_timeout on every connection,
+and the B1 schema decisions (users seeding, meals.user_id, foods.language +
+(fdc_id, language) uniqueness, JSONB columns, required indexes) hold.
+"""
+
+import os
+
+import psycopg
+import pytest
+from conftest import (
+    DB_SCHEMA,
+    TEST_DATABASE_URL,
+    _with_dbname,
+    sample_meal,
+    seed_foods,
+    sync_conn,
+)
+from psycopg import sql as pg_sql
+
+from app.config import Settings, get_settings
+from app.db import _current_revision, _head_revision, close_pool, init_pool, run_migrations
+
+EPHEMERAL_DB = f"dietapp_mig_probe_{os.getpid()}"
+EPHEMERAL_SCHEMA = "probe_schema"
+APP_TABLES = ("users", "meals", "user_settings", "foods")
+
+
+@pytest.fixture
+def ephemeral_db():
+    """A throwaway database for from-empty migration runs."""
+    admin_url = _with_dbname(TEST_DATABASE_URL, "postgres")
+
+    def _admin(sqltext: str):
+        with psycopg.connect(admin_url, autocommit=True) as conn:
+            conn.execute(pg_sql.SQL(sqltext).format(pg_sql.Identifier(EPHEMERAL_DB)))
+
+    _admin("DROP DATABASE IF EXISTS {} WITH (FORCE)")
+    _admin("CREATE DATABASE {}")
+    try:
+        yield _with_dbname(TEST_DATABASE_URL, EPHEMERAL_DB)
+    finally:
+        _admin("DROP DATABASE IF EXISTS {} WITH (FORCE)")
+
+
+def _all_tables(url: str):
+    with psycopg.connect(url, autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT table_schema, table_name FROM information_schema.tables"
+            " WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"
+        ).fetchall()
+    return {(r[0], r[1]) for r in rows}
+
+
+def test_migrations_from_empty_create_everything_in_the_configured_schema(ephemeral_db):
+    # A non-default schema name proves DB_SCHEMA configurability end to end.
+    settings = Settings(database_url=ephemeral_db, db_schema=EPHEMERAL_SCHEMA)
+    assert _current_revision(settings) is None
+
+    run_migrations(settings)
+
+    assert _current_revision(settings) == _head_revision(settings)
+    tables = _all_tables(ephemeral_db)
+    for name in (*APP_TABLES, "alembic_version"):
+        assert (EPHEMERAL_SCHEMA, name) in tables, name
+    # The app must never write to public — on a shared production instance
+    # that is another project's namespace.
+    assert not any(schema == "public" for schema, _ in tables)
+
+    with psycopg.connect(ephemeral_db, autocommit=True) as conn:
+        ext = {
+            r[0]
+            for r in conn.execute(
+                "SELECT e.extname FROM pg_extension e"
+                " JOIN pg_namespace n ON n.oid = e.extnamespace"
+                " WHERE n.nspname = %s",
+                (EPHEMERAL_SCHEMA,),
+            ).fetchall()
+        }
+        fold = conn.execute("SELECT probe_schema.fold('Mięso')").fetchone()[0]
+    assert {"pg_trgm", "unaccent"} <= ext
+    assert fold == "mieso"
+
+
+def test_migrations_are_idempotent_and_downgradeable(ephemeral_db):
+    settings = Settings(database_url=ephemeral_db, db_schema=EPHEMERAL_SCHEMA)
+    run_migrations(settings)
+    before = _all_tables(ephemeral_db)
+
+    # Second run is a no-op (the startup fast path + alembic's own check).
+    run_migrations(settings)
+    assert _all_tables(ephemeral_db) == before
+
+    from alembic import command
+
+    from app.db import _alembic_config
+
+    command.downgrade(_alembic_config(settings), "base")
+    after_down = _all_tables(ephemeral_db)
+    assert not any(name in APP_TABLES for _, name in after_down)
+
+    run_migrations(settings)
+    assert _all_tables(ephemeral_db) == before
+
+
+def test_app_tables_live_in_configured_schema_not_public():
+    # Same guarantee, on the session test database the app actually runs on.
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT table_name, table_schema FROM information_schema.tables"
+            " WHERE table_name = ANY(%s)",
+            (list(APP_TABLES),),
+        ).fetchall()
+    assert {r["table_name"]: r["table_schema"] for r in rows} == {
+        name: DB_SCHEMA for name in APP_TABLES
+    }
+
+
+@pytest.mark.anyio
+async def test_pool_connections_pin_search_path_and_statement_timeout():
+    settings = get_settings()
+    pool = await init_pool(settings)
+    try:
+        async with pool.connection() as conn:
+            cur = await conn.execute("SELECT current_schema() AS s")
+            assert (await cur.fetchone())["s"] == settings.db_schema
+            cur = await conn.execute("SHOW statement_timeout")
+            assert (await cur.fetchone())["statement_timeout"] == "30s"
+    finally:
+        await close_pool()
+
+
+def test_startup_seeds_exactly_one_admin_user(client):
+    with sync_conn() as conn:
+        rows = conn.execute("SELECT username, role, status FROM users").fetchall()
+    assert rows == [{"username": "admin", "role": "admin", "status": "active"}]
+
+
+def test_meals_are_attributed_to_the_seeded_admin_and_user_id_stays_internal(client, auth):
+    r = client.post("/api/v1/meals", headers=auth, json=sample_meal())
+    assert r.status_code == 201
+    assert "user_id" not in r.json()  # wire contract unchanged (B2 decides otherwise)
+    with sync_conn() as conn:
+        meal = conn.execute("SELECT user_id FROM meals").fetchone()
+        admin = conn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()
+    assert meal["user_id"] == admin["id"]
+
+
+def test_meals_user_id_is_not_null(client):
+    with pytest.raises(psycopg.errors.NotNullViolation), sync_conn() as conn:
+        conn.execute(
+            "INSERT INTO meals (date, time, meal_name, quantity, unit, calories)"
+            " VALUES ('2024-01-15', '12:30', 'orphan', 1, 'serving', 10)"
+        )
+
+
+def test_users_table_carries_the_b2_columns(client):
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT column_name, is_nullable FROM information_schema.columns"
+            " WHERE table_schema = %s AND table_name = 'users'",
+            (DB_SCHEMA,),
+        ).fetchall()
+    cols = {r["column_name"] for r in rows}
+    assert {
+        "id", "username", "email", "password_hash", "role", "status",
+        "max_private_recipes", "created_at", "updated_at",
+        "approved_at", "approved_by", "suspended_at", "suspension_reason",
+    } <= cols
+
+
+def test_user_settings_table_exists_for_b3(client):
+    with sync_conn() as conn:
+        cols = {
+            r["column_name"]
+            for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns"
+                " WHERE table_schema = %s AND table_name = 'user_settings'",
+                (DB_SCHEMA,),
+            ).fetchall()
+        }
+    assert {
+        "user_id", "calorie_goal", "protein_goal", "carbs_goal",
+        "fat_goal", "fiber_goal", "sugar_goal", "preferences",
+    } <= cols
+
+
+def test_food_language_defaults_to_en(client):
+    [food_id] = seed_foods([{"fdc_id": 7001, "description": "Language default probe"}])
+    with sync_conn() as conn:
+        row = conn.execute("SELECT language FROM foods WHERE id = %s", (food_id,)).fetchone()
+    assert row["language"] == "en"
+
+
+def test_fdc_id_is_unique_per_language(client):
+    seed_foods([{"fdc_id": 7002, "description": "English row"}])
+    # Same fdc_id in another language is legal by design: the B6 translation
+    # pipeline stores one row per (fdc_id, language).
+    seed_foods([{"fdc_id": 7002, "description": "Wiersz polski", "language": "pl"}])
+    # Same fdc_id in the SAME language violates uq_foods_fdc_id_language.
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        seed_foods([{"fdc_id": 7002, "description": "Duplicate en row"}])
+
+
+def test_json_columns_are_jsonb(client):
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT column_name, data_type FROM information_schema.columns"
+            " WHERE table_schema = %s AND table_name = 'foods'",
+            (DB_SCHEMA,),
+        ).fetchall()
+    types = {r["column_name"]: r["data_type"] for r in rows}
+    assert types["all_nutrients"] == "jsonb"
+    assert types["food_portions"] == "jsonb"
+    assert types["nutrient_conversion_factors"] == "jsonb"
+
+
+def test_meal_temporal_columns_use_native_types(client):
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT column_name, data_type FROM information_schema.columns"
+            " WHERE table_schema = %s AND table_name = 'meals'",
+            (DB_SCHEMA,),
+        ).fetchall()
+    types = {r["column_name"]: r["data_type"] for r in rows}
+    assert types["date"] == "date"
+    assert types["time"] == "time without time zone"
+    assert types["created_at"] == "timestamp with time zone"
+    assert types["calories"] == "double precision"
+
+
+def test_required_indexes_exist(client):
+    with sync_conn() as conn:
+        names = {
+            r["indexname"]
+            for r in conn.execute(
+                "SELECT indexname FROM pg_indexes WHERE schemaname = %s", (DB_SCHEMA,)
+            ).fetchall()
+        }
+    assert {
+        "ix_meals_user_date",
+        "ix_meals_date",
+        "idx_foods_language",
+        "idx_foods_category",
+        "idx_foods_calories",
+        "ix_foods_description_trgm",
+        "ix_foods_category_trgm",
+        "ix_foods_scientific_name_trgm",
+    } <= names

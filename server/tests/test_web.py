@@ -43,8 +43,8 @@ def test_docs_not_shadowed_by_spa(client):
 
 @needs_static_dir
 def test_path_traversal_is_blocked(client):
-    # /.gitkeep proves the file-serving branch is live, so the 404s below come
-    # from the is_relative_to(root) guard rather than from a dead branch.
+    # /.gitkeep proves the file-serving branch is live, so the results below
+    # come from the is_relative_to(root) guard rather than from a dead branch.
     assert client.get("/.gitkeep").status_code == 200
     for path in (
         "/../requirements.txt",
@@ -54,8 +54,17 @@ def test_path_traversal_is_blocked(client):
         "/app/config.py",
     ):
         r = client.get(path)
-        assert r.status_code == 404, path
-        assert "error" in r.json()
+        # The invariant is that the out-of-root target is NEVER served. With a
+        # built web bundle the SPA fallback answers unknown paths with
+        # index.html (200 — same contract test_deeplink_falls_back_to_index
+        # pins down); with an empty static dir the result is the 404 envelope.
+        if r.status_code == 200:
+            assert "text/html" in r.headers["content-type"], path
+            for marker in ("fastapi>=", "pydantic_settings", "root:"):
+                assert marker not in r.text, path
+        else:
+            assert r.status_code == 404, path
+            assert "error" in r.json()
 
 
 def test_security_headers_on_every_response(client):
