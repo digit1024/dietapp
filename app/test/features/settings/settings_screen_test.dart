@@ -4,6 +4,7 @@ import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/features/settings/settings_screen.dart';
 import 'package:dietapp/domain/models/goals.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -40,7 +41,12 @@ void main() {
 
     expect(find.byKey(TestKeys.settingsUsername), findsOneWidget);
     expect(find.text('admin'), findsOneWidget);
-    expect(find.text('http://test.local'), findsOneWidget);
+    expect(
+      find.text(
+        kIsWeb ? 'Same origin (served by the API)' : 'http://test.local',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('2200 kcal · P 150g · C 200g · F 65g'), findsOneWidget);
     expect(find.text('GET /healthz'), findsOneWidget);
   });
@@ -68,35 +74,45 @@ void main() {
     );
   });
 
-  testWidgets('saves a new server URL and keeps it', (tester) async {
-    await pumpSettings(tester);
+  testWidgets(
+    'saves a new server URL and keeps it',
+    // On web the origin is fixed (the API serves the bundle), so the tile is
+    // read-only and there is nothing to edit.
+    skip: kIsWeb,
+    (tester) async {
+      await pumpSettings(tester);
 
-    await tapFinder(tester, find.text('Server URL'));
-    expect(find.byKey(TestKeys.settingsServerUrl), findsOneWidget);
-    await tester.enterText(
-      find.byKey(TestKeys.settingsServerUrl),
-      'http://192.168.1.20:8000/',
-    );
-    await tapFinder(tester, find.byKey(TestKeys.settingsServerSave));
+      await tapFinder(tester, find.text('Server URL'));
+      expect(find.byKey(TestKeys.settingsServerUrl), findsOneWidget);
+      await tester.enterText(
+        find.byKey(TestKeys.settingsServerUrl),
+        'http://192.168.1.20:8000/',
+      );
+      await tapFinder(tester, find.byKey(TestKeys.settingsServerSave));
 
-    expect(find.text('Server URL updated'), findsOneWidget);
-    // Trailing slashes are stripped so request paths stay correct.
-    expect(storage.getBaseUrl(), 'http://192.168.1.20:8000');
-    expect(find.text('http://192.168.1.20:8000'), findsOneWidget);
-  });
+      expect(find.text('Server URL updated'), findsOneWidget);
+      // Trailing slashes are stripped so request paths stay correct.
+      expect(storage.getBaseUrl(), 'http://192.168.1.20:8000');
+      expect(find.text('http://192.168.1.20:8000'), findsOneWidget);
+    },
+  );
 
-  testWidgets('cancelling the dialog leaves the URL alone', (tester) async {
-    await pumpSettings(tester);
+  testWidgets(
+    'cancelling the dialog leaves the URL alone',
+    skip: kIsWeb, // ditto: the origin is not editable on web
+    (tester) async {
+      await pumpSettings(tester);
 
-    await tapFinder(tester, find.text('Server URL'));
-    await tester.enterText(
-      find.byKey(TestKeys.settingsServerUrl),
-      'http://other:8000',
-    );
-    await tapFinder(tester, find.text('Cancel'));
+      await tapFinder(tester, find.text('Server URL'));
+      await tester.enterText(
+        find.byKey(TestKeys.settingsServerUrl),
+        'http://other:8000',
+      );
+      await tapFinder(tester, find.text('Cancel'));
 
-    expect(storage.getBaseUrl(), 'http://test.local');
-  });
+      expect(storage.getBaseUrl(), 'http://test.local');
+    },
+  );
 
   testWidgets('logging out clears the token and returns to the login screen', (
     tester,
