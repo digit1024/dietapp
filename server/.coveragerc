@@ -1,0 +1,11 @@
+[run]
+# Branch + line coverage; the 70% floor is applied on the command line
+# (pytest --cov=app --cov-fail-under=70) so a bare `pytest -q` stays fast.
+branch = True
+
+[report]
+show_missing = True
+skip_covered = False
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
