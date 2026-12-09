@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from .. import aggregate as agg
+from ..config import get_settings
 from ..deps import current_user, db_conn
 from ..models import MealCreate, MealUpdate
 
@@ -22,7 +23,7 @@ def _valid_date(value: str, param: str = "date") -> str:
 
 
 @router.get("/meals")
-def list_meals(
+async def list_meals(
     date: str | None = None,
     page: int = 1,
     limit: int = agg.DEFAULT_LIMIT,
@@ -31,28 +32,28 @@ def list_meals(
 ):
     if date == "today":
         date = agg.today()
-    return agg.list_meals(conn, date=date, page=page, limit=limit, after=after)
+    return await agg.list_meals(conn, date=date, page=page, limit=limit, after=after)
 
 
 # Registered before /meals/summary/{date} so the literal path is not shadowed.
 @router.get("/meals/summary/weekly")
-def weekly_summary(
+async def weekly_summary(
     end: str | None = None,
     days: int = 7,
     conn=Depends(db_conn),
 ):
     end = _valid_date(end or agg.today(), "end")
-    return agg.get_weekly_summary(conn, end, days)
+    return await agg.get_weekly_summary(conn, end, days)
 
 
 @router.get("/meals/summary/{date}")
-def daily_summary(date: str, conn=Depends(db_conn)):
-    return agg.get_daily_summary(conn, _valid_date(date))
+async def daily_summary(date: str, conn=Depends(db_conn)):
+    return await agg.get_daily_summary(conn, _valid_date(date))
 
 
 @router.get("/meals/{meal_id}")
-def get_meal(meal_id: int, conn=Depends(db_conn)):
-    meal = agg.get_meal(conn, meal_id)
+async def get_meal(meal_id: int, conn=Depends(db_conn)):
+    meal = await agg.get_meal(conn, meal_id)
     if meal is None:
         raise HTTPException(
             status_code=404, detail={"code": "not_found", "message": "Meal not found"}
@@ -61,13 +62,15 @@ def get_meal(meal_id: int, conn=Depends(db_conn)):
 
 
 @router.post("/meals", status_code=201)
-def create_meal(body: MealCreate, conn=Depends(db_conn)):
-    return agg.create_meal(conn, body.model_dump())
+async def create_meal(body: MealCreate, conn=Depends(db_conn)):
+    # B1: every meal is attributed to the seeded admin user (see
+    # agg.resolve_user_id); B2 switches this to the request's user.
+    return await agg.create_meal(conn, body.model_dump(), get_settings())
 
 
 @router.put("/meals/{meal_id}")
-def update_meal(meal_id: int, body: MealUpdate, conn=Depends(db_conn)):
-    meal = agg.update_meal(conn, meal_id, body.model_dump(exclude_unset=True))
+async def update_meal(meal_id: int, body: MealUpdate, conn=Depends(db_conn)):
+    meal = await agg.update_meal(conn, meal_id, body.model_dump(exclude_unset=True))
     if meal is None:
         raise HTTPException(
             status_code=404, detail={"code": "not_found", "message": "Meal not found"}
@@ -76,8 +79,8 @@ def update_meal(meal_id: int, body: MealUpdate, conn=Depends(db_conn)):
 
 
 @router.delete("/meals/{meal_id}", status_code=204)
-def delete_meal(meal_id: int, conn=Depends(db_conn)):
-    if not agg.delete_meal(conn, meal_id):
+async def delete_meal(meal_id: int, conn=Depends(db_conn)):
+    if not await agg.delete_meal(conn, meal_id):
         raise HTTPException(
             status_code=404, detail={"code": "not_found", "message": "Meal not found"}
         )

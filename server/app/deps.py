@@ -8,19 +8,18 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 
 from .config import get_settings
-from .db import get_conn
+from .db import get_pool
 from .security import decode_token
 
 API_PREFIX = "/api/v1"
 LOGIN_PATH = "/api/v1/login"
 
 
-def db_conn():
-    conn = get_conn()
-    try:
+async def db_conn():
+    """Yield a pooled async connection. The pool's context manager always
+    returns the connection, including when the handler raises."""
+    async with get_pool().connection() as conn:
         yield conn
-    finally:
-        conn.close()
 
 
 def current_user(authorization: str = Header(default="")) -> str:

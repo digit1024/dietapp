@@ -1,17 +1,26 @@
-"""Food search domain — pure business logic (FTS5 over the USDA food table).
+"""Food search domain — pure business logic (async, psycopg3 over Postgres).
 
-Ported from backend/src/repositories/FoodRepository.js and
-backend/src/services/FoodService.js. Same rules as aggregate.py: plain dicts in
-and out, no FastAPI, bound parameters only.
+Search replaces sqlite FTS5 with accent-folded, case-insensitive trigram
+matching: `fold(x) = unaccent(lower(x))` is an IMMUTABLE SQL wrapper created by
+the initial migration and backed by GIN `gin_trgm_ops` indexes, so `mieso`
+matches "Mięso mielone wołowe" and `losos` matches "Łosoś atlantycki" — no
+`polish` text-search config needed (postgres:17-alpine does not ship one, and a
+multi-language food DB outgrows any single tsvector config anyway).
+
+Same rules as aggregate.py: plain dicts in and out, no FastAPI, bound
+parameters only. LIKE wildcards in user input are escaped so hostile queries
+match literally and can never error or inject.
 """
 
 import json
-import sqlite3
+from datetime import datetime
 
-from .aggregate import DEFAULT_LIMIT, clamp_pagination
+from .aggregate import DEFAULT_LIMIT, clamp_pagination, iso
 
 # Columns returned when the caller asks for nutrients. `all_nutrients` is a
-# large blob, so it is dropped from the projection otherwise.
+# large blob, so it is dropped from the projection otherwise. `language` is
+# intentionally NOT projected: the column exists for the B6 translation
+# pipeline, and the wire contract stays byte-identical to the sqlite API.
 COLUMNS = (
     "id",
     "fdc_id",
@@ -35,9 +44,18 @@ COLUMNS = (
 )
 NUTRIENTS_COLUMN = "all_nutrients"
 
-# Stored as TEXT JSON. The original import script double-stringified some rows,
-# so decoding has to tolerate one or two levels (see backend/src/models/Food.js).
+# Stored as JSONB. The original import script double-stringified some rows, so
+# legacy data may still hold a JSON *string* containing JSON; decoding keeps
+# the sqlite version's tolerance (see _parse_json_column).
 JSON_COLUMNS = ("all_nutrients", "food_portions", "nutrient_conversion_factors")
+
+# Fields the FTS5 index covered, and the trigram search must keep covering.
+# COALESCE keeps fold()/similarity() (both STRICT) away from NULLs.
+SEARCH_FIELDS = (
+    "f.description",
+    "COALESCE(f.food_category, '')",
+    "COALESCE(f.scientific_name, '')",
+)
 
 
 def _columns(include_nutrients: bool) -> str:
@@ -46,7 +64,13 @@ def _columns(include_nutrients: bool) -> str:
 
 
 def _parse_json_column(value):
-    """Decode a TEXT JSON column, tolerating double encoding."""
+    """Decode a JSONB column value, tolerating legacy double encoding.
+
+    psycopg returns JSONB as parsed Python (dict/list/scalar); a row stored as
+    a JSON *string* containing JSON arrives as `str` and is decoded here (up to
+    two levels, exactly as the sqlite TEXT version did). A value that is not
+    JSON at all degrades to None — a bad row never 500s the endpoint.
+    """
     if value is None or value == "":
         return None
     parsed = value
@@ -66,91 +90,116 @@ def _food_dict(row) -> dict:
         if col in food:
             food[col] = _parse_json_column(food[col])
     food["is_historical_reference"] = bool(food.get("is_historical_reference"))
+    # Serialise timestamptz to the plain UTC string the TEXT column used to
+    # carry, keeping business-layer output free of datetime objects.
+    for col in ("created_at", "updated_at"):
+        if isinstance(food.get(col), datetime):
+            food[col] = iso(food[col])
     return food
 
 
-def escape_fts_query(query: str) -> str:
-    """Quote FTS5 string literals by doubling embedded double quotes."""
-    return query.replace('"', '""')
+def escape_like(value: str) -> str:
+    """Escape LIKE wildcards so user input matches literally (default
+    backslash escape character)."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _match_sql(query: str, min_calories, max_calories, select: str, tail: str = ""):
-    """Build a parameterised FTS5 MATCH query.
+async def _fold_query(conn, q: str) -> str:
+    """Fold the query through the same IMMUTABLE SQL function the indexes are
+    built on, so query and index normalisation can never drift apart."""
+    cur = await conn.execute("SELECT fold(%s) AS folded", (q,))
+    row = await cur.fetchone()
+    return row["folded"] or ""
 
-    `select` and `tail` are module-level constants, never caller input, so the
-    only interpolated text is trusted SQL; every value stays a bound parameter.
-    """
-    sql = (
-        f"SELECT {select} FROM foods_fts ft"
-        " JOIN foods f ON f.id = ft.rowid"
-        " WHERE foods_fts MATCH ?"
+
+def _match_clause() -> str:
+    return "(" + " OR ".join(f"fold({expr}) LIKE %s" for expr in SEARCH_FIELDS) + ")"
+
+
+def _rank_expr() -> str:
+    # Relevance: best trigram similarity across the searched fields. `id`
+    # breaks ties so paging is deterministic.
+    return (
+        "GREATEST("
+        + ", ".join(f"similarity(fold({expr}), %s)" for expr in SEARCH_FIELDS)
+        + ")"
     )
-    params: list = [escape_fts_query(query)]
+
+
+def _where_sql(min_calories, max_calories) -> str:
+    clause = f"WHERE {_match_clause()}"
     if min_calories is not None:
-        sql += " AND f.calories >= ?"
+        clause += " AND f.calories >= %s"
+    if max_calories is not None:
+        clause += " AND f.calories <= %s"
+    return clause
+
+
+async def _ranked_ids(conn, pattern: str, folded: str, min_calories=None, max_calories=None,
+                      limit=None, offset=None):
+    """Ids of foods matching the folded LIKE pattern, in relevance order,
+    after calorie filters. Parameter order follows textual order: the WHERE
+    patterns first, then the ORDER BY rank expression."""
+    sql_text = f"SELECT f.id FROM foods f {_where_sql(min_calories, max_calories)}"
+    params: list = [pattern] * len(SEARCH_FIELDS)
+    if min_calories is not None:
         params.append(min_calories)
     if max_calories is not None:
-        sql += " AND f.calories <= ?"
         params.append(max_calories)
-    return sql + tail, params
-
-
-def _ranked_ids(conn, query: str, min_calories=None, max_calories=None,
-                limit=None, offset=None):
-    """Row ids matching the FTS query, in relevance order, after calorie filters.
-
-    Returns None when the match expression is not valid FTS5 syntax, which the
-    caller turns into an empty result set rather than a 500.
-    """
-    # The Express version re-sorted the page by id ASC, discarding the FTS
-    # ranking; relevance order is the point of a search endpoint, so rank is
-    # kept here and drives paging as well.
-    tail = " ORDER BY ft.rank"
+    sql_text += f" ORDER BY {_rank_expr()} DESC, f.id ASC"
+    params += [folded] * len(SEARCH_FIELDS)
     if limit is not None:
-        tail += " LIMIT ? OFFSET ?"
-    sql, params = _match_sql(query, min_calories, max_calories, "ft.rowid", tail)
-    if limit is not None:
+        sql_text += " LIMIT %s OFFSET %s"
         params += [limit, offset or 0]
-
-    try:
-        return [r["rowid"] for r in conn.execute(sql, params).fetchall()]
-    except sqlite3.OperationalError:
-        return None
+    cur = await conn.execute(sql_text, params)
+    return [r["id"] for r in await cur.fetchall()]
 
 
-def _fetch_by_ids(conn, ids, include_nutrients: bool) -> list[dict]:
+async def _fetch_by_ids(conn, ids, include_nutrients: bool) -> list[dict]:
     if not ids:
         return []
-    placeholders = ", ".join("?" for _ in ids)
-    rows = conn.execute(
-        f"SELECT {_columns(include_nutrients)} FROM foods f WHERE f.id IN ({placeholders})",
-        ids,
-    ).fetchall()
-    by_id = {r["id"]: _food_dict(r) for r in rows}
-    # IN (...) does not preserve order; restore the relevance order from FTS.
+    cur = await conn.execute(
+        f"SELECT {_columns(include_nutrients)} FROM foods f WHERE f.id = ANY(%s)",
+        (list(ids),),
+    )
+    by_id = {r["id"]: _food_dict(r) for r in await cur.fetchall()}
+    # ANY(...) does not preserve order; restore the relevance order.
     return [by_id[i] for i in ids if i in by_id]
 
 
-def search_foods(conn, q: str, min_calories=None, max_calories=None, page: int = 1,
-                 limit: int = DEFAULT_LIMIT, include_nutrients: bool = False) -> list[dict]:
+async def search_foods(conn, q: str, min_calories=None, max_calories=None, page: int = 1,
+                       limit: int = DEFAULT_LIMIT, include_nutrients: bool = False) -> list[dict]:
     page, limit = clamp_pagination(page, limit)
-    ids = _ranked_ids(conn, q, min_calories, max_calories, limit, (page - 1) * limit)
+    folded = await _fold_query(conn, q)
+    if not folded:
+        return []  # nothing foldable in the query → empty result, never a 500
+    pattern = f"%{escape_like(folded)}%"
+    ids = await _ranked_ids(conn, pattern, folded, min_calories, max_calories,
+                            limit, (page - 1) * limit)
     if not ids:
         return []
-    return _fetch_by_ids(conn, ids, include_nutrients)
+    return await _fetch_by_ids(conn, ids, include_nutrients)
 
 
-def count_search(conn, q: str, min_calories=None, max_calories=None) -> int:
-    sql, params = _match_sql(q, min_calories, max_calories, "COUNT(*) AS c")
-    try:
-        return conn.execute(sql, params).fetchone()["c"]
-    except sqlite3.OperationalError:
-        return 0  # malformed FTS5 syntax, same as search_foods
+async def count_search(conn, q: str, min_calories=None, max_calories=None) -> int:
+    folded = await _fold_query(conn, q)
+    if not folded:
+        return 0
+    pattern = f"%{escape_like(folded)}%"
+    sql_text = f"SELECT COUNT(*) AS c FROM foods f {_where_sql(min_calories, max_calories)}"
+    params: list = [pattern] * len(SEARCH_FIELDS)
+    if min_calories is not None:
+        params.append(min_calories)
+    if max_calories is not None:
+        params.append(max_calories)
+    cur = await conn.execute(sql_text, params)
+    return (await cur.fetchone())["c"]
 
 
-def get_food(conn, food_id: int, include_nutrients: bool = False) -> dict | None:
-    row = conn.execute(
-        f"SELECT {_columns(include_nutrients)} FROM foods f WHERE f.id = ?",
+async def get_food(conn, food_id: int, include_nutrients: bool = False) -> dict | None:
+    cur = await conn.execute(
+        f"SELECT {_columns(include_nutrients)} FROM foods f WHERE f.id = %s",
         (food_id,),
-    ).fetchone()
+    )
+    row = await cur.fetchone()
     return _food_dict(row) if row else None

@@ -16,7 +16,7 @@ def _username_matches(provided: str, expected: str) -> bool:
 
 
 @router.post("/login", response_model=TokenOut)
-def login(body: LoginIn) -> TokenOut:
+async def login(body: LoginIn) -> TokenOut:
     settings = get_settings()
     # Both checks always run so timing doesn't reveal which one failed.
     ok_user = _username_matches(body.username, settings.admin_user)
@@ -34,5 +34,5 @@ def login(body: LoginIn) -> TokenOut:
 
 
 @router.get("/me")
-def me(user: str = Depends(current_user)):
+async def me(user: str = Depends(current_user)):
     return {"username": user}

@@ -1,94 +1,182 @@
-import os
-import sqlite3
+"""Postgres connection layer: async pool, migrations, and startup bootstrap.
 
-from .config import get_settings
+One `psycopg_pool.AsyncConnectionPool` is opened in the app lifespan and closed
+on shutdown. Every pooled connection gets `SET search_path TO <db_schema>,
+public` through the pool's `configure` hook, so all app objects resolve to (and
+are created in) the configured schema and never in `public`; `public` stays on
+the path only so pg_trgm/unaccent helpers resolve wherever they were installed.
 
-# Plain tables and indexes. Applied with executescript(), so every statement
-# must be idempotent (IF NOT EXISTS). init_db() can therefore run on every boot.
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS meals (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    date TEXT NOT NULL,
-    time TEXT NOT NULL,
-    meal_name TEXT NOT NULL,
-    quantity REAL NOT NULL,
-    unit TEXT NOT NULL,
-    calories REAL NOT NULL,
-    protein REAL,
-    carbs REAL,
-    fat REAL,
-    fiber REAL,
-    sugar REAL,
-    notes TEXT,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_meals_date ON meals (date);
+Migrations are Alembic (server/alembic/). `run_migrations()` is the single
+entry point, used both by the lifespan and by tooling; it is idempotent and
+serialised across processes by a Postgres advisory lock.
 
-CREATE TABLE IF NOT EXISTS foods (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    fdc_id INTEGER UNIQUE NOT NULL,
-    ndb_number INTEGER,
-    description TEXT NOT NULL,
-    food_class TEXT,
-    food_category TEXT,
-    scientific_name TEXT,
-    calories REAL,
-    protein REAL,
-    carbs REAL,
-    fat REAL,
-    all_nutrients TEXT,
-    food_portions TEXT,
-    nutrient_conversion_factors TEXT,
-    data_type TEXT DEFAULT 'Foundation',
-    publication_date TEXT,
-    is_historical_reference BOOLEAN DEFAULT 0,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_foods_fdc_id ON foods(fdc_id);
-CREATE INDEX IF NOT EXISTS idx_foods_category ON foods(food_category);
-CREATE INDEX IF NOT EXISTS idx_foods_calories ON foods(calories);
+The sqlite3 `check_same_thread` bug class (connection created on one threadpool
+worker, handler executed on another → ProgrammingError 500s under concurrency)
+is structurally impossible here: connections are async and never cross threads.
 """
 
-# FTS5 external-content index over foods. Kept out of SCHEMA and applied with a
-# single execute() so the virtual table's own IF NOT EXISTS path is the only
-# thing deciding idempotency — executescript() wraps statements in implicit
-# transaction handling that virtual tables do not need.
-FTS_SCHEMA = """
-CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
-    description,
-    food_category,
-    scientific_name,
-    content='foods',
-    content_rowid='id'
-)
-"""
+import logging
+from pathlib import Path
 
-# Append-only. Each entry is an ALTER TABLE applied to already-deployed DBs; a
-# new column belongs in SCHEMA above *and* here. sqlite3.OperationalError means
-# the column is already present.
-MIGRATIONS: list[str] = []
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
+
+from .config import Settings, get_settings
+
+log = logging.getLogger("dietapp.db")
+
+SERVER_ROOT = Path(__file__).resolve().parents[1]
+ALEMBIC_INI = SERVER_ROOT / "alembic.ini"
+ALEMBIC_DIR = SERVER_ROOT / "alembic"
+
+# Arbitrary fixed key serialising concurrent `alembic upgrade` runs (e.g. two
+# containers briefly overlapping during a redeploy) on the same database.
+MIGRATION_LOCK_KEY = 7_240_001
+
+_pool: AsyncConnectionPool | None = None
 
 
-def get_conn() -> sqlite3.Connection:
+def get_pool() -> AsyncConnectionPool:
+    if _pool is None:
+        raise RuntimeError("database pool is not open (app not started?)")
+    return _pool
+
+
+async def _configure(conn: psycopg.AsyncConnection) -> None:
+    """Per-connection init: pin search_path to the app schema and cap runaway
+    queries. Runs on every new pooled connection."""
     settings = get_settings()
-    os.makedirs(os.path.dirname(settings.sqlite_path) or ".", exist_ok=True)
-    conn = sqlite3.connect(settings.sqlite_path)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    await conn.execute(
+        sql.SQL("SET search_path TO {}, public").format(sql.Identifier(settings.db_schema))
+    )
+    if settings.db_statement_timeout_ms > 0:
+        # SET does not accept bound parameters; set_config does. Session scope
+        # (false) — pooled connections keep the setting for their lifetime.
+        await conn.execute(
+            "SELECT set_config('statement_timeout', %s, false)",
+            (str(settings.db_statement_timeout_ms),),
+        )
 
 
-def init_db() -> None:
-    conn = get_conn()
+async def init_pool(settings: Settings | None = None) -> AsyncConnectionPool:
+    global _pool
+    if _pool is not None:
+        return _pool
+    settings = settings or get_settings()
+    _pool = AsyncConnectionPool(
+        settings.database_url,
+        min_size=settings.db_pool_min_size,
+        max_size=settings.db_pool_max_size,
+        # autocommit: each statement is its own transaction, matching the
+        # per-operation commit the sqlite code did. Every write path is a
+        # single statement (INSERT ... RETURNING, UPDATE, DELETE).
+        kwargs={"autocommit": True, "row_factory": dict_row},
+        configure=_configure,
+        check=AsyncConnectionPool.check_connection,
+        open=False,
+        name="dietapp",
+    )
+    await _pool.open(wait=True)
+    log.info(
+        "db pool open (min=%d max=%d schema=%s)",
+        settings.db_pool_min_size,
+        settings.db_pool_max_size,
+        settings.db_schema,
+    )
+    return _pool
+
+
+async def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        await _pool.close()
+        _pool = None
+
+
+def _alembic_config(settings: Settings):
+    from alembic.config import Config
+
+    cfg = Config(str(ALEMBIC_INI))
+    cfg.set_main_option("script_location", str(ALEMBIC_DIR))
+    # env.py prefers this over get_settings() so callers (tests, scripts) can
+    # target a different database without touching the environment.
+    cfg.attributes["settings"] = settings
+    return cfg
+
+
+_head_rev_cache: str | None = None
+
+
+def _head_revision(settings: Settings) -> str:
+    # Memoised: the script directory cannot change while the process runs, and
+    # this keeps the per-startup (and per-test) fast path off the filesystem.
+    global _head_rev_cache
+    if _head_rev_cache is None:
+        from alembic.script import ScriptDirectory
+
+        _head_rev_cache = (
+            ScriptDirectory.from_config(_alembic_config(settings)).get_current_head() or ""
+        )
+    return _head_rev_cache
+
+
+def _current_revision(settings: Settings) -> str | None:
+    """The database's alembic_version, or None when unset/unreachable."""
+    query = sql.SQL("SELECT version_num FROM {}.alembic_version").format(
+        sql.Identifier(settings.db_schema)
+    )
     try:
-        conn.executescript(SCHEMA)
-        conn.execute(FTS_SCHEMA)
-        for m in MIGRATIONS:
-            try:
-                conn.execute(m)
-            except sqlite3.OperationalError:
-                pass  # column already present
-        conn.commit()
-    finally:
-        conn.close()
+        with psycopg.connect(settings.database_url, autocommit=True, connect_timeout=10) as conn:
+            row = conn.execute(query).fetchone()
+            return row[0] if row else None
+    except psycopg.Error:
+        return None
+
+
+def run_migrations(settings: Settings | None = None) -> None:
+    """Bring the database schema to head. Synchronous (call from async code via
+    `asyncio.to_thread`).
+
+    Idempotent: a fast-path check skips Alembic entirely when the database
+    already reports the head revision, which keeps app startup — and the
+    per-test lifespan — cheap. Concurrent processes are serialised by a
+    pg_advisory_lock so overlapping redeploys cannot race DDL.
+    """
+    settings = settings or get_settings()
+    if _current_revision(settings) == _head_revision(settings):
+        return
+    from alembic import command
+
+    with psycopg.connect(settings.database_url, autocommit=True, connect_timeout=10) as lock:
+        lock.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
+        try:
+            # Re-check under the lock: another process may have migrated
+            # while this one was waiting.
+            if _current_revision(settings) != _head_revision(settings):
+                log.info("running alembic upgrade head")
+                command.upgrade(_alembic_config(settings), "head")
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(%s)", (MIGRATION_LOCK_KEY,))
+
+
+async def ensure_admin_user(conn: psycopg.AsyncConnection, settings: Settings) -> None:
+    """Seed the single admin row B2 will authenticate against.
+
+    Idempotent (ON CONFLICT DO NOTHING) and deliberately does not rotate the
+    stored hash when ADMIN_PASSWORD* changes — password management is B2's
+    job. The fast SELECT first keeps the PBKDF2 cost off the common path.
+    """
+    from .security import effective_admin_hash
+
+    cur = await conn.execute("SELECT id FROM users WHERE username = %s", (settings.admin_user,))
+    if await cur.fetchone():
+        return
+    await conn.execute(
+        "INSERT INTO users (username, password_hash, role, status)"
+        " VALUES (%s, %s, 'admin', 'active')"
+        " ON CONFLICT (username) DO NOTHING",
+        (settings.admin_user, effective_admin_hash(settings)),
+    )
+    log.info("seeded admin user %r", settings.admin_user)

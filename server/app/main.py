@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
 from .config import get_settings
-from .db import init_db
+from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import RateLimitMiddleware, SecurityHeadersMiddleware
 from .routers import auth, foods, meals
 
@@ -53,8 +54,18 @@ class CacheHeadersMiddleware:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    yield
+    settings = get_settings()
+    # Migrations at startup rather than in an entrypoint script: one code path
+    # for compose, bare uvicorn, and tests. Idempotent (fast-path check plus an
+    # advisory lock in run_migrations), so restarts and redeploys are no-ops.
+    await asyncio.to_thread(run_migrations, settings)
+    await init_pool(settings)
+    try:
+        async with get_pool().connection() as conn:
+            await ensure_admin_user(conn, settings)
+        yield
+    finally:
+        await close_pool()
 
 
 def create_app() -> FastAPI:
@@ -84,7 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])
 
     @app.get("/healthz")
-    def healthz():
+    async def healthz():
         return {"ok": True, "version": settings.version}
 
     @app.exception_handler(StarletteHTTPException)
@@ -121,8 +132,12 @@ def create_app() -> FastAPI:
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def spa(full_path: str):
+            # Dropped legacy endpoints must 404 even with a web bundle
+            # present — the SPA fallback would otherwise answer them with
+            # index.html (docs/STACK.md §4: "no /health and no /api-docs*").
             if full_path.startswith("api/") or full_path in (
                 "healthz", "docs", "redoc", "openapi.json",
+                "health", "api-docs", "api-docs.json",
             ):
                 raise HTTPException(status_code=404)
             if full_path:

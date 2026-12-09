@@ -1,13 +1,18 @@
-"""Meals domain — pure business logic.
+"""Meals domain — pure business logic (async, psycopg3 over Postgres).
 
-Every function here takes an open sqlite connection plus plain values and
-returns plain dicts/lists. Nothing in this module imports FastAPI or pydantic;
-routers do the HTTP translation. Business functions accept `data` as a dict so
-the pydantic schemas stay an HTTP-boundary concern.
+Every function here takes an open async connection plus plain values and
+returns plain dicts/lists/scalars. Nothing in this module imports FastAPI or
+pydantic; routers do the HTTP translation. Business functions accept `data` as
+a dict so the pydantic schemas stay an HTTP-boundary concern.
+
+Temporal columns are real Postgres types (date/time/timestamptz); the wire
+contract is unchanged — `_meal_dict` serialises them back to the exact strings
+the sqlite TEXT columns used to produce.
 """
 
 import math
-from datetime import date, datetime, timedelta, timezone
+from datetime import date as date_type
+from datetime import datetime, time as time_type, timedelta, timezone
 
 # Meal type is NOT stored — it is derived from `time` at read time, exactly as
 # the Express backend did. Bands are half-open on the hour, inclusive of the
@@ -62,10 +67,27 @@ def _date_str(d) -> str:
     return d.strftime("%Y-%m-%d")
 
 
-def parse_date(value: str) -> date:
+def parse_date(value: str) -> date_type:
     """Strict YYYY-MM-DD -> date. Raises ValueError on anything else, including
     a well-formed but non-existent date such as 2024-02-30."""
     return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def parse_time(value: str) -> time_type:
+    """Strict HH:MM -> time (the API never accepts seconds)."""
+    return datetime.strptime(value, "%H:%M").time()
+
+
+def _coerce(col: str, value):
+    """Bound-parameter adaptation for the temporal columns: send real
+    date/time objects so Postgres never has to guess a text cast."""
+    if value is None:
+        return None
+    if col == "date" and isinstance(value, str):
+        return parse_date(value)
+    if col == "time" and isinstance(value, str):
+        return parse_time(value)
+    return value
 
 
 def meal_type_for_time(time_str: str | None) -> str:
@@ -80,7 +102,17 @@ def meal_type_for_time(time_str: str | None) -> str:
 
 
 def _meal_dict(row) -> dict:
+    """Row -> wire dict. `user_id` stays internal (not part of the API
+    contract; B2 decides if/when it is exposed), `meal_type` is derived, and
+    temporal values are serialised exactly as the sqlite TEXT contract did."""
     meal = dict(row)
+    meal.pop("user_id", None)
+    if isinstance(meal.get("date"), date_type):
+        meal["date"] = meal["date"].strftime("%Y-%m-%d")
+    if isinstance(meal.get("time"), time_type):
+        meal["time"] = meal["time"].strftime("%H:%M")
+    if isinstance(meal.get("created_at"), datetime):
+        meal["created_at"] = iso(meal["created_at"])
     meal["meal_type"] = meal_type_for_time(meal.get("time"))
     return meal
 
@@ -89,42 +121,56 @@ def _round(value) -> float:
     return round(value or 0.0, 2)
 
 
-def create_meal(conn, data: dict, now=None) -> dict:
+async def resolve_user_id(conn, settings) -> int:
+    """Owner id for new meals.
+
+    B1: every meal belongs to the seeded admin user — auth is still env-based
+    and there is exactly one account. B2 replaces this with the authenticated
+    request user; the `meals.user_id` column and index already exist.
+    """
+    cur = await conn.execute("SELECT id FROM users WHERE username = %s", (settings.admin_user,))
+    row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError(
+            f"no user named {settings.admin_user!r} — startup seeding did not run"
+        )
+    return row["id"]
+
+
+async def create_meal(conn, data: dict, settings, now=None) -> dict:
     now = now or now_utc()
-    created_at = iso(now)
-    values = [data.get(col) for col in MEAL_COLUMNS]
-    cur = conn.execute(
-        "INSERT INTO meals (date, time, meal_name, quantity, unit, calories, protein, carbs,"
-        " fat, fiber, sugar, notes, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        values + [created_at],
+    user_id = await resolve_user_id(conn, settings)
+    values = [_coerce(col, data.get(col)) for col in MEAL_COLUMNS]
+    cur = await conn.execute(
+        "INSERT INTO meals (user_id, date, time, meal_name, quantity, unit, calories, protein,"
+        " carbs, fat, fiber, sugar, notes, created_at)"
+        " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+        [user_id] + values + [now],
     )
-    conn.commit()
-    row = conn.execute("SELECT * FROM meals WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return _meal_dict(row)
+    return _meal_dict(await cur.fetchone())
 
 
-def get_meal(conn, meal_id: int) -> dict | None:
-    row = conn.execute("SELECT * FROM meals WHERE id = ?", (meal_id,)).fetchone()
+async def get_meal(conn, meal_id: int) -> dict | None:
+    cur = await conn.execute("SELECT * FROM meals WHERE id = %s", (meal_id,))
+    row = await cur.fetchone()
     return _meal_dict(row) if row else None
 
 
-def update_meal(conn, meal_id: int, data: dict) -> dict | None:
-    if get_meal(conn, meal_id) is None:
+async def update_meal(conn, meal_id: int, data: dict) -> dict | None:
+    if await get_meal(conn, meal_id) is None:
         return None
     fields = [col for col in MEAL_COLUMNS if col in data]
     if fields:
-        assignments = ", ".join(f"{col} = ?" for col in fields)
-        conn.execute(
-            f"UPDATE meals SET {assignments} WHERE id = ?",
-            [data[col] for col in fields] + [meal_id],
+        assignments = ", ".join(f"{col} = %s" for col in fields)
+        await conn.execute(
+            f"UPDATE meals SET {assignments} WHERE id = %s",
+            [_coerce(col, data[col]) for col in fields] + [meal_id],
         )
-        conn.commit()
-    return get_meal(conn, meal_id)
+    return await get_meal(conn, meal_id)
 
 
-def delete_meal(conn, meal_id: int) -> bool:
-    cur = conn.execute("DELETE FROM meals WHERE id = ?", (meal_id,))
-    conn.commit()
+async def delete_meal(conn, meal_id: int) -> bool:
+    cur = await conn.execute("DELETE FROM meals WHERE id = %s", (meal_id,))
     return cur.rowcount > 0
 
 
@@ -146,8 +192,8 @@ def offset_pagination_meta(page: int, limit: int, total: int) -> dict:
     }
 
 
-def list_meals(conn, date: str | None = None, page: int = 1, limit: int = DEFAULT_LIMIT,
-               after: int | None = None) -> dict:
+async def list_meals(conn, date: str | None = None, page: int = 1, limit: int = DEFAULT_LIMIT,
+                     after: int | None = None) -> dict:
     """Paged meal list, newest date first and chronological within a date.
 
     `after` is a cursor (id > after) layered on top of offset paging. `total`
@@ -159,18 +205,25 @@ def list_meals(conn, date: str | None = None, page: int = 1, limit: int = DEFAUL
     where = []
     params = []
     if date:
-        where.append("date = ?")
-        params.append(date)
+        # An unparseable filter matched nothing when the column was TEXT; a
+        # NULL bind parameter reproduces that instead of raising a cast error.
+        where.append("date = %s")
+        try:
+            params.append(parse_date(date))
+        except ValueError:
+            params.append(None)
     if after is not None:
-        where.append("id > ?")
+        where.append("id > %s")
         params.append(after)
     clause = ("WHERE " + " AND ".join(where)) if where else ""
 
-    total = conn.execute(f"SELECT COUNT(*) c FROM meals {clause}", params).fetchone()["c"]
-    rows = conn.execute(
-        f"SELECT * FROM meals {clause} ORDER BY date DESC, time ASC LIMIT ? OFFSET ?",
+    cur = await conn.execute(f"SELECT COUNT(*) AS c FROM meals {clause}", params)
+    total = (await cur.fetchone())["c"]
+    cur = await conn.execute(
+        f"SELECT * FROM meals {clause} ORDER BY date DESC, time ASC LIMIT %s OFFSET %s",
         params + [limit, (page - 1) * limit],
-    ).fetchall()
+    )
+    rows = await cur.fetchall()
 
     return {
         "total": total,
@@ -191,14 +244,17 @@ def _sums_from_row(row) -> dict:
     return {f"total_{col}": _round(row[f"total_{col}"]) for col in SUM_COLUMNS}
 
 
-def get_daily_summary(conn, date: str) -> dict:
-    totals = conn.execute(
-        f"SELECT COUNT(*) AS meal_count, {_sums_select()} FROM meals WHERE date = ?",
-        (date,),
-    ).fetchone()
-    meals = conn.execute(
-        "SELECT * FROM meals WHERE date = ? ORDER BY time ASC", (date,)
-    ).fetchall()
+async def get_daily_summary(conn, date: str) -> dict:
+    d = parse_date(date)
+    cur = await conn.execute(
+        f"SELECT COUNT(*) AS meal_count, {_sums_select()} FROM meals WHERE date = %s",
+        (d,),
+    )
+    totals = await cur.fetchone()
+    cur = await conn.execute(
+        "SELECT * FROM meals WHERE date = %s ORDER BY time ASC", (d,)
+    )
+    meals = await cur.fetchall()
     return {
         "date": date,
         "meal_count": totals["meal_count"],
@@ -207,7 +263,7 @@ def get_daily_summary(conn, date: str) -> dict:
     }
 
 
-def get_weekly_summary(conn, end_date: str, days: int = 7) -> dict:
+async def get_weekly_summary(conn, end_date: str, days: int = 7) -> dict:
     """Daily totals for the `days` ending on `end_date` (inclusive).
 
     One grouped query over the whole range instead of the Express backend's
@@ -219,21 +275,22 @@ def get_weekly_summary(conn, end_date: str, days: int = 7) -> dict:
     end = parse_date(end_date)
     start = end - timedelta(days=days - 1)
 
-    rows = conn.execute(
+    cur = await conn.execute(
         f"SELECT date, COUNT(*) AS meal_count, {_sums_select()} FROM meals"
-        " WHERE date BETWEEN ? AND ? GROUP BY date",
-        (_date_str(start), _date_str(end)),
-    ).fetchall()
-    by_date = {r["date"]: r for r in rows}
+        " WHERE date BETWEEN %s AND %s GROUP BY date",
+        (start, end),
+    )
+    rows = await cur.fetchall()
+    by_date = {r["date"]: r for r in rows}  # keyed by datetime.date
 
     empty = {f"total_{col}": 0.0 for col in SUM_COLUMNS}
     summaries = []
     for offset in range(days):
-        d = _date_str(start + timedelta(days=offset))
+        d = start + timedelta(days=offset)
         row = by_date.get(d)
         totals = _sums_from_row(row) if row else dict(empty)
         summaries.append({
-            "date": d,
+            "date": _date_str(d),
             "meal_count": row["meal_count"] if row else 0,
             **totals,
         })

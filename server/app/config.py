@@ -1,12 +1,43 @@
+import re
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# db_schema is interpolated into DDL and into the libpq `options` string, so it
+# must be a plain SQL identifier. This regex is the injection guard; values are
+# additionally quoted with psycopg.sql.Identifier where possible.
+SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    sqlite_path: str = "./data/diet.db"
+    # Postgres DSN in URL form, e.g.
+    #   postgresql://dietapp:secret@localhost:5432/dietapp
+    # Read from the conventional DATABASE_URL env var (pydantic-settings maps
+    # the field name case-insensitively). The dev-insecure default below only
+    # exists so a fresh checkout boots against the compose `db` service.
+    database_url: str = "postgresql://dietapp:secret@localhost:5432/dietapp"
+
+    # Every object the app creates (tables, indexes, functions, alembic_version)
+    # lives in this schema via search_path — production shares a Postgres
+    # instance with another project and must never collide with it or write to
+    # `public`. `public` stays on the runtime search_path *after* the app schema
+    # solely so pg_trgm/unaccent helpers resolve wherever the DBA installed
+    # them; the app never creates anything there.
+    db_schema: str = "dietapp"
+
+    # psycopg_pool sizing. max_size caps concurrent checked-out connections;
+    # requests beyond that queue (up to the pool timeout) instead of failing.
+    db_pool_min_size: int = 2
+    db_pool_max_size: int = 10
+
+    # Per-connection statement_timeout in milliseconds (0 disables). On the
+    # shared production instance this stops a runaway query from hogging the
+    # server. Migrations run on their own connection without this limit.
+    db_statement_timeout_ms: int = 30_000
+
     static_dir: str = "./static"
 
     jwt_secret: str = "dev-insecure-secret"
@@ -27,6 +58,13 @@ class Settings(BaseSettings):
     # "http://localhost:5173". Empty (the default) allows no cross-origin
     # requests at all — the web client is served same-origin from static_dir.
     cors_origins: str = ""
+
+    @field_validator("db_schema")
+    @classmethod
+    def _validate_db_schema(cls, v: str) -> str:
+        if not SQL_IDENTIFIER_RE.match(v):
+            raise ValueError("db_schema must match [A-Za-z_][A-Za-z0-9_]*")
+        return v
 
     @property
     def version(self) -> str:

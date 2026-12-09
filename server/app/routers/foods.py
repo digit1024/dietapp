@@ -8,7 +8,7 @@ router = APIRouter(dependencies=[Depends(current_user)])
 
 
 @router.get("/foods/search")
-def search(
+async def search(
     q: str = Query(min_length=1),
     min_calories: float | None = Query(default=None, alias="minCalories"),
     max_calories: float | None = Query(default=None, alias="maxCalories"),
@@ -33,10 +33,10 @@ def search(
         )
 
     page, limit = agg.clamp_pagination(page, limit)
-    items = foods.search_foods(
+    items = await foods.search_foods(
         conn, q, min_calories, max_calories, page, limit, include_nutrients
     )
-    total = foods.count_search(conn, q, min_calories, max_calories)
+    total = await foods.count_search(conn, q, min_calories, max_calories)
     return {
         "total": total,
         "items": items,
@@ -45,12 +45,12 @@ def search(
 
 
 @router.get("/foods/{food_id}")
-def detail(
+async def detail(
     food_id: int,
     include_nutrients: bool = Query(default=False, alias="includeNutrients"),
     conn=Depends(db_conn),
 ):
-    food = foods.get_food(conn, food_id, include_nutrients)
+    food = await foods.get_food(conn, food_id, include_nutrients)
     if food is None:
         raise HTTPException(
             status_code=404, detail={"code": "not_found", "message": "Food not found"}
