@@ -226,6 +226,7 @@ dietapp/
 ├── frontend/         # React web dashboard
 ├── mobile/           # Flutter Android app
 ├── screenshot/       # App screenshots (see gallery above)
+├── CONTRIBUTING.md   # Code quality rules, conventions, and quality gates
 ├── Mobile_app.md     # Mobile development plan
 └── README.md
 ```
@@ -248,6 +249,9 @@ cd mobile && flutter analyze && flutter test
 cd backend && npm run dev
 cd mobile && ./scripts/run_e2e.sh host
 ```
+
+Coding rules, conventions, and the full set of quality gates are in
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
