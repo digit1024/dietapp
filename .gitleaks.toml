@@ -1,0 +1,22 @@
+title = "Diet Tracker gitleaks config"
+# Extend the default ruleset; allowlist example/placeholder files so CI doesn't
+# trip on non-secret sample values.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-placeholder"
+description = "placeholder tokens in example files"
+regex = '''(?i)(change-me|same-value-as|your-|<your|dev-insecure)'''
+secretGroup = 0
+[[rules.allowlists]]
+paths = ['''\.env\.example''']
+
+[allowlist]
+description = "example, docs, and source files with intentional dev defaults/placeholders"
+paths = [
+  '''\.env\.example''',
+  '''server/app/config\.py''',
+  '''docs/.*\.md''',
+  '''README\.md''',
+]

@@ -95,3 +95,32 @@ npm-debug.log*
 
 # Claude settings (if you want to keep these private)
 # .claude/
+
+# ====================================
+# Python (server/, scripts/)
+# ====================================
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ====================================
+# Data / databases
+# ====================================
+data/*
+!data/.gitkeep
+server/data/
+*.db
+*.sqlite3
+
+# ====================================
+# Generated web bundle (flutter build web -> server/static/)
+# Contents are generated; the .gitkeep is tracked so `docker build ./server`
+# works before the first web build (COPY static ./static needs the dir).
+# ====================================
+server/static/*
+!server/static/.gitkeep
