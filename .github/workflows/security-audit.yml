@@ -31,7 +31,7 @@ jobs:
           ./osv-scanner scan lockfile \
             --lockfile=backend/package-lock.json \
             --lockfile=frontend/package-lock.json \
-            --lockfile=mobile/pubspec.lock \
+            --lockfile=app/pubspec.lock \
             --format=sarif \
             --output=osv.sarif \
             --fail-on-high

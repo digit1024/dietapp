@@ -59,7 +59,7 @@ updates:
           - patch
 
   - package-ecosystem: pub
-    directory: "/mobile"
+    directory: "/app"
     schedule:
       interval: weekly
       day: monday
@@ -69,7 +69,7 @@ updates:
     rebase-strategy: auto
 
   - package-ecosystem: gradle
-    directory: "/mobile/android"
+    directory: "/app/android"
     schedule:
       interval: weekly
       day: monday

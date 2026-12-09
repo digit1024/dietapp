@@ -1,0 +1,15 @@
+# Tag declarations for `flutter test`.
+#
+# `e2e` marks the suites that drive a real server. They are skipped by default so
+# the standard gate (`flutter test`) stays hermetic — CI's `--exclude-tags e2e`
+# then only makes that explicit. To actually run them:
+#
+#   ./scripts/run_e2e.sh host            # VM, server on 127.0.0.1:8000
+#   ./scripts/run_e2e.sh device <id>     # on a connected Android device
+#
+# or by hand:
+#
+#   flutter test --tags e2e --run-skipped --dart-define=API_BASE_URL=http://127.0.0.1:8000
+tags:
+  e2e:
+    skip: "Needs a running server — use scripts/run_e2e.sh (it passes --run-skipped)."

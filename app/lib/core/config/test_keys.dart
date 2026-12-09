@@ -1,0 +1,93 @@
+import 'package:flutter/foundation.dart';
+
+/// Widget keys for widget, host and on-device e2e tests.
+abstract final class TestKeys {
+  // Shell navigation
+  static const navToday = Key('nav_today');
+  static const navLog = Key('nav_log');
+  static const navWeek = Key('nav_week');
+  static const navSettings = Key('nav_settings');
+
+  // Login
+  static const loginScreen = Key('login_screen');
+  static const loginUsername = Key('login_username');
+  static const loginPassword = Key('login_password');
+  static const loginSubmit = Key('login_submit');
+  static const loginError = Key('login_error');
+  static const loginServer = Key('login_server');
+  static const loginTestConnection = Key('login_test_connection');
+
+  // Today
+  static const todayScreen = Key('today_screen');
+  static const todayPrevDay = Key('today_prev_day');
+  static const todayNextDay = Key('today_next_day');
+  static const todayEmpty = Key('today_empty');
+  static const todayMealCount = Key('today_meal_count');
+  static const todayCalorieRing = Key('today_calorie_ring');
+  static const todayMacroChips = Key('today_macro_chips');
+  static const todayUserBadge = Key('today_user_badge');
+  static const deleteConfirm = Key('delete_confirm');
+
+  static Key mealTile(int id) => Key('meal_tile_$id');
+  static Key mealDismissible(int id) => Key('meal_dismissible_$id');
+
+  // Edit meal sheet
+  static const editMealSheet = Key('edit_meal_sheet');
+  static const editMealName = Key('edit_meal_name');
+  static const editMealCalories = Key('edit_meal_calories');
+  static const editMealProtein = Key('edit_meal_protein');
+  static const editMealCarbs = Key('edit_meal_carbs');
+  static const editMealFat = Key('edit_meal_fat');
+  static const editMealQuantity = Key('edit_meal_quantity');
+  static const editMealNotes = Key('edit_meal_notes');
+  static const editMealSave = Key('edit_meal_save');
+  static const editMealError = Key('edit_meal_error');
+
+  // Log meal (food search)
+  static const logScreen = Key('log_screen');
+  static const logSearch = Key('log_search');
+  static const logSaveMeal = Key('log_save_meal');
+  static const logPortion = Key('log_portion');
+  static const logQuantity = Key('log_quantity');
+  static const logPreview = Key('log_preview');
+  static const logSearchTab = Key('log_tab_search');
+  static const logManualTab = Key('log_tab_manual');
+
+  static Key foodResult(int index) => Key('food_result_$index');
+
+  // Log meal (manual entry)
+  static const manualForm = Key('manual_meal_form');
+  static const manualName = Key('manual_meal_name');
+  static const manualCalories = Key('manual_meal_calories');
+  static const manualProtein = Key('manual_meal_protein');
+  static const manualCarbs = Key('manual_meal_carbs');
+  static const manualFat = Key('manual_meal_fat');
+  static const manualQuantity = Key('manual_meal_quantity');
+  static const manualTime = Key('manual_meal_time');
+  static const manualSubmit = Key('manual_meal_submit');
+  static const manualError = Key('manual_meal_error');
+
+  /// Meal-type choice chip, shared by the manual form and the edit sheet.
+  static Key mealType(String type) => Key('meal_type_$type');
+
+  // Week / trends
+  static const weekScreen = Key('week_screen');
+  static const weekPrev = Key('week_prev');
+  static const weekNext = Key('week_next');
+  static const weekChart = Key('week_chart');
+  static const weekAverages = Key('week_averages');
+
+  // Settings
+  static const settingsScreen = Key('settings_screen');
+  static const settingsServerUrl = Key('settings_server_url');
+  static const settingsServerSave = Key('settings_server_save');
+  static const settingsTestConnection = Key('settings_test_connection');
+  static const settingsGoals = Key('settings_goals');
+  static const settingsUsername = Key('settings_username');
+  static const settingsLogout = Key('settings_logout');
+  static const goalsCalories = Key('goals_calories');
+  static const goalsProtein = Key('goals_protein');
+  static const goalsCarbs = Key('goals_carbs');
+  static const goalsFat = Key('goals_fat');
+  static const goalsSave = Key('goals_save');
+}
