@@ -6,7 +6,12 @@ import 'package:dio/dio.dart';
 /// (`{"error": {"code", "message", "details"}}`, see docs/STACK.md §4); this
 /// class is its Dart mirror.
 class ApiException implements Exception {
-  ApiException(this.message, {this.code, this.statusCode, this.details = const {}});
+  ApiException(
+    this.message, {
+    this.code,
+    this.statusCode,
+    this.details = const {},
+  });
 
   /// Builds an exception from a failed request, unwrapping the error envelope
   /// when there is one and falling back to a per-[DioExceptionType] message.
@@ -20,10 +25,7 @@ class ApiException implements Exception {
         details: envelope.details,
       );
     }
-    return ApiException(
-      _messageForType(e),
-      statusCode: e.response?.statusCode,
-    );
+    return ApiException(_messageForType(e), statusCode: e.response?.statusCode);
   }
 
   final String message;
@@ -56,7 +58,11 @@ ErrorEnvelope? parseErrorEnvelope(dynamic body) {
 }
 
 class ErrorEnvelope {
-  const ErrorEnvelope({required this.message, this.code, this.details = const {}});
+  const ErrorEnvelope({
+    required this.message,
+    this.code,
+    this.details = const {},
+  });
 
   final String message;
   final String? code;

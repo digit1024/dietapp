@@ -117,7 +117,7 @@ class FoodPortion {
     } else if (measureUnit is String) {
       modifier = measureUnit;
     }
-    modifier ??= j['modifier']?.toString() ?? j['portionDescription']?.toString();
+    modifier ??= j['modifier']?.toString();
     if (modifier != null && modifier.trim().isEmpty) modifier = null;
 
     return FoodPortion(

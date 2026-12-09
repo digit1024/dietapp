@@ -81,7 +81,9 @@ ThemeData themeData({required Brightness brightness}) {
       elevation: 0,
       color: scheme.surfaceContainerLow,
       margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppColors.radius)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppColors.radius),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(

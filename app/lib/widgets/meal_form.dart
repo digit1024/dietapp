@@ -10,10 +10,7 @@ import 'common.dart';
 /// [Meal]. Shared by the manual entry form and the edit sheet.
 class MealFormController {
   MealFormController.blank({DateTime? now})
-    : this._(
-        seed: null,
-        now: now ?? DateTime.now(),
-      );
+    : this._(seed: null, now: now ?? DateTime.now());
 
   MealFormController.fromMeal(Meal meal) : this._(seed: meal);
 
@@ -29,7 +26,10 @@ class MealFormController {
       carbs = TextEditingController(text: _number(seed?.carbs)),
       fat = TextEditingController(text: _number(seed?.fat)),
       notes = TextEditingController(text: seed?.notes ?? ''),
-      mealType = ValueNotifier<String?>(seed?.mealType);
+      mealType = ValueNotifier<String?>(seed?.mealType),
+      _fiber = seed?.fiber,
+      _sugar = seed?.sugar,
+      _createdAt = seed?.createdAt;
 
   final TextEditingController name;
   final TextEditingController time;
@@ -44,6 +44,12 @@ class MealFormController {
   /// Null until the user picks one: the type is derived by the server from the
   /// time, so a blank selection simply means "keep the time as it is".
   final ValueNotifier<String?> mealType;
+
+  /// Columns the form does not edit but must not drop: an update sends the whole
+  /// object, so anything not carried over here would be silently erased.
+  final double? _fiber;
+  final double? _sugar;
+  final String? _createdAt;
 
   static String? _number(double? value) {
     if (value == null) return null;
@@ -62,7 +68,11 @@ class MealFormController {
     if (kcal == null || kcal < 0) return 'Enter the calories';
     final amount = num.tryParse(quantity.text.trim());
     if (amount == null || amount <= 0) return 'Quantity must be greater than 0';
-    for (final field in [(protein, 'Protein'), (carbs, 'Carbs'), (fat, 'Fat')]) {
+    for (final field in [
+      (protein, 'Protein'),
+      (carbs, 'Carbs'),
+      (fat, 'Fat'),
+    ]) {
       final text = field.$1.text.trim();
       if (text.isEmpty) continue;
       final value = num.tryParse(text);
@@ -82,8 +92,11 @@ class MealFormController {
     protein: _optional(protein),
     carbs: _optional(carbs),
     fat: _optional(fat),
+    fiber: _fiber,
+    sugar: _sugar,
     notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
     mealType: mealType.value,
+    createdAt: _createdAt,
   );
 
   static double? _optional(TextEditingController controller) =>
@@ -164,7 +177,9 @@ class MealForm extends StatelessWidget {
               child: TextField(
                 key: TestKeys.manualQuantity,
                 controller: controller.quantity,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(labelText: 'Quantity'),
               ),
             ),
@@ -184,7 +199,9 @@ class MealForm extends StatelessWidget {
               child: TextField(
                 key: TestKeys.manualCalories,
                 controller: controller.calories,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(labelText: 'Calories'),
               ),
             ),
@@ -193,7 +210,9 @@ class MealForm extends StatelessWidget {
               child: TextField(
                 key: TestKeys.manualProtein,
                 controller: controller.protein,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(labelText: 'Protein (g)'),
               ),
             ),
@@ -206,7 +225,9 @@ class MealForm extends StatelessWidget {
               child: TextField(
                 key: TestKeys.manualCarbs,
                 controller: controller.carbs,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(labelText: 'Carbs (g)'),
               ),
             ),
@@ -215,7 +236,9 @@ class MealForm extends StatelessWidget {
               child: TextField(
                 key: TestKeys.manualFat,
                 controller: controller.fat,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
                 decoration: const InputDecoration(labelText: 'Fat (g)'),
               ),
             ),

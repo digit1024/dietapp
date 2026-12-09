@@ -31,7 +31,10 @@ class FoodRepository {
         .whereType<Map>()
         .map((e) => Food.fromJson(Map<String, dynamic>.from(e)))
         .toList();
-    return (total: (body['total'] as num?)?.toInt() ?? items.length, items: items);
+    return (
+      total: (body['total'] as num?)?.toInt() ?? items.length,
+      items: items,
+    );
   }
 
   Future<Food> getById(int id) async =>

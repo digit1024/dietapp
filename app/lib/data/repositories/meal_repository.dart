@@ -10,9 +10,10 @@ class MealRepository {
 
   final ApiClient _client;
 
-  Future<DailySummary> getDailySummary(String date) async => DailySummary.fromJson(
-    await _client.getMap('/api/v1/meals/summary/$date'),
-  );
+  Future<DailySummary> getDailySummary(String date) async =>
+      DailySummary.fromJson(
+        await _client.getMap('/api/v1/meals/summary/$date'),
+      );
 
   Future<WeeklySummary> getWeeklySummary({
     required String endDate,
@@ -33,7 +34,8 @@ class MealRepository {
   );
 
   /// Answers `204` with an empty body, or `404` when the meal is gone.
-  Future<void> deleteMeal(int id) => _client.deleteForEmpty('/api/v1/meals/$id');
+  Future<void> deleteMeal(int id) =>
+      _client.deleteForEmpty('/api/v1/meals/$id');
 }
 
 final mealRepositoryProvider = Provider<MealRepository>(

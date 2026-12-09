@@ -63,7 +63,9 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
           TextField(
             key: TestKeys.goalsCalories,
             controller: _calories,
-            decoration: const InputDecoration(labelText: 'Daily calories (kcal)'),
+            decoration: const InputDecoration(
+              labelText: 'Daily calories (kcal)',
+            ),
             keyboardType: TextInputType.number,
           ),
           const SizedBox(height: 12),

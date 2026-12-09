@@ -113,7 +113,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       suffixIcon: IconButton(
                         tooltip: _obscure ? 'Show password' : 'Hide password',
                         icon: Icon(
-                          _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                          _obscure
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
                         ),
                         onPressed: () => setState(() => _obscure = !_obscure),
                       ),
@@ -162,7 +164,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       onPressed: state.busy ? null : _editServer,
                       icon: const Icon(Icons.dns_outlined, size: 16),
                       label: Text(
-                        auth.baseUrl.isEmpty ? AppConfig.defaultServer : auth.baseUrl,
+                        auth.baseUrl.isEmpty
+                            ? AppConfig.defaultServer
+                            : auth.baseUrl,
                         style: AppText.ui(size: 12),
                       ),
                     ),

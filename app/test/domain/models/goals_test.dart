@@ -21,22 +21,27 @@ void main() {
     });
 
     test('emits snake_case keys', () {
-      expect(
-        const Goals().toJson().keys,
-        ['calorie_goal', 'protein_goal', 'carbs_goal', 'fat_goal'],
-      );
+      expect(const Goals().toJson().keys, [
+        'calorie_goal',
+        'protein_goal',
+        'carbs_goal',
+        'fat_goal',
+      ]);
     });
 
-    test('survives a missing key, a null and an int where a double is wanted', () {
-      final goals = Goals.fromJson({
-        'calorie_goal': null,
-        'protein_goal': 90, // int on the wire, double in Dart
-      });
-      expect(goals.calorieGoal, 2000);
-      expect(goals.proteinGoal, 90.0);
-      expect(goals.carbsGoal, 200);
-      expect(goals.fatGoal, 65);
-    });
+    test(
+      'survives a missing key, a null and an int where a double is wanted',
+      () {
+        final goals = Goals.fromJson({
+          'calorie_goal': null,
+          'protein_goal': 90, // int on the wire, double in Dart
+        });
+        expect(goals.calorieGoal, 2000);
+        expect(goals.proteinGoal, 90.0);
+        expect(goals.carbsGoal, 200);
+        expect(goals.fatGoal, 65);
+      },
+    );
 
     test('copyWith keeps the untouched targets', () {
       const goals = Goals();

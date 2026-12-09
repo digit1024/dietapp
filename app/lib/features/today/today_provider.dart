@@ -37,7 +37,7 @@ final selectedDateIsoProvider = Provider<String>(
   (ref) => formatDate(ref.watch(selectedDateProvider)),
 );
 
-final dailySummaryProvider =
-    FutureProvider.autoDispose.family<DailySummary, String>((ref, date) {
+final dailySummaryProvider = FutureProvider.autoDispose
+    .family<DailySummary, String>((ref, date) {
       return ref.watch(mealRepositoryProvider).getDailySummary(date);
     });

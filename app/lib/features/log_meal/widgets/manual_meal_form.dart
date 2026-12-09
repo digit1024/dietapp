@@ -40,7 +40,8 @@ class _ManualMealFormState extends ConsumerState<ManualMealForm> {
 
     if (!saved) {
       setState(
-        () => _error = ref.read(mealSaveProvider).error ?? 'Could not save the meal',
+        () => _error =
+            ref.read(mealSaveProvider).error ?? 'Could not save the meal',
       );
       return;
     }

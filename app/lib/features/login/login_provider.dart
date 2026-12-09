@@ -16,11 +16,8 @@ class LoginState {
   /// Result of a successful "Test connection".
   final String? notice;
 
-  LoginState copyWith({bool? busy, String? error, String? notice}) => LoginState(
-    busy: busy ?? this.busy,
-    error: error,
-    notice: notice,
-  );
+  LoginState copyWith({bool? busy, String? error, String? notice}) =>
+      LoginState(busy: busy ?? this.busy, error: error, notice: notice);
 }
 
 class LoginController extends Notifier<LoginState> {
@@ -72,7 +69,9 @@ class LoginController extends Notifier<LoginState> {
           .read(authRepositoryProvider)
           .healthCheck(baseUrl);
       state = LoginState(
-        notice: version.isEmpty ? 'Server reachable' : 'Server reachable · v$version',
+        notice: version.isEmpty
+            ? 'Server reachable'
+            : 'Server reachable · v$version',
       );
     } on ApiException catch (e) {
       state = LoginState(error: e.message);

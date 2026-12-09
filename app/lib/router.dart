@@ -50,9 +50,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/today',
-                builder: (_, state) => TodayScreen(
-                  initialDate: state.uri.queryParameters['date'],
-                ),
+                builder: (_, state) =>
+                    TodayScreen(initialDate: state.uri.queryParameters['date']),
               ),
             ],
           ),
@@ -68,7 +67,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: [
-              GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+              GoRoute(
+                path: '/settings',
+                builder: (_, _) => const SettingsScreen(),
+              ),
             ],
           ),
         ],

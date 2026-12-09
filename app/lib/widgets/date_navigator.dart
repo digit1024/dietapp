@@ -29,7 +29,11 @@ class DateNavigator extends StatelessWidget {
 
   DateTime _shift(int direction) => switch (scope) {
     DateScope.day => DateTime(value.year, value.month, value.day + direction),
-    DateScope.week => DateTime(value.year, value.month, value.day + 7 * direction),
+    DateScope.week => DateTime(
+      value.year,
+      value.month,
+      value.day + 7 * direction,
+    ),
   };
 
   String get _label => switch (scope) {
@@ -52,7 +56,9 @@ class DateNavigator extends StatelessWidget {
       initialDate: value,
       firstDate: DateTime(2020),
       lastDate: DateTime(now.year + 1, now.month, now.day),
-      helpText: scope == DateScope.week ? 'Pick the week ending on' : 'Pick a date',
+      helpText: scope == DateScope.week
+          ? 'Pick the week ending on'
+          : 'Pick a date',
     );
     if (picked != null) onChanged(picked);
   }

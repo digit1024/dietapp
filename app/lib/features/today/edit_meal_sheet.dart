@@ -34,7 +34,9 @@ class EditMealSheet extends ConsumerStatefulWidget {
 }
 
 class _EditMealSheetState extends ConsumerState<EditMealSheet> {
-  late final MealFormController _form = MealFormController.fromMeal(widget.meal);
+  late final MealFormController _form = MealFormController.fromMeal(
+    widget.meal,
+  );
   bool _saving = false;
   String? _error;
 
@@ -57,10 +59,7 @@ class _EditMealSheetState extends ConsumerState<EditMealSheet> {
     });
     // Captured before the pop: the sheet's own context is gone afterwards.
     final messenger = ScaffoldMessenger.of(context);
-    final updated = _form.buildMeal(
-      date: widget.meal.date,
-      id: widget.meal.id,
-    );
+    final updated = _form.buildMeal(date: widget.meal.date, id: widget.meal.id);
 
     try {
       await ref.read(mealRepositoryProvider).updateMeal(updated);

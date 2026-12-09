@@ -1,0 +1,128 @@
+import 'package:dietapp/core/api/api_exception.dart';
+import 'package:dietapp/core/auth/auth_provider.dart';
+import 'package:dietapp/core/auth/memory_auth_storage.dart';
+import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/features/settings/settings_screen.dart';
+import 'package:dietapp/domain/models/goals.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+import '../../helpers/app_harness.dart';
+
+void main() {
+  late MockAuthRepository auth;
+  late MemoryAuthStorage storage;
+
+  setUp(() {
+    auth = MockAuthRepository();
+    storage = MemoryAuthStorage(
+      baseUrl: 'http://test.local',
+      token: 'jwt-token',
+    );
+  });
+
+  Future<void> pumpSettings(WidgetTester tester, {Goals? goals}) => pumpScreen(
+    tester,
+    const SettingsScreen(),
+    auth: auth,
+    authState: const AuthState(
+      baseUrl: 'http://test.local',
+      token: 'jwt-token',
+      username: 'admin',
+    ),
+    authStorage: storage,
+    goals: goals,
+  );
+
+  testWidgets('shows the account, the server and the goals', (tester) async {
+    await pumpSettings(tester, goals: const Goals(calorieGoal: 2200));
+
+    expect(find.byKey(TestKeys.settingsUsername), findsOneWidget);
+    expect(find.text('admin'), findsOneWidget);
+    expect(find.text('http://test.local'), findsOneWidget);
+    expect(find.text('2200 kcal · P 150g · C 200g · F 65g'), findsOneWidget);
+    expect(find.text('GET /healthz'), findsOneWidget);
+  });
+
+  testWidgets('tests the connection and reports the version', (tester) async {
+    when(() => auth.healthCheck(any())).thenAnswer((_) async => '1.0.0');
+    await pumpSettings(tester);
+
+    await tapFinder(tester, find.byKey(TestKeys.settingsTestConnection));
+
+    verify(() => auth.healthCheck('http://test.local')).called(1);
+    expect(find.text('Server reachable · v1.0.0'), findsOneWidget);
+  });
+
+  testWidgets('reports an unreachable server', (tester) async {
+    when(() => auth.healthCheck(any()))
+        .thenThrow(ApiException('Cannot reach the server (network or URL)'));
+    await pumpSettings(tester);
+
+    await tapFinder(tester, find.byKey(TestKeys.settingsTestConnection));
+
+    expect(
+      find.text('Cannot reach the server (network or URL)'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('saves a new server URL and keeps it', (tester) async {
+    await pumpSettings(tester);
+
+    await tapFinder(tester, find.text('Server URL'));
+    expect(find.byKey(TestKeys.settingsServerUrl), findsOneWidget);
+    await tester.enterText(
+      find.byKey(TestKeys.settingsServerUrl),
+      'http://192.168.1.20:8000/',
+    );
+    await tapFinder(tester, find.byKey(TestKeys.settingsServerSave));
+
+    expect(find.text('Server URL updated'), findsOneWidget);
+    // Trailing slashes are stripped so request paths stay correct.
+    expect(storage.getBaseUrl(), 'http://192.168.1.20:8000');
+    expect(find.text('http://192.168.1.20:8000'), findsOneWidget);
+  });
+
+  testWidgets('cancelling the dialog leaves the URL alone', (tester) async {
+    await pumpSettings(tester);
+
+    await tapFinder(tester, find.text('Server URL'));
+    await tester.enterText(
+      find.byKey(TestKeys.settingsServerUrl),
+      'http://other:8000',
+    );
+    await tapFinder(tester, find.text('Cancel'));
+
+    expect(storage.getBaseUrl(), 'http://test.local');
+  });
+
+  testWidgets('logging out clears the token and returns to the login screen', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+
+    await tapFinder(tester, find.byKey(TestKeys.settingsLogout));
+    expect(find.text('Log out?'), findsOneWidget);
+    // Two "Log out" labels are on screen: the tile and the dialog's action.
+    await tapFinder(
+      tester,
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Log out'),
+      ),
+    );
+
+    expect(await storage.getToken(), isNull);
+    expectRoutedToLogin(tester);
+  });
+
+  testWidgets('opening goals navigates to the goals route', (tester) async {
+    await pumpSettings(tester);
+
+    await tapFinder(tester, find.byKey(TestKeys.settingsGoals));
+
+    expect(find.text('stub:/goals'), findsOneWidget);
+  });
+}

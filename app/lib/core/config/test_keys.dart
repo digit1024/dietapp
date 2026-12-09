@@ -31,15 +31,9 @@ abstract final class TestKeys {
   static Key mealTile(int id) => Key('meal_tile_$id');
   static Key mealDismissible(int id) => Key('meal_dismissible_$id');
 
-  // Edit meal sheet
+  // Edit meal sheet. The field keys are shared with the manual form because
+  // both render the same `MealForm`, and only one of them is ever on screen.
   static const editMealSheet = Key('edit_meal_sheet');
-  static const editMealName = Key('edit_meal_name');
-  static const editMealCalories = Key('edit_meal_calories');
-  static const editMealProtein = Key('edit_meal_protein');
-  static const editMealCarbs = Key('edit_meal_carbs');
-  static const editMealFat = Key('edit_meal_fat');
-  static const editMealQuantity = Key('edit_meal_quantity');
-  static const editMealNotes = Key('edit_meal_notes');
   static const editMealSave = Key('edit_meal_save');
   static const editMealError = Key('edit_meal_error');
 
@@ -50,8 +44,6 @@ abstract final class TestKeys {
   static const logPortion = Key('log_portion');
   static const logQuantity = Key('log_quantity');
   static const logPreview = Key('log_preview');
-  static const logSearchTab = Key('log_tab_search');
-  static const logManualTab = Key('log_tab_manual');
 
   static Key foodResult(int index) => Key('food_result_$index');
 

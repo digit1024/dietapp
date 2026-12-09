@@ -28,8 +28,7 @@ final weekEndDateProvider = NotifierProvider<WeekEndDate, DateTime>(
 
 final weeklySummaryProvider = FutureProvider.autoDispose<WeeklySummary>((ref) {
   final end = formatDate(ref.watch(weekEndDateProvider));
-  return ref.watch(mealRepositoryProvider).getWeeklySummary(
-    endDate: end,
-    days: 7,
-  );
+  return ref
+      .watch(mealRepositoryProvider)
+      .getWeeklySummary(endDate: end, days: 7);
 });

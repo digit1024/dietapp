@@ -123,7 +123,9 @@ void main() {
     expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
   });
 
-  testWidgets('updates a meal, macros included, from the edit sheet', (tester) async {
+  testWidgets('updates a meal, macros included, from the edit sheet', (
+    tester,
+  ) async {
     await api.cleanupTestMeals();
     await api.createMeal(
       date: ApiTestHelper.isoDate(),
@@ -136,7 +138,7 @@ void main() {
     await settle(tester, maxSeconds: 15);
 
     await tester.enterText(
-      find.byKey(TestKeys.editMealName),
+      find.byKey(TestKeys.manualName),
       '${ApiTestHelper.mealPrefix}Edited',
     );
     await tester.enterText(find.byKey(TestKeys.manualCalories), '555');
@@ -172,7 +174,9 @@ void main() {
     expect(logged['meal_type'], 'lunch');
   });
 
-  testWidgets('searches a food and logs it when the food DB is populated', (tester) async {
+  testWidgets('searches a food and logs it when the food DB is populated', (
+    tester,
+  ) async {
     if (!await api.hasFoodSearchResults('chicken')) {
       // The food table is empty on this server; there is nothing to search.
       return;

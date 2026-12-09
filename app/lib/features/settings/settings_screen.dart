@@ -169,9 +169,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     child: Row(
                       children: [
                         Icon(
-                          _connectionFailed ? Icons.error_outline : Icons.check_circle_outline,
+                          _connectionFailed
+                              ? Icons.error_outline
+                              : Icons.check_circle_outline,
                           size: 16,
-                          color: _connectionFailed ? scheme.error : scheme.primary,
+                          color: _connectionFailed
+                              ? scheme.error
+                              : scheme.primary,
                         ),
                         const SizedBox(width: 6),
                         Expanded(
@@ -179,7 +183,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             _connectionResult!,
                             style: AppText.ui(
                               size: 12,
-                              color: _connectionFailed ? scheme.error : scheme.primary,
+                              color: _connectionFailed
+                                  ? scheme.error
+                                  : scheme.primary,
                             ),
                           ),
                         ),

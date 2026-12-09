@@ -28,11 +28,16 @@ class AppCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final card = Card(child: Padding(padding: padding, child: child));
+    final card = Card(
+      child: Padding(padding: padding, child: child),
+    );
     if (onTap == null) return card;
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(padding: padding, child: child),
+      ),
     );
   }
 }
@@ -248,7 +253,10 @@ class ErrorView extends StatelessWidget {
             ],
             if (onReauth != null) ...[
               const SizedBox(height: 8),
-              TextButton(onPressed: onReauth, child: const Text('Sign in again')),
+              TextButton(
+                onPressed: onReauth,
+                child: const Text('Sign in again'),
+              ),
             ],
           ],
         ),
@@ -259,8 +267,9 @@ class ErrorView extends StatelessWidget {
 
 /// First code point of [name], uppercased. Uses runes so a non-BMP character
 /// (an emoji username) does not turn into a lone surrogate.
-String _initialOf(String name) =>
-    name.runes.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase();
+String _initialOf(String name) => name.runes.isEmpty
+    ? '?'
+    : String.fromCharCode(name.runes.first).toUpperCase();
 
 /// Header chip showing who is signed in, with a log-out action. Replaces the
 /// API-key badge the React client used to render.
@@ -306,7 +315,11 @@ class UserBadge extends StatelessWidget {
                 style: AppText.ui(size: 13, weight: FontWeight.w600),
               ),
             ),
-            Icon(Icons.arrow_drop_down, size: 18, color: scheme.onSurfaceVariant),
+            Icon(
+              Icons.arrow_drop_down,
+              size: 18,
+              color: scheme.onSurfaceVariant,
+            ),
           ],
         ),
       ),
@@ -316,7 +329,11 @@ class UserBadge extends StatelessWidget {
 
 /// The app's toast: a three-second [SnackBar], matching the React client's
 /// success/error notifications.
-void showAppSnackBar(BuildContext context, String message, {bool isError = false}) {
+void showAppSnackBar(
+  BuildContext context,
+  String message, {
+  bool isError = false,
+}) {
   final scheme = Theme.of(context).colorScheme;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()

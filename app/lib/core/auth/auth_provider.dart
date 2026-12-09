@@ -48,11 +48,7 @@ class AuthNotifier extends Notifier<AuthState> {
     final normalized = normalizeServerUrl(baseUrl);
     await _storage.saveBaseUrl(normalized);
     await _storage.saveToken(token);
-    state = AuthState(
-      baseUrl: normalized,
-      token: token,
-      username: username,
-    );
+    state = AuthState(baseUrl: normalized, token: token, username: username);
   }
 
   /// Also the 401 handler: an expired or revoked token clears the session and

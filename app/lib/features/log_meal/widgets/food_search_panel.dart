@@ -53,7 +53,11 @@ class _FoodSearchPanelState extends ConsumerState<FoodSearchPanel> {
     } on Object catch (error) {
       if (!mounted) return;
       setState(() => _loadingFood = false);
-      showAppSnackBar(context, 'Could not load that food: $error', isError: true);
+      showAppSnackBar(
+        context,
+        'Could not load that food: $error',
+        isError: true,
+      );
     }
   }
 
@@ -103,7 +107,11 @@ class _FoodSearchPanelState extends ConsumerState<FoodSearchPanel> {
         _quantity = 1;
       });
     } else {
-      showAppSnackBar(context, 'Save failed: ${error ?? 'unknown error'}', isError: true);
+      showAppSnackBar(
+        context,
+        'Save failed: ${error ?? 'unknown error'}',
+        isError: true,
+      );
     }
   }
 
@@ -235,7 +243,10 @@ class _SelectedFoodCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(food.description, style: AppText.ui(size: 16, weight: FontWeight.w700)),
+          Text(
+            food.description,
+            style: AppText.ui(size: 16, weight: FontWeight.w700),
+          ),
           if (food.foodCategory != null)
             Text(
               food.foodCategory!,
@@ -307,7 +318,10 @@ class _SelectedFoodCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(onPressed: onCancel, child: const Text('Cancel')),
+                child: OutlinedButton(
+                  onPressed: onCancel,
+                  child: const Text('Cancel'),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(

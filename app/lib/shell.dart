@@ -15,9 +15,24 @@ class NavDestination {
 
 const destinations = [
   NavDestination('Today', Icons.today_outlined, Icons.today, TestKeys.navToday),
-  NavDestination('Log', Icons.add_circle_outline, Icons.add_circle, TestKeys.navLog),
-  NavDestination('Week', Icons.show_chart_outlined, Icons.show_chart, TestKeys.navWeek),
-  NavDestination('Settings', Icons.settings_outlined, Icons.settings, TestKeys.navSettings),
+  NavDestination(
+    'Log',
+    Icons.add_circle_outline,
+    Icons.add_circle,
+    TestKeys.navLog,
+  ),
+  NavDestination(
+    'Week',
+    Icons.show_chart_outlined,
+    Icons.show_chart,
+    TestKeys.navWeek,
+  ),
+  NavDestination(
+    'Settings',
+    Icons.settings_outlined,
+    Icons.settings,
+    TestKeys.navSettings,
+  ),
 ];
 
 /// Responsive scaffold around the four branches.

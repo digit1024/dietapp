@@ -8,11 +8,7 @@ import 'api_exception.dart';
 ///
 /// Responses are bare snake_case objects (no `{success, data}` envelope), so
 /// no unwrapping happens here — only auth injection and error translation.
-Dio buildDio(
-  String baseUrl, {
-  String? token,
-  void Function()? onUnauthorized,
-}) {
+Dio buildDio(String baseUrl, {String? token, void Function()? onUnauthorized}) {
   final dio = Dio(
     BaseOptions(
       baseUrl: baseUrl.replaceAll(RegExp(r'/+$'), ''),
@@ -43,7 +39,8 @@ Dio buildDio(
 }
 
 /// Human-readable message for a failed request.
-String describeError(DioException e) => ApiException.fromDioException(e).message;
+String describeError(DioException e) =>
+    ApiException.fromDioException(e).message;
 
 /// Thin typed wrapper over Dio. Every failure leaves here as an [ApiException].
 class ApiClient {
@@ -88,7 +85,9 @@ class ApiClient {
 
   Map<String, dynamic> _asMap(dynamic data) {
     if (data is Map) return Map<String, dynamic>.from(data);
-    throw ApiException('Expected a JSON object but received ${data.runtimeType}');
+    throw ApiException(
+      'Expected a JSON object but received ${data.runtimeType}',
+    );
   }
 }
 

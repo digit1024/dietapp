@@ -13,10 +13,14 @@ class GoalsRepository {
   Future<Goals> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(AppConfig.kGoals);
-    if (raw == null) return const Goals();
+    if (raw == null) {
+      return const Goals();
+    }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map) return Goals.fromJson(Map<String, dynamic>.from(decoded));
+      if (decoded is Map) {
+        return Goals.fromJson(Map<String, dynamic>.from(decoded));
+      }
     } on FormatException {
       // A corrupt blob falls back to the defaults rather than blocking startup.
     }

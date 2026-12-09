@@ -25,4 +25,5 @@ DateTime? parseDateOnly(String? value) {
 }
 
 /// Strips a `HH:MM:SS` timestamp down to the `HH:MM` the API accepts.
-String toHourMinute(String time) => time.length > 5 ? time.substring(0, 5) : time;
+String toHourMinute(String time) =>
+    time.length > 5 ? time.substring(0, 5) : time;

@@ -99,7 +99,10 @@ class _MealTile extends ConsumerWidget {
       onDismissed: (_) => _delete(context, ref),
       child: ListTile(
         key: TestKeys.mealTile(meal.id),
-        title: Text(meal.mealName, style: AppText.ui(size: 15, weight: FontWeight.w600)),
+        title: Text(
+          meal.mealName,
+          style: AppText.ui(size: 15, weight: FontWeight.w600),
+        ),
         subtitle: Text(
           [
             meal.time,

@@ -17,7 +17,13 @@ class DailySummary {
 
   /// Meal types in the order the UI lists them. `meal_type` is derived from
   /// `time` by the server (docs/STACK.md §6) — the client never recomputes it.
-  static const mealTypeOrder = ['breakfast', 'lunch', 'snack', 'dinner', 'other'];
+  static const mealTypeOrder = [
+    'breakfast',
+    'lunch',
+    'snack',
+    'dinner',
+    'other',
+  ];
 
   final String date;
   final int mealCount;

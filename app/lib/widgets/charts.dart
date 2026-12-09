@@ -20,6 +20,10 @@ class WeeklyCalorieChart extends StatelessWidget {
   final int calorieGoal;
   final ValueChanged<String> onSelectDay;
 
+  /// Width kept free for the calorie labels, exposed so tests can work out
+  /// where a bar actually is instead of hardcoding the same number.
+  static const leftAxisReserved = 42.0;
+
   double get _maxY {
     final peak = summaries.fold<double>(
       0,
@@ -52,9 +56,13 @@ class WeeklyCalorieChart extends StatelessWidget {
               showTitles: true,
               getTitlesWidget: (value, meta) {
                 final i = value.toInt();
-                if (i < 0 || i >= summaries.length) return const SizedBox.shrink();
+                if (i < 0 || i >= summaries.length) {
+                  return const SizedBox.shrink();
+                }
                 final date = DateTime.tryParse(summaries[i].date);
-                if (date == null) return const SizedBox.shrink();
+                if (date == null) {
+                  return const SizedBox.shrink();
+                }
                 return Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
@@ -66,7 +74,10 @@ class WeeklyCalorieChart extends StatelessWidget {
             ),
           ),
           leftTitles: const AxisTitles(
-            sideTitles: SideTitles(showTitles: true, reservedSize: 42),
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: leftAxisReserved,
+            ),
           ),
           topTitles: const AxisTitles(),
           rightTitles: const AxisTitles(),

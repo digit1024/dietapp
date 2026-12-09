@@ -13,32 +13,59 @@ Future<String?> showServerUrlDialog(
   required String current,
   required String hint,
 }) async {
-  final controller = TextEditingController(text: current);
   final result = await showDialog<String>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (_) => _ServerUrlDialog(current: current, hint: hint),
+  );
+  final url = result?.trim();
+  return (url == null || url.isEmpty) ? null : url;
+}
+
+/// Owns its controller for as long as the dialog (and its exit transition) is
+/// in the tree — disposing it from the caller would use it after dispose.
+class _ServerUrlDialog extends StatefulWidget {
+  const _ServerUrlDialog({required this.current, required this.hint});
+
+  final String current;
+  final String hint;
+
+  @override
+  State<_ServerUrlDialog> createState() => _ServerUrlDialogState();
+}
+
+class _ServerUrlDialogState extends State<_ServerUrlDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.current,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
       title: Text('Server URL', style: AppText.display(size: 20)),
       content: TextField(
         key: TestKeys.settingsServerUrl,
-        controller: controller,
+        controller: _controller,
         autofocus: true,
         keyboardType: TextInputType.url,
-        decoration: InputDecoration(hintText: hint),
+        decoration: InputDecoration(hintText: widget.hint),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
+          onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
           key: TestKeys.settingsServerSave,
-          onPressed: () => Navigator.pop(dialogContext, controller.text),
+          onPressed: () => Navigator.pop(context, _controller.text),
           child: const Text('Save'),
         ),
       ],
-    ),
-  );
-  controller.dispose();
-  final url = result?.trim();
-  return (url == null || url.isEmpty) ? null : url;
+    );
+  }
 }
