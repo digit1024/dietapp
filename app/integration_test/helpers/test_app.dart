@@ -2,25 +2,42 @@ import 'package:dietapp/app.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/core/config/test_keys.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Mounts the real app against [baseUrl] with an already-issued [token], the
 /// way `bootstrapApp()` does after reading `shared_preferences`.
+///
+/// [surface] resizes the window for host runs (the default 800x600 test window
+/// is shorter than a phone, which hides content in the lazy lists). Leave it
+/// null on a device, where the real viewport is what should be tested.
 Future<void> launchTestApp(
   WidgetTester tester, {
   required String baseUrl,
   required String token,
+  String username = '',
+  Size? surface,
 }) async {
   final storage = MemoryAuthStorage(baseUrl: baseUrl, token: token);
+
+  if (surface != null) {
+    tester.view.physicalSize = surface;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+  }
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         authStorageProvider.overrideWithValue(storage),
         authStateProvider.overrideWith(
-          () => AuthNotifier(AuthState(baseUrl: baseUrl, token: token)),
+          () => AuthNotifier(
+            AuthState(baseUrl: baseUrl, token: token, username: username),
+          ),
         ),
       ],
       child: const DietApp(),
@@ -29,8 +46,7 @@ Future<void> launchTestApp(
   await settle(tester, maxSeconds: 15);
 }
 
-/// `pumpAndSettle` that degrades to a single pump when an animation never
-/// settles (a network call still in flight, for instance).
+/// `pumpAndSettle` that degrades to a single pump when frames never stop.
 Future<void> settle(WidgetTester tester, {int maxSeconds = 10}) async {
   try {
     await tester.pumpAndSettle(
@@ -41,6 +57,21 @@ Future<void> settle(WidgetTester tester, {int maxSeconds = 10}) async {
   } on Object {
     await tester.pump(const Duration(seconds: 1));
   }
+}
+
+/// Scrolls the nearest list until [finder] is built, then brings it into view.
+/// Needed because a ListView only builds what is on screen.
+Future<void> reveal(WidgetTester tester, Finder finder) async {
+  if (finder.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      finder,
+      200,
+      maxScrolls: 20,
+      scrollable: find.byType(Scrollable).first,
+    );
+  }
+  await tester.ensureVisible(finder);
+  await settle(tester);
 }
 
 Future<void> tapNav(WidgetTester tester, Key key, String label) async {
@@ -57,3 +88,16 @@ Future<void> goToLog(WidgetTester tester) =>
 
 Future<void> goToWeek(WidgetTester tester) =>
     tapNav(tester, TestKeys.navWeek, 'Week');
+
+/// Waits for the screen's loading spinner to go away. The calorie ring is a
+/// [CircularProgressIndicator] too, so this keys off the loading state only.
+Future<void> waitForLoaded(WidgetTester tester, {int attempts = 40}) async {
+  for (var i = 0; i < attempts; i++) {
+    if (find.byKey(TestKeys.loading).evaluate().isEmpty) {
+      await settle(tester, maxSeconds: 5);
+      return;
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+  fail('The screen never finished loading');
+}

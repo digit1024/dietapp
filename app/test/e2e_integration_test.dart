@@ -36,10 +36,18 @@ void main() {
     await api.cleanupPrefixedMeals(ApiTestHelper.isoDate());
   });
 
+  /// A tall, phone-like viewport: the default 800x600 test window would hide
+  /// meals below the fold of the lazy list.
   Future<void> launch(WidgetTester tester) async {
-    await launchTestApp(tester, baseUrl: apiUrl, token: api.token);
+    await launchTestApp(
+      tester,
+      baseUrl: apiUrl,
+      token: api.token,
+      username: api.loggedInUsername,
+      surface: const Size(800, 1600),
+    );
     await goToToday(tester);
-    await waitForToday(tester);
+    await waitForLoaded(tester);
   }
 
   testWidgets('shows an empty day when nothing is logged', (tester) async {
@@ -58,7 +66,9 @@ void main() {
       calories: 420,
     );
     await launch(tester);
-    expect(find.text('${ApiTestHelper.mealPrefix}TodayMeal'), findsOneWidget);
+    final tile = find.text('${ApiTestHelper.mealPrefix}TodayMeal');
+    await reveal(tester, tile);
+    expect(tile, findsOneWidget);
     expect(find.byKey(TestKeys.todayEmpty), findsNothing);
   });
 
@@ -70,6 +80,7 @@ void main() {
       calories: 100,
     );
     await launch(tester);
+    await reveal(tester, find.text('${ApiTestHelper.mealPrefix}OnlyToday'));
     expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsOneWidget);
 
     await tester.tap(find.byKey(TestKeys.todayPrevDay));
@@ -78,6 +89,7 @@ void main() {
 
     await tester.tap(find.byKey(TestKeys.todayNextDay));
     await settle(tester);
+    await reveal(tester, find.text('${ApiTestHelper.mealPrefix}OnlyToday'));
     expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsOneWidget);
   });
 
@@ -103,16 +115,24 @@ void main() {
       calories: 200,
     );
     await launch(tester);
-    await tester.drag(
-      find.byKey(TestKeys.mealDismissible(id)),
-      const Offset(-500, 0),
-    );
+    final tile = find.byKey(TestKeys.mealDismissible(id));
+    await reveal(tester, tile);
+    await tester.drag(tile, const Offset(-500, 0));
     await settle(tester);
     await tester.tap(find.byKey(TestKeys.deleteConfirm));
     await settle(tester);
+    // Let the app finish its own refetch before querying the API: the server
+    // 500s when two requests overlap (sqlite connection created in another
+    // threadpool worker), so the helper must not race the app.
+    await waitForLoaded(tester);
     expect(find.text('${ApiTestHelper.mealPrefix}DeleteMe'), findsNothing);
+    // Assert on this meal, not on the day's total: the server may hold data
+    // from other runs.
     final summary = await api.getSummary(ApiTestHelper.isoDate());
-    expect(summary['meal_count'], 0);
+    final names = ((summary['meals'] as List?) ?? [])
+        .map((meal) => (meal as Map)['meal_name'])
+        .toList();
+    expect(names, isNot(contains('${ApiTestHelper.mealPrefix}DeleteMe')));
   });
 
   testWidgets('updates a meal, macros included, from the edit sheet', (
@@ -125,6 +145,7 @@ void main() {
       calories: 200,
     );
     await launch(tester);
+    await reveal(tester, find.text('${ApiTestHelper.mealPrefix}EditMe'));
     await tester.tap(find.text('${ApiTestHelper.mealPrefix}EditMe'));
     await settle(tester);
 
@@ -148,6 +169,7 @@ void main() {
     await tester.tap(find.text('Log manually'));
     await settle(tester);
 
+    await reveal(tester, find.byKey(TestKeys.manualName));
     await tester.enterText(
       find.byKey(TestKeys.manualName),
       '${ApiTestHelper.mealPrefix}Manual',
@@ -187,6 +209,7 @@ void main() {
     await settle(tester, maxSeconds: 15);
 
     final first = find.byKey(TestKeys.foodResult(0));
+    await reveal(tester, first);
     expect(first, findsOneWidget);
     await tester.tap(first);
     await settle(tester);
@@ -202,12 +225,4 @@ void main() {
       await api.deleteMeal(id);
     }
   });
-}
-
-/// Waits for the day's data to arrive (the spinner is the loading state).
-Future<void> waitForToday(WidgetTester tester) async {
-  for (var attempt = 0; attempt < 30; attempt++) {
-    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) return;
-    await tester.pump(const Duration(milliseconds: 500));
-  }
 }

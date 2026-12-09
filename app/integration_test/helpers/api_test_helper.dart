@@ -37,9 +37,14 @@ class ApiTestHelper {
   final Dio _dio;
   final List<int> _createdMealIds = [];
   String? _token;
+  String? _username;
 
   /// The raw access token from [login], for handing to the app under test.
   String get token => _token ?? '';
+
+  /// The username from the login response, so the app does not have to refetch
+  /// it from `GET /api/v1/me`.
+  String get loggedInUsername => _username ?? '';
 
   /// `POST /api/v1/login`, then sends the bearer token on every later call.
   Future<void> login() async {
@@ -52,6 +57,8 @@ class ApiTestHelper {
       throw StateError('Login did not return an access_token');
     }
     _token = body['access_token'].toString();
+    final user = body['user'];
+    _username = user is Map ? user['username']?.toString() : '';
     _dio.options.headers['Authorization'] = 'Bearer $_token';
   }
 

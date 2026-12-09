@@ -1,5 +1,4 @@
 import 'package:dietapp/core/config/test_keys.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -32,9 +31,14 @@ void main() {
   });
 
   Future<void> launch(WidgetTester tester) async {
-    await launchTestApp(tester, baseUrl: apiUrl, token: api.token);
+    await launchTestApp(
+      tester,
+      baseUrl: apiUrl,
+      token: api.token,
+      username: api.loggedInUsername,
+    );
     await goToToday(tester);
-    await waitForToday(tester);
+    await waitForLoaded(tester);
   }
 
   testWidgets('shows an empty day when nothing is logged', (tester) async {
@@ -59,6 +63,7 @@ void main() {
 
     await launch(tester);
 
+    await reveal(tester, find.text('${ApiTestHelper.mealPrefix}TodayMeal'));
     expect(find.text('${ApiTestHelper.mealPrefix}TodayMeal'), findsOneWidget);
     expect(find.byKey(TestKeys.todayEmpty), findsNothing);
   });
@@ -72,6 +77,7 @@ void main() {
     );
 
     await launch(tester);
+    await reveal(tester, find.text('${ApiTestHelper.mealPrefix}OnlyToday'));
     expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsOneWidget);
 
     await tester.tap(find.byKey(TestKeys.todayPrevDay));
@@ -81,6 +87,7 @@ void main() {
 
     await tester.tap(find.byKey(TestKeys.todayNextDay));
     await settle(tester, maxSeconds: 15);
+    await reveal(tester, find.text('${ApiTestHelper.mealPrefix}OnlyToday'));
     expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsOneWidget);
   });
 
@@ -109,18 +116,17 @@ void main() {
     );
 
     await launch(tester);
+    final tile = find.byKey(TestKeys.mealDismissible(id));
+    await reveal(tester, tile);
     expect(find.text('${ApiTestHelper.mealPrefix}DeleteMe'), findsOneWidget);
 
-    await tester.drag(
-      find.byKey(TestKeys.mealDismissible(id)),
-      const Offset(-500, 0),
-    );
+    await tester.drag(tile, const Offset(-500, 0));
     await settle(tester, maxSeconds: 15);
     await tester.tap(find.byKey(TestKeys.deleteConfirm));
     await settle(tester, maxSeconds: 15);
+    await waitForLoaded(tester);
 
     expect(find.text('${ApiTestHelper.mealPrefix}DeleteMe'), findsNothing);
-    expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
   });
 
   testWidgets('updates a meal, macros included, from the edit sheet', (
@@ -134,6 +140,7 @@ void main() {
     );
 
     await launch(tester);
+    await reveal(tester, find.text('${ApiTestHelper.mealPrefix}EditMe'));
     await tester.tap(find.text('${ApiTestHelper.mealPrefix}EditMe'));
     await settle(tester, maxSeconds: 15);
 
@@ -157,6 +164,7 @@ void main() {
     await tester.tap(find.text('Log manually'));
     await settle(tester, maxSeconds: 15);
 
+    await reveal(tester, find.byKey(TestKeys.manualName));
     await tester.enterText(
       find.byKey(TestKeys.manualName),
       '${ApiTestHelper.mealPrefix}Manual',
@@ -195,6 +203,7 @@ void main() {
     await settle(tester, maxSeconds: 20);
 
     final first = find.byKey(TestKeys.foodResult(0));
+    await reveal(tester, first);
     expect(first, findsOneWidget);
     await tester.tap(first);
     await settle(tester, maxSeconds: 15);
@@ -211,11 +220,4 @@ void main() {
       await api.deleteMeal(id);
     }
   });
-}
-
-Future<void> waitForToday(WidgetTester tester) async {
-  for (var attempt = 0; attempt < 40; attempt++) {
-    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) return;
-    await tester.pump(const Duration(milliseconds: 500));
-  }
 }

@@ -2,6 +2,10 @@ import 'package:flutter/foundation.dart';
 
 /// Widget keys for widget, host and on-device e2e tests.
 abstract final class TestKeys {
+  /// The loading state of a screen. Distinct from the calorie ring, which is
+  /// also a CircularProgressIndicator.
+  static const loading = Key('screen_loading');
+
   // Shell navigation
   static const navToday = Key('nav_today');
   static const navLog = Key('nav_log');

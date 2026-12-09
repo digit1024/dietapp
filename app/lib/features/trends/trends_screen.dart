@@ -28,7 +28,9 @@ class TrendsScreen extends ConsumerWidget {
       key: TestKeys.weekScreen,
       appBar: AppBar(title: const Text('Week')),
       body: weekAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(
+          child: CircularProgressIndicator(key: TestKeys.loading),
+        ),
         error: (error, _) => ErrorView(
           title: 'Cannot load the week',
           message: error is ApiException ? error.message : '$error',

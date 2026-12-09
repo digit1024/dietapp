@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
@@ -71,7 +70,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         ],
       ),
       body: summaryAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Center(
+          child: CircularProgressIndicator(key: TestKeys.loading),
+        ),
         error: (error, _) => ErrorView(
           title: 'Cannot load this day',
           message: error is ApiException ? error.message : '$error',
@@ -125,13 +126,6 @@ class _DayView extends ConsumerWidget {
               nextKey: TestKeys.todayNextDay,
               onChanged: (picked) =>
                   ref.read(selectedDateProvider.notifier).set(picked),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Center(
-            child: Text(
-              DateFormat.yMMMMEEEEd().format(date),
-              style: AppText.ui(size: 13, color: scheme.onSurfaceVariant),
             ),
           ),
           const SizedBox(height: 16),
