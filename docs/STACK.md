@@ -22,15 +22,17 @@ dietapp/
 │   ├── app/
 │   │   ├── __init__.py      # __version__ — single source of truth for the API version
 │   │   ├── config.py        # pydantic-settings Settings + lru_cached get_settings()
-│   │   ├── db.py            # sqlite3 SCHEMA string, MIGRATIONS list, get_conn(), init_db()
+│   │   ├── db.py            # psycopg3 async pool, run_migrations(), startup admin seeding
 │   │   ├── security.py      # password hashing + JWT encode/decode (no HTTP knowledge)
-│   │   ├── deps.py          # FastAPI dependencies: db_conn, current_user, rate limits
+│   │   ├── deps.py          # FastAPI dependencies: db_conn (async), current_user, rate limits
 │   │   ├── models.py        # pydantic request/response schemas
-│   │   ├── aggregate.py     # pure business logic for the meals domain
-│   │   ├── foods.py         # pure business logic for the food-search domain
+│   │   ├── aggregate.py     # pure business logic for the meals domain (async)
+│   │   ├── foods.py         # pure business logic for the food-search domain (async)
 │   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py
-│   │   └── main.py          # create_app() factory, middleware, exception handlers, SPA
-│   ├── tests/               # pytest: conftest.py + test_*.py
+│   │   └── main.py          # create_app() factory, lifespan (migrate+pool), middleware, SPA
+│   ├── alembic/             # migrations: async env.py + hand-written SQL versions/
+│   ├── alembic.ini
+│   ├── tests/               # pytest: conftest.py + test_*.py (run against Postgres)
 │   ├── static/              # GENERATED — `flutter build web` output (gitignored)
 │   ├── Dockerfile
 │   ├── .dockerignore
@@ -45,10 +47,10 @@ dietapp/
 │   ├── test/                # unit + widget tests
 │   ├── integration_test/    # tagged `e2e`
 │   └── pubspec.yaml
-├── scripts/                 # operational helpers (import, env generation, migrations)
-├── data/                    # runtime sqlite DB (gitignored except .gitkeep)
-├── docs/                    # STACK.md (this file) and friends
-├── docker-compose.yml
+├── scripts/                 # operational helpers (food import, env generation, legacy migration)
+├── data/                    # legacy runtime artefacts (gitignored except .gitkeep)
+├── docs/                    # STACK.md (this file), DEPLOY.md and friends
+├── docker-compose.yml       # server + postgres:17 `db` service
 ├── .env.example             # documented template — never a real secret
 ├── ruff.toml  .editorconfig  .gitleaks.toml  LICENSE
 └── CONTRIBUTING.md
@@ -71,24 +73,29 @@ routers/*.py  →  aggregate.py / foods.py  →  db.py
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, business modules, `fastapi` | Contain SQL. Contain business rules. |
+| `routers/` | `deps`, `models`, `config`, business modules, `fastapi` | Contain SQL. Contain business rules. |
 | `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
-| `db.py` | `config`, stdlib | Contain business rules. |
+| `db.py` | `config`, `security` (startup seeding only), `psycopg`/`psycopg_pool`/`alembic`, stdlib | Contain business rules. |
 | `security.py` | stdlib, `jwt` | Import `fastapi` or `db`. |
 | `deps.py` | `config`, `db`, `security`, `fastapi` | Contain SQL or business rules. |
 | `models.py` | `pydantic` | Import `fastapi`, `db`, or business modules. |
 | `config.py` | `pydantic_settings` | Import anything from the app except a deferred `__version__`. |
 
-Business functions are **pure**: they take `(conn, settings, now=None, ...)` and
-return plain `dict`/`list`/scalars. They never raise `HTTPException`; routers
-translate a `None`/empty result into the right status code. The `now=None`
-parameter exists so tests can pin time.
+Business functions are **pure-ish**: they take `(conn, settings, now=None, ...)`
+and return plain `dict`/`list`/scalars (temporal values serialised to their
+wire strings inside the business layer — no `datetime` objects escape). They
+never raise `HTTPException`; routers translate a `None`/empty result into the
+right status code. The `now=None` parameter exists so tests can pin time.
 
 Routers are thin: read/validate input via pydantic, call **one** business
-function, return its value. Handlers are **sync `def`** — FastAPI runs them in a
-threadpool, which is the right model for blocking `sqlite3`.
+function, return its value. In dietapp, handlers are **`async def`** and await
+every query — the psycopg3 pool is async, so no request work ever touches a
+threadpool worker. (In Helio, handlers are sync `def` on the threadpool, which
+is the right model for blocking sqlite3 — see §6.)
 
-No ORM. No SQLAlchemy. Stdlib `sqlite3` only, with bound parameters everywhere.
+No ORM in either profile. dietapp: raw SQL through **psycopg 3** with bound
+`%s` parameters everywhere; SQLAlchemy appears *only* inside the Alembic env,
+never in application queries. Helio: stdlib `sqlite3` with bound parameters.
 
 OpenAPI docs come from FastAPI itself (`/docs`, `/openapi.json`). Do not add
 swagger-jsdoc, drf-spectacular, or any hand-written spec dependency.
@@ -214,7 +221,11 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   splits on `$` and compares with `hmac.compare_digest` — constant time.
   Never invent a second hashing scheme.
 - **One admin user, from env.** `ADMIN_USER` + (`ADMIN_PASSWORD_HASH` if set,
-  else `ADMIN_PASSWORD`). There is no users table and no registration.
+  else `ADMIN_PASSWORD`). Login validates against these env values; at startup
+  the same account is also seeded into the `users` table (exactly one row,
+  idempotent) as the schema foundation for multi-user auth. Database-backed
+  login and registration arrive in phase **B2** — until then, do not
+  authenticate against the table.
 - All comparisons that gate access (username, token, password) must be
   constant-time where a secret is involved.
 - **Dropped and must not return:** `dk_`-prefixed API keys, pairing codes, the
@@ -236,44 +247,106 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
 
 ## 6. Database
 
-Raw stdlib `sqlite3`. No ORM, no query builder, no migrations framework.
+Two profiles share this contract. Everything else in this document —
+layering, response envelope, auth shape, naming, Riverpod idioms, Flutter
+layout, quality gates, secrets — applies to both unchanged. The profiles
+differ **only** here, by explicit owner decision: Diet Tracker is being
+re-scoped into a production-ready multi-user suite on a shared Postgres
+instance, while Helio stays deliberately single-user and embedded, where a
+server database would buy it nothing. **Do not port Helio to Postgres, and do
+not reintroduce sqlite into dietapp.**
+
+### 6a. Diet Tracker (`dietapp`): PostgreSQL 17 — psycopg3 async + Alembic
+
+Raw SQL through **psycopg 3** (async) on a `psycopg_pool.AsyncConnectionPool`.
+No ORM, no query builder. **Alembic** owns the schema.
+
+- **Why Postgres:** multi-user production on the owner's shared instance, and
+  it retires a proven sqlite3 concurrency bug class (sync connections created
+  in a threadpool dependency hopping workers → `ProgrammingError` 500s under
+  concurrent load). With the async pool, connections never cross threads.
+- **Schema isolation:** every object the app creates (tables, indexes,
+  functions, `alembic_version`) lives in `DB_SCHEMA` (default `dietapp`),
+  enforced by a per-connection `SET search_path` and schema-qualified
+  migration DDL. `public` stays on the search_path *after* the app schema
+  solely so pg_trgm/unaccent resolve wherever the DBA installed them; the app
+  never creates anything in `public` and must never touch another project's
+  objects. The schema name is validated as a plain SQL identifier.
+- **Migrations:** hand-written SQL under `server/alembic/` (there is no ORM
+  metadata to autogenerate from). Applied at **app startup** (lifespan →
+  `app.db.run_migrations`) so compose, bare uvicorn, scripts, and tests share
+  one code path. Idempotent: a fast-path revision check skips Alembic when
+  already at head, and a `pg_advisory_lock` serialises overlapping redeploys.
+  The CLI works too: `cd server && alembic upgrade head`. Migrations resolve
+  deployment config through `app.config.Settings` — never hardcode a DSN or
+  schema, never read app data.
+- **Connection:** one pool opened/closed in the lifespan (autocommit,
+  `dict_row`). Requests borrow via the async `db_conn` dependency — the
+  pool's context manager always returns the connection, including on handler
+  exceptions. Per-connection init: `search_path`, plus `statement_timeout`
+  (`DB_STATEMENT_TIMEOUT_MS`, 0 disables; migrations run without it).
+- **Types:** real Postgres types — `date`, `time`, `timestamptz`,
+  `double precision`, `boolean`, `jsonb`, `bigint … GENERATED BY DEFAULT AS
+  IDENTITY`. The **wire contract is unchanged**: the business layer
+  serialises temporal values back to exactly the strings the sqlite TEXT
+  columns emitted (`YYYY-MM-DD`, `HH:MM`, `%Y-%m-%dT%H:%M:%S` UTC).
+- **No string-built SQL.** Bound `%s` parameters everywhere; the only
+  interpolated text is whitelisted column names (`MEAL_COLUMNS`) and the
+  validated schema identifier.
+- **Food search:** `pg_trgm` + `unaccent`, *not* tsvector — postgres:17 ships
+  no `polish` text-search config, and a multi-language food DB outgrows any
+  single tsvector config. Normalisation is one IMMUTABLE SQL function
+  `fold(text) = unaccent(lower(x))` shared by three GIN `gin_trgm_ops`
+  expression indexes (description, food_category, scientific_name) and the
+  query itself. Relevance = `GREATEST(similarity(…))` over those fields,
+  `id` as deterministic tiebreak. LIKE wildcards in user input are escaped,
+  so hostile or odd queries match literally and can never 500. `CREATE
+  EXTENSION` needs privileges: the migration tries it and fails loudly with
+  DBA instructions when not allowed (docs/DEPLOY.md).
+- **Multi-user readiness — schema only.** B1 creates `users` (one admin
+  seeded at startup; login still env-based), `meals.user_id NOT NULL` (every
+  B1 meal is attributed to the admin), `user_settings` (no endpoints),
+  `users.max_private_recipes`, and `foods.language` + `UNIQUE (fdc_id,
+  language)` for the translation pipeline. The endpoints behind these arrive
+  in phases **B2–B6** — do not document or assume behaviour that does not
+  exist yet.
+- Aggregate in SQL (`SUM`, `COUNT`, `GROUP BY`) rather than fetching rows and
+  reducing in Python. Never issue one query per item in a range (N+1).
+- **Derived values are not columns.** `meal_type` is computed at read time
+  from `time` (see `MEAL_TYPE_BANDS`); it is never stored. Keep it that way.
+- **Tests** run against a dedicated `<dbname>_test` database (created if
+  missing, never the dev/prod one), migrated once per session, with
+  `TRUNCATE … RESTART IDENTITY CASCADE` + admin re-seed per test. A running
+  Postgres is a test prerequisite: `docker compose up -d db`.
+
+### 6b. Helio (`zeveresp`): raw stdlib sqlite3 — unchanged by owner decision
 
 - **Schema** lives in a single module-level `SCHEMA` string of
-  `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statements, applied
-  with `conn.executescript(SCHEMA)`. `init_db()` must be **idempotent** — calling
-  it twice is a no-op, and it closes its connection in a `finally`.
+  `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS` statements,
+  applied with `conn.executescript(SCHEMA)`. `init_db()` must be
+  **idempotent** — calling it twice is a no-op, and it closes its connection
+  in a `finally`.
 - **Migrations** are an **append-only** module-level `MIGRATIONS` list of
   `ALTER TABLE` strings, each executed inside
-  `try: conn.execute(m) except sqlite3.OperationalError: pass` (the error means
-  the column already exists). Never edit or delete an existing entry; never
-  rewrite history that a deployed DB has already applied. A brand-new column
-  appears in **both** `SCHEMA` (for fresh DBs) and `MIGRATIONS` (for existing
-  ones).
+  `try: conn.execute(m) except sqlite3.OperationalError: pass` (the error
+  means the column already exists). Never edit or delete an existing entry;
+  never rewrite history that a deployed DB has already applied. A brand-new
+  column appears in **both** `SCHEMA` (for fresh DBs) and `MIGRATIONS` (for
+  existing ones).
 - **Connection:** `os.makedirs(dirname(sqlite_path) or ".", exist_ok=True)` →
   `sqlite3.connect(path)` → `row_factory = sqlite3.Row` →
   `PRAGMA foreign_keys = ON`. Requests get a connection from the `db_conn`
-  dependency, which closes it in `finally`.
-- **Types:** timestamps and dates are **TEXT**, never SQLite `DATETIME` numerics.
-  Full timestamps use `"%Y-%m-%dT%H:%M:%S"` in **UTC**; calendar dates use
-  `"YYYY-MM-DD"`; times use `"HH:MM"`. Booleans are **INTEGER 0/1** with a
-  `CHECK (col IN (0, 1))` where practical. Money-free REAL for quantities.
-- **No string-built SQL.** Every value is a bound parameter. The only place a
-  query is assembled dynamically is the FTS5 `IN (…)` placeholder list, which is
-  built from `?` characters only. The FTS5 *match expression* is itself escaped
-  (each `"` doubled) and passed as a **bound parameter**; FTS syntax errors are
-  caught so a malformed query yields an empty result instead of a 500.
-- **FTS5** virtual tables (`CREATE VIRTUAL TABLE … USING fts5(… content='foods',
-  content_rowid='id')`) are external-content tables: they are not populated by
-  triggers here, so writers must also
-  `INSERT OR REPLACE INTO foods_fts(rowid, description, …)`. Creation is kept
-  separate from the plain `executescript(SCHEMA)` path so repeated `init_db()`
-  stays safe.
-- **Derived values are not columns.** `meal_type` is computed at read time from
-  `time` (see `MEAL_TYPE_BANDS`); it is never stored. Keep it that way.
-- Aggregate in SQL (`SUM`, `COUNT`, `GROUP BY`) rather than fetching rows and
-  reducing in Python. Never issue one query per item in a range (N+1).
-- The runtime DB lives at `SQLITE_PATH` (`./data/diet.db` locally, `/data/diet.db`
-  in Docker). It is gitignored and is a mounted volume.
+  dependency, which closes it in `finally`. Handlers are sync `def`.
+- **Types:** timestamps and dates are **TEXT**, never SQLite `DATETIME`
+  numerics. Full timestamps use `"%Y-%m-%dT%H:%M:%S"` in **UTC**; calendar
+  dates use `"YYYY-MM-DD"`; times use `"HH:MM"`. Booleans are **INTEGER 0/1**
+  with a `CHECK (col IN (0, 1))` where practical.
+- **No string-built SQL.** Every value is a bound parameter; FTS5 match
+  expressions are escaped and bound, and FTS syntax errors degrade to an
+  empty result instead of a 500.
+- FTS5 external-content tables are mirrored explicitly by writers
+  (`INSERT OR REPLACE INTO …_fts`).
+- Derived values are never columns; aggregate in SQL; no N+1.
 
 ---
 
@@ -323,13 +396,17 @@ Riverpod 3 removed `StateProvider` and `StateNotifierProvider`. The rules:
 | Pydantic | `>=2.14.4` | v2 API only — no v1 shims |
 | pydantic-settings | `>=2.16.3` | |
 | PyJWT | `>=2.15.1` | |
+| psycopg | `>=3.2.0` | `[binary,pool]` extras — async driver + `psycopg_pool` |
+| Alembic | `>=1.16.0` | migrations; async env.py |
+| SQLAlchemy | `>=2.0.36` | `[asyncio]` — **Alembic env only**, never app queries |
+| PostgreSQL | **17** | `postgres:17-alpine`; pg_trgm 1.6 + unaccent 1.1 required |
 | pytest | `>=9.2.0` | |
-| httpx | `>=0.29.0` | required by `TestClient` |
+| httpx | `>=0.29.0` | required by `TestClient` and the async concurrency tests |
 | pytest-cov | latest | coverage gate |
 | ruff | **`==0.17.6`** | exact pin; line-length 100, select `E,F,W`, ignore `E501` |
 | Flutter | **3.47.8** | `stable` channel |
 | Dart | **3.13.7** | ships with the Flutter pin |
-| SQLite | stdlib | FTS5 must be enabled in the build (it is, on CPython 3.12) |
+| SQLite | stdlib | Helio profile only; FTS5 must be enabled in the build (it is, on CPython 3.12) |
 | Docker base | `python:3.12-slim` | |
 
 Bump these deliberately, one at a time, and update this table in the same commit.
@@ -342,25 +419,28 @@ Bump these deliberately, one at a time, and update this table in the same commit
 All must pass before merge. Run from the repo root unless stated.
 
 ```bash
-# Server
+# Server (needs a Postgres 17 — the compose `db` service provides one on
+# 127.0.0.1:5433; the suite uses a dedicated <dbname>_test database)
+docker compose up -d db
 python3.12 -m venv .venv && . .venv/bin/activate
 pip install -r server/requirements.txt "ruff==0.17.6"
 
 cd server
-ruff check app                                  # zero findings
-python -m pytest -q                             # all green
+ruff check app tests alembic ../scripts    # zero findings
+export DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp
+python -m pytest -q                        # all green
 python -m pytest -q --cov=app --cov-fail-under=70   # >= 70% coverage
 
 # Flutter (app/)
 cd app
 dart format --output=none --set-exit-if-changed .
-flutter analyze --no-fatal-infos                # zero errors/warnings
-flutter test                                    # unit + widget
-flutter build web --release                     # produces server/static/
+flutter analyze --no-fatal-infos           # zero errors/warnings
+flutter test --exclude-tags e2e            # unit + widget
+flutter build web --release                # produces server/static/
 
 # Repo hygiene
-gitleaks detect --config .gitleaks.toml         # no findings
-docker build -t dietapp-server ./server         # image builds
+gitleaks detect --config .gitleaks.toml    # no findings
+docker build -t dietapp-server ./server    # image builds
 ```
 
 Rules:
@@ -370,9 +450,10 @@ Rules:
   The 70% coverage floor is inherited from the legacy backend and is a floor, not
   a target — raise it, don't lower it.
 - Every test file mirrors the module it covers (`app/foods.py` → `tests/test_foods.py`).
-- Tests must be deterministic: no network, no wall-clock dependence (inject
-  `now=`), no reliance on leftover DB state. `conftest.py` deletes the test DB
-  and re-runs `init_db()` per test.
+- Tests must be deterministic: no network beyond the local test database, no
+  wall-clock dependence (inject `now=`), no reliance on leftover DB state.
+  `conftest.py` provisions a dedicated `<dbname>_test` database, migrates it
+  once per session, and truncates + re-seeds the admin user per test.
 - A behaviour change ships with a happy-path test **and** at least one
   failure/edge-path test.
 - `docker build` must succeed with an empty `server/static/` (only `.gitkeep`),
