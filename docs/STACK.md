@@ -602,14 +602,23 @@ All must pass before merge. Run from the repo root unless stated.
 
 ```bash
 # Server (needs a Postgres 17 — the compose `db` service provides one on
-# 127.0.0.1:5433; the suite uses a dedicated <dbname>_test database)
+# 127.0.0.1:5433; the suite uses a dedicated <dbname>_test database).
+# A fresh clone has no .env, and postgres:17-alpine REFUSES to initialise with
+# an empty password, so create one FIRST. `cp .env.example .env` is not enough
+# on its own (POSTGRES_PASSWORD is blank there); gen_env.py fills strong random
+# secrets into the gitignored .env.
+python3 scripts/gen_env.py
 docker compose up -d db
 python3.12 -m venv .venv && . .venv/bin/activate
-pip install -r server/requirements.txt "ruff==0.17.6"
+pip install -r server/requirements.lock   # exact, reproducible resolve
 
 cd server
 ruff check app tests alembic ../scripts    # zero findings
 export DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp
+# The SPA-serving tests (tests/test_web.py) need server/static/index.html.
+# CI synthesises a minimal fixture; locally run `bash ../scripts/build_app.sh`
+# once for the real bundle. Without it those two tests skip (the API is still
+# fully exercised).
 python -m pytest -q                        # all green
 python -m pytest -q --cov=app --cov-fail-under=70   # >= 70% coverage
 
@@ -618,12 +627,21 @@ cd app
 dart format --output=none --set-exit-if-changed .
 flutter analyze --no-fatal-infos           # zero errors/warnings
 flutter test --exclude-tags e2e            # unit + widget
-flutter build web --release                # produces server/static/
+# `flutter build web` writes app/build/web, NOT server/static/. Use the helper,
+# which builds and rsyncs the bundle into the served directory.
+bash ../scripts/build_app.sh
 
-# Repo hygiene
+# Repo hygiene (both run in CI: .github/workflows/gitleaks.yml and the
+# `docker` job in .github/workflows/ci.yml)
 gitleaks detect --config .gitleaks.toml    # no findings
 docker build -t dietapp-server ./server    # image builds
 ```
+
+CI mirrors these gates (`.github/workflows/ci.yml`, `gitleaks.yml`,
+`codeql.yml`, `security-audit.yml`). The server lint step includes `../scripts`,
+the test run uses the pinned `server/requirements.lock`, and a minimal
+`server/static/index.html` fixture is written before pytest so the SPA/deep-link
+code path is always exercised rather than skipped.
 
 Rules:
 
@@ -664,6 +682,9 @@ Rules:
   `ADMIN_PASSWORD`/`ADMIN_PASSWORD_HASH` explicitly.
 - Never log a secret, a full token, a password, or a password hash. Log the
   username at most.
-- `.gitleaks.toml` runs in CI; the allowlist covers `.env.example`, `docs/*.md`,
-  `README.md`, and `server/app/config.py` — nothing else. Widening it requires
-  review.
+- `.gitleaks.toml` runs in CI (`.github/workflows/gitleaks.yml`, every push and
+  PR). The allowlist covers `.env.example`, `docs/*.md`, `README.md`, and
+  `server/app/config.py`, plus — reviewed and verified as non-secrets — root
+  plan/design markdown (`Mobile_app.md`, `.cursor/plans/*.md`) and two test
+  fixtures that embed a fake password and a fake `dk_...` key. Anything else
+  requires review before being added.

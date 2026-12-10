@@ -18,23 +18,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned so the CLI surface this workflow calls cannot change under us
+      # (osv-scanner v2 renamed `scan lockfile`). Bump deliberately.
       - name: Download osv-scanner
         run: |
           curl -sSfL -o osv-scanner \
-            https://github.com/google/osv-scanner/releases/latest/download/osv-scanner_linux_amd64
+            https://github.com/google/osv-scanner/releases/download/v1.9.2/osv-scanner_linux_amd64
           chmod +x osv-scanner
 
       - name: Scan lockfiles
         id: scan
         continue-on-error: true
         run: |
-          ./osv-scanner scan lockfile \
+          # osv-scanner's Python parser keys on the `requirements.txt` basename;
+          # the pinned server lock is requirements.lock, so scan a copy. The
+          # lock is fully `==`-pinned, so every transitive version is audited —
+          # the loose requirements.txt alone resolves to nothing statically.
+          cp server/requirements.lock "$RUNNER_TEMP/requirements.txt"
+          ./osv-scanner scan \
             --lockfile=backend/package-lock.json \
             --lockfile=frontend/package-lock.json \
             --lockfile=app/pubspec.lock \
+            --lockfile="$RUNNER_TEMP/requirements.txt" \
             --format=sarif \
-            --output=osv.sarif \
-            --fail-on-high
+            --output=osv.sarif
 
       - name: Upload SARIF to code scanning
         if: always() && hashFiles('osv.sarif') != ''
@@ -46,3 +53,20 @@ jobs:
       - name: Fail on vulnerable dependencies
         if: steps.scan.outcome == 'failure'
         run: echo "::error::High or critical vulnerabilities found in lockfiles" && exit 1
+
+  # Requirement 2 of the audit: the primary production manifest must be scanned
+  # by a tool that understands Python. osv covers the pinned lock above;
+  # pip-audit is the ecosystem-native second opinion and reports the exact
+  # advisory for any transitive dependency.
+  pip-audit:
+    name: pip-audit (server production deps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit
+        run: pip install pip-audit
+      - name: Audit the pinned server lock
+        run: pip-audit -r server/requirements.lock

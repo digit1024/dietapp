@@ -13,10 +13,18 @@ secretGroup = 0
 paths = ['''\.env\.example''']
 
 [allowlist]
-description = "example, docs, and source files with intentional dev defaults/placeholders"
+description = "example, docs, source defaults, and verified fake test fixtures"
 paths = [
   '''\.env\.example''',
   '''server/app/config\.py''',
   '''docs/.*\.md''',
   '''README\.md''',
+  # Root-level design notes and agent plan documents: prose only, placeholders
+  # such as `<your-domain>`. The .cursor plans path may only exist in history.
+  '''Mobile_app\.md''',
+  '''\.cursor/plans/.*\.md''',
+  # Verified FAKE credentials used to exercise auth/quota/crypto code paths —
+  # a test password and a `dk_...` sample key. Neither is a real secret.
+  '''server/tests/test_admin_users\.py''',
+  '''frontend/src/auth/__tests__/crypto\.test\.js''',
 ]

@@ -29,7 +29,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The production backend (server/app) is Python — it was not
+          # analysed at all before. build-mode none is correct for an
+          # interpreted language: CodeQL extracts without building.
+          - language: python
+            build-mode: none
+          # Legacy React tree, kept until the A5 removal.
           - language: javascript-typescript
+            build-mode: none
+          # The workflows themselves are executable supply-chain code; scan
+          # them too (the actions language needs no build).
+          - language: actions
             build-mode: none
     steps:
       - uses: actions/checkout@v4
