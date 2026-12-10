@@ -171,7 +171,14 @@ def create_app() -> FastAPI:
                 "message": str(detail),
                 "details": {},
             }
-        return JSONResponse(status_code=exc.status_code, content={"error": envelope})
+        # Carry the exception's headers through: the per-username login throttle
+        # attaches Retry-After to its 429, and rebuilding the response without
+        # them would silently drop that contract.
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": envelope},
+            headers=exc.headers,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exc(_, exc: RequestValidationError):

@@ -238,6 +238,25 @@ def test_failed_login_throttle_lets_the_user_back_in_after_the_window(client):
     assert r.status_code == 200, r.text
 
 
+def test_per_username_throttle_429_carries_retry_after(client):
+    """The per-username 429 is raised as an HTTPException by the login handler
+    (not the middleware), so it only keeps its Retry-After if the shared
+    exception handler forwards `exc.headers`."""
+    create_user("throttled", "throttled-pass-1")
+    limit = get_settings().login_fail_throttle_max
+    last = None
+    # A distinct client IP per attempt, so only the per-username budget can trip.
+    for i in range(limit + 1):
+        attempt = TestClient(app, client=(f"198.51.100.{i + 10}", 5555))
+        last = attempt.post(
+            "/api/v1/login", json={"username": "throttled", "password": "wrong"}
+        )
+    assert last is not None
+    assert last.status_code == 429
+    assert last.json()["error"]["code"] == "rate_limited"
+    assert last.headers.get("Retry-After") == "60"
+
+
 # ---------------------------------------------------------------------------
 # The bucket key must come from the socket peer, never from a client-supplied
 # header — otherwise any caller could rotate X-Forwarded-For for a fresh budget.
