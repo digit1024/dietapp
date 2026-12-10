@@ -1,8 +1,17 @@
 # Contributing & Code Quality
 
-This document is the canonical source of code quality rules for **Diet Tracker**.
-It applies to all three layers — **backend** (Node/Express), **frontend** (React),
-and **mobile** (Flutter). Follow it for every change.
+Diet Tracker is a **FastAPI + PostgreSQL 17** server with a **Flutter
+(web + Android)** client. This file covers contributor workflow and the rules
+that apply to *every* change.
+
+> **The single source of truth is [`docs/STACK.md`](docs/STACK.md).** It defines
+> the layering, API contracts, auth model, database rules, pinned versions,
+> quality gates, and secrets policy. If this file and STACK disagree, STACK
+> wins — fix this file. Do not duplicate STACK detail here; link to it.
+
+`backend/` (Node/Express) and `frontend/` (React) are **legacy trees pending
+removal** (migration phase A5), as is the old `mobile/` Flutter copy. Do not add
+features to them. The live code is `server/` and `app/`.
 
 ---
 
@@ -10,178 +19,149 @@ and **mobile** (Flutter). Follow it for every change.
 
 | Layer | Tech | Location | Tooling |
 |-------|------|----------|---------|
-| API | Node.js 18+, Express 4, Sequelize, SQLite, Joi, Swagger | `backend/` | Jest + Supertest, Nodemon |
-| Web | React 19, Vite 7, Recharts, PropTypes | `frontend/` | ESLint 9, Vitest + Testing Library |
-| Mobile | Flutter 3.10+, Riverpod, go_router, Dio, Material 3 | `mobile/` | `flutter analyze`, `flutter_lints`, flutter_test, mocktail |
+| API | Python 3.12, FastAPI, psycopg 3 (async), Alembic, PostgreSQL 17 | `server/` | `ruff`, `pytest` (against a real Postgres) |
+| Client | Flutter 3.47.8 / Dart 3.13.7, Riverpod 3, Dio | `app/` | `dart format`, `flutter analyze`, `flutter test` |
 
-Architecture is layered in every stack: **routes → controllers → services → repositories → models**.
-Do not skip layers or reach around them.
+Layering is strict and enforced by convention (see STACK §2 and §3). Do not
+reach across layers.
 
 ---
 
 ## 2. Quality gates (must pass before merge)
 
-Run the gates for every layer you touch. CI (`.github/workflows/ci.yml`) enforces the same.
+CI enforces these; run them locally for the layers you touch. A full, ordered
+recipe (including the fresh-clone `.env` step, which is easy to miss) lives in
+**STACK §9** — treat that as authoritative.
 
 ```bash
-# Backend
-cd backend && npm test && npm run test:coverage   # coverage threshold: 70% branches/functions/lines/statements
+# Server (a Postgres is a prerequisite; `docker compose up -d db` after
+# `python3 scripts/gen_env.py`)
+cd server
+ruff check app tests alembic ../scripts
+python -m pytest -q --cov=app --cov-fail-under=70
 
-# Frontend
-cd frontend && npm run lint && npm test -- --run && npm run build
+# Client
+cd app
+dart format --output=none --set-exit-if-changed .
+flutter analyze --no-fatal-infos
+flutter test --exclude-tags e2e
 
-# Mobile
-cd mobile && flutter analyze && flutter test --exclude-tags e2e
+# Repo hygiene
+gitleaks detect --config .gitleaks.toml
+docker build -t dietapp-server ./server
 ```
 
 Rules:
 
-- **No merged code with failing tests or lint.**
-- **No reduction of backend coverage below the 70% threshold** configured in `backend/jest.config.js`.
-- **No new `flutter analyze` warnings or errors.**
-- **Security workflows must stay green** (CodeQL, dependency review, OSV audit).
-- Commit lockfiles (`package-lock.json`, `pubspec.lock`) — CI uses `npm ci` and reproducible installs.
+- **No merged code with a failing test or lint finding.**
+- **Never weaken a test, a lint rule, or a coverage threshold to force a
+  pass.** The 70% coverage floor is a floor, not a target.
+- Security workflows (CodeQL incl. Python + Actions, gitleaks, OSV/pip-audit,
+  dependency review) must stay green.
+- Commit lockfiles: `server/requirements.lock`, `app/pubspec.lock`,
+  `backend/package-lock.json`, `frontend/package-lock.json`. CI installs from
+  the pinned lock, not from floating `>=`.
 
 ---
 
 ## 3. Universal rules (all layers)
 
-1. **Secrets never enter the repo.** No API keys, tokens, certs, or `diet.db` committed.
-   Use `.env` (backend, see `.env.example`), OS keystore (mobile), and the encrypted
-   client store (frontend). See section 6.
-2. **No dead code, commented-out blocks, or debug logging** left behind. Backend uses
-   `morgan` for request logs; frontend/mobile must not `console.log`/`print` in shipped paths.
-3. **Fail loudly and consistently.** Use the established error/response shapes — never
-   invent ad-hoc formats.
-4. **Smallest correct change.** Prefer focused PRs over broad refactors mixed with features.
-5. **Tests accompany behavior changes** — happy path plus at least the failure/edge path.
-6. **Keep dependencies minimal and pinned.** New runtime deps need a clear justification;
-   Dependabot keeps the rest current.
-7. **Naming:** `camelCase` for JS/Dart variables & functions, `PascalCase` for classes and
-   React/Dart components, `SCREAMING_SNAKE_CASE` for constants. Files: `PascalCase.js`
-   for classes/repositories, `camelCase.js` for controllers/utils, `snake_case.dart` for Dart.
+1. **Secrets never enter the repo.** No API keys, tokens, signing keys, PBKDF2
+   material, keystores, or DB dumps. `.env` is gitignored; `.env.example` is the
+   committed template. Generate real values with `scripts/gen_env.py`.
+2. **No dead code, commented-out blocks, or debug logging** left behind.
+3. **Fail loudly and consistently.** The server uses exactly one error
+   envelope, `{"error": {"code", "message", "details"}}`, with `details` always
+   present (STACK §4). Never leak stack traces, SQL, schema names, or file
+   paths to clients. Success responses stay **bare objects** (no envelope).
+4. **Smallest correct change.** Focused PRs over broad refactors mixed with
+   features.
+5. **Tests accompany behaviour changes** — a happy path plus at least one
+   failure/edge path. Deterministic: no wall-clock, no leftover DB state.
+6. **Keep dependencies minimal and pinned.** Bump `docs/STACK.md §8` and
+   regenerate `server/requirements.lock` in the same commit as a deliberate
+   dependency change.
+7. **Naming:** Python `snake_case`; Dart `camelCase` fields/`PascalCase`
+   classes, `snake_case.dart` files. Wire JSON is always `snake_case` (STACK §4).
 
 ---
 
-## 4. Backend (`backend/`)
+## 4. Server (`server/`) — FastAPI + Postgres
 
-**Language/modules:** ESM only (`"type": "module"`, `import`/`export`), Node 18+.
+Read STACK §2 and §6 first. The short version:
 
-### Structure
-- `routes/` — wire HTTP verbs to controllers only.
-- `controllers/` — parse/validate request, call one service, shape the response. **No DB access.**
-- `services/` — business logic; orchestrate repositories. **No `req`/`res`.**
-- `repositories/` — all Sequelize queries. **No business rules.**
-- `models/` — schema/field definitions only.
-- `middleware/` — cross-cutting (`apiKeyAuth`, `errorHandler`, `logger`).
-- `utils/` — pure helpers (`validators`, `pagination`, `apiKeyCrypto`).
-- `config/` — constants, DB, Swagger.
-
-### Rules
-- **Async/await everywhere.** Wrap handlers in `try/catch` (or forward to `next(err)`);
-  never leave unhandled promise rejections.
-- **Errors:** go through `middleware/errorHandler.js`. Attach `err.statusCode` for expected
-  failures. Use `HTTP_STATUS` from `config/constants.js` — no magic numbers.
-- **Response contract:**
-  - success → `{ "success": true, "data": ... }`
-  - error → `{ "success": false, "error": "message", "code": "OPTIONAL" }`
-- **Validate all input** at the controller boundary via `utils/validators.js` (Joi).
-  Never trust `req.body` / `req.query`.
-- **Pagination** must use `utils/pagination.js` helpers; keep offset and cursor behavior in sync.
-- **DB access is parameterized** through Sequelize models/repositories — no string-built SQL.
-  Raw SQL (e.g. FTS5) must use bound parameters.
-- **Logging:** `morgan` for requests; use the existing logger. No `console.log` for business
-  logic. Never log secrets or full API keys.
-- **Document endpoints** with Swagger JSDoc (`config/swagger.js`) when adding/changing routes.
-- **API keys:** store only SHA-256 hashes; keep the `dk_` prefix convention. Crypto lives in
-  `utils/apiKeyCrypto.js` — do not reimplement.
-- **Config via env**, read in `config/constants.js` with safe defaults; never hardcode ports/hosts.
-
-### Testing
-- Jest + Supertest, in-memory SQLite (`NODE_ENV=test`).
-- One test file per module under `backend/tests/`, mirroring `src/` structure.
-- Cover validation failures, auth on/off, pagination, and error responses.
+- **Layers:** `routers/` → `aggregate.py` / `foods.py` / `users.py` /
+  `user_settings.py` → `db.py`. Routers contain no SQL and no business rules;
+  domain modules never import FastAPI or see `Request`/`Response`. Handlers are
+  `async def` and await every query (psycopg async pool).
+- **No ORM in application queries.** Raw SQL with bound `%s` parameters. The
+  only interpolated SQL is whitelisted column names and the validated schema
+  identifier. SQLAlchemy exists *only* inside the Alembic env.
+- **Auth:** JWT `uid`/`sub`/`role` claims are never trusted for authorisation —
+  `deps.current_user` reloads the account from the DB every request (STACK §5).
+  Do not cache it.
+- **Multi-tenancy:** every meal/settings query is scoped to the authenticated
+  user; cross-tenant access is `404`, never `403`. The admin surface is
+  accounts-only and pinned by an allowlist test.
+- **Migrations:** hand-written SQL under `server/alembic/versions/`, applied at
+  startup. Never hardcode a DSN or schema.
+- **Tests:** `pytest` against a dedicated `<dbname>_test` Postgres database
+  (`conftest.py` provisions it). One test file mirrors one module.
+  `server/tests/test_tenancy.py` and `test_auth.py` pin the security invariants —
+  do not weaken them.
 
 ---
 
-## 5. Frontend (`frontend/`)
+## 5. Client (`app/`) — Flutter (web + Android)
 
-**Language:** JavaScript (JSX), ES modules, React 19 function components.
+Read STACK §3 and §7 first. The short version:
 
-### Rules
-- **Function components + hooks only.** No class components.
-- **Every component declares `PropTypes`** (project uses `prop-types`, not TypeScript).
-- **Lift shared logic into custom hooks** (`src/hooks/`), not duplicated effects.
-  Respect the rules-of-hooks (`eslint-plugin-react-hooks` is enforced).
-- **All HTTP goes through `src/services/api.js`.** Components/hooks never call `fetch` directly.
-- **Keep components presentational where possible**; data fetching lives in hooks/services.
-- **Co-locate styles:** `Component.jsx` + `Component.css` in the same folder, imported by the
-  component. Reuse existing design tokens/Fluent conventions (`FLUENT2-DESIGN.md`,
-  `CSS-CHANGES.md`).
-- **ESLint is mandatory** (`npm run lint`). `no-unused-vars` is an error; keep the
-  `varsIgnorePattern: '^[A-Z_]'` convention intact.
-- **Auth & crypto:** use `src/auth/` (credentialStore, crypto, session). Never store the API key
-  in plaintext; never log it. Only `AuthContext` exposes auth state.
-- **Tests:** Vitest + Testing Library under `__tests__/`. Test user-visible behavior; prefer
-  queries by role/text over test IDs.
+- **Layering:** screens → Riverpod providers (`Notifier`/`FutureProvider`) →
+  `data/repositories/` → `core/api/api_client.dart`. Widgets never call Dio;
+  repositories never import widgets.
+- **Riverpod 3 only:** no `StateProvider` / `StateNotifierProvider`. Invalidate
+  to refetch (`ref.invalidate`), don't `ref.refresh` on screen.
+- **Models** are immutable with hand-written `fromJson`; defensive parsing never
+  throws. No code generation.
+- **`shared_preferences` is a cache**, not the source of truth for server-owned
+  settings; failures surface, they are not swallowed.
+- **`flutter analyze` must be clean.** Prefer fixing a warning over `// ignore:`.
 
 ---
 
-## 6. Mobile (`mobile/`)
+## 6. Security rules (non-negotiable)
 
-**Language:** Dart 3.10+, Flutter, Material 3.
-
-### Rules
-- **Obey `analysis_options.yaml`** (`flutter_lints`) — `flutter analyze` must be clean. Prefer
-  addressing warnings over blanket `// ignore:`.
-- **Layers stay separate:** `features/` (screens + providers) → `data/repositories/` →
-  `core/api/` (`api_client`). Widgets never call Dio directly; repositories never touch widgets.
-- **State:** Riverpod providers only (`flutter_riverpod`); no ad-hoc `setState` for shared state.
-- **Models** (`domain/models/`) are immutable, with explicit `fromJson`/`toJson` and null-safe
-  parsing. No `dynamic` leakage into UI.
-- **Secrets** go through `flutter_secure_storage` / `core/auth`. `shared_preferences` is for
-  non-secret local prefs (e.g. goals). Never hardcode keys or server URLs in shipped code —
-  use `core/config/env.dart` / app settings.
-- **Networking:** surface failures via `core/api/api_exception.dart`; no silent catches.
-- **Build config:** cleartext HTTP is **local-dev only** (documented in `AndroidManifest.xml`).
-- **Tests:** unit/widget tests in `test/`, E2E in `integration_test/` tagged `e2e`. Test meals must
-  use the `E2E_` prefix and clean up via the API helper. Keep `flutter test --exclude-tags e2e`
-  green.
+- Keep the one error envelope free of stack traces, SQL, and secrets.
+- Never widen CORS, remove rate limiting, or disable auth. The per-IP buckets
+  key on the socket peer; the proxy-header trust boundary is explicit in
+  `server/docker-entrypoint.sh` (STACK §5, DEPLOY §8).
+- Do not log or commit tokens, passwords, hashes, signing keys, or DB dumps.
+- Treat `security.py`, `deps.py`, `users.py`, and the auth/admin routers as
+  security-sensitive: changes need focused tests.
 
 ---
 
-## 7. Security rules (non-negotiable)
-
-- `API_KEY_REQUIRED=false` is **development only**; do not ship it enabled by default in docs
-  or production configs.
-- Never widen CORS, disable Helmet, or remove rate limiting (`/api/v1`) without review.
-- Keep the response error shape free of stack traces outside `NODE_ENV=development`.
-- Do not log or commit: API keys, pairing codes, passwords, PBKDF2 material, or `~/.diet.db`.
-- Treat auth/crypto modules (`backend/src/utils/apiKeyCrypto.js`,
-  `frontend/src/auth/`, `mobile/lib/core/auth/`) as security-sensitive — changes need extra care
-  and tests.
-
----
-
-## 8. Commits & PRs
+## 7. Commits & PRs
 
 - **One logical change per commit**, descriptive imperative subject
   (e.g. `Fix weekly summary date bounds`), matching existing history style.
-- Reference the affected layer(s) in the PR: backend / frontend / mobile.
-- Include the commands you ran to verify the quality gates above.
-- Do not mix formatting-only churn with behavior changes.
-- Never force-push shared branches or commit generated artifacts (`dist/`, `build/`, coverage).
+- Reference the affected layer(s): server / app (and note when touching legacy
+  trees).
+- Include the commands you ran to verify the gates above.
+- Do not mix formatting-only churn with behaviour changes.
+- Never force-push shared branches or commit generated artifacts (`build/`,
+  coverage, `server/static/` output).
 
 ---
 
-## 9. Agent-assisted workflow (opencode)
+## 8. Agent-assisted workflow (opencode)
 
 A Code → Test → Review pipeline is configured under `.opencode/`:
 
 | Agent | Mode | Role |
 |-------|------|------|
 | `workflow` | primary | Orchestrates the three phases and reports the outcome (never edits code itself) |
-| `coder` | subagent | Implements the change per this document |
+| `coder` | subagent | Implements the change per this document and STACK.md |
 | `tester` | subagent | Adds tests and runs the per-layer quality gates |
 | `reviewer` | subagent | Read-only review against this document; returns PASS / CHANGES REQUESTED |
 
@@ -199,8 +179,9 @@ Agent/config changes require a restart of opencode to take effect.
 
 ---
 
-## 10. Known gaps (improve when touched)
+## 9. Known gaps (improve when touched)
 
-- Backend has **no ESLint config** yet — add one (ESM + Node) to match frontend rigor.
-- Backend coverage is enforced at 70%; raise thresholds as the suite matures.
-- Keep this file and the per-layer READMEs in sync when conventions change.
+- Legacy `backend/`, `frontend/`, and `mobile/` trees remain until the A5
+  removal; their documentation is intentionally minimal here.
+- Keep `docs/STACK.md` authoritative. If a convention changes, update STACK.md
+  and point to it from here rather than restating it in two places.

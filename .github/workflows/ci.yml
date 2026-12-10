@@ -54,13 +54,28 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: server/requirements.txt
+          cache-dependency-path: server/requirements.lock
 
+      # Install the exact, known-good resolve (Finding 13). requirements.txt
+      # stays the loose declaration; the lock is what CI actually builds.
       - name: Install dependencies
-        run: pip install -r requirements.txt "ruff==0.17.6"
+        run: pip install -r requirements.lock
 
+      # `../scripts` is part of the lint gate in docs/STACK.md §9; lint it here
+      # too, or the documented gate and CI disagree.
       - name: Lint (ruff, exact pin per docs/STACK.md §8)
-        run: ruff check app tests alembic
+        run: ruff check app tests alembic ../scripts
+
+      # The SPA-serving code in app/main.py is only exercised when
+      # static/index.html exists. The bundle is gitignored, so without this a
+      # fresh CI checkout skips those tests and the deep-link fallback is never
+      # run. A tiny fixture bundle exercises the real code path cheaply;
+      # `flutter build web` in this job would add minutes for no extra coverage
+      # (the app job already proves the real bundle builds).
+      - name: Provide a web-bundle fixture so SPA routes are exercised
+        run: |
+          mkdir -p static
+          printf '<!doctype html><html><body>ci-fixture</body></html>\n' > static/index.html
 
       - name: Test with coverage gate
         run: python -m pytest -q --cov=app --cov-fail-under=70
@@ -100,6 +115,19 @@ jobs:
 
       - name: Build web bundle
         run: flutter build web --release
+
+  docker:
+    name: Server image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # docs/STACK.md §9 lists `docker build` as a pre-merge gate; run it here
+      # so the gate is enforced rather than aspirational. The image is built
+      # with an empty server/static/ (only .gitkeep), which the Dockerfile must
+      # tolerate (the API still serves correctly with no web bundle).
+      - name: Build server image
+        run: docker build -t dietapp-server ./server
 
   # ---------------------------------------------------------------------------
   # Legacy stacks — kept green until they are deleted (phase A5). Do not extend.

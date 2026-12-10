@@ -1,8 +1,11 @@
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /srv
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+# Install the exact, known-good resolve (requirements.lock) so the image is
+# reproducible; requirements.txt remains the loose declaration for humans and
+# Dependabot (docs/STACK.md §9).
+COPY requirements.txt requirements.lock ./
+RUN pip install -r requirements.lock
 COPY app ./app
 # Alembic travels with the image: startup migrations run in the app lifespan
 # (app/db.py), so the same code path serves compose, bare uvicorn, and tests.
