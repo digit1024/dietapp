@@ -315,3 +315,24 @@ def test_dropped_endpoints_are_gone(client, auth):
     assert client.get("/api-docs").status_code == 404
     assert client.get("/api-docs.json").status_code == 404
     assert client.get("/health").status_code == 404
+
+
+def test_unparseable_date_filter_matches_nothing_rather_than_failing(client, auth):
+    # aggregate.list_meals binds NULL for a date it cannot parse, reproducing the
+    # sqlite TEXT-column behaviour where an impossible filter simply matched no
+    # row. A cast error surfacing as a 500 would be the regression.
+    seed_meals([sample_meal(date="2024-01-15", meal_name="Real")])
+
+    for bad in ("2024-02-30", "not-a-date", "2024-13-01", "15-01-2024", "2024-01-15 OR 1=1"):
+        r = client.get(f"/api/v1/meals?date={bad}", headers=auth)
+        assert r.status_code == 200, (bad, r.status_code, r.text[:120])
+        body = r.json()
+        assert body["total"] == 0, bad
+        assert body["items"] == [], bad
+        for forbidden in ("psycopg", "syntax error", "invalid input syntax", "SELECT "):
+            assert forbidden not in r.text, (bad, forbidden)
+
+    # Sanity: a REAL filter still finds the row, so the empties above come from
+    # the unparseable value and not from a broken query.
+    ok = client.get("/api/v1/meals?date=2024-01-15", headers=auth).json()
+    assert ok["total"] == 1

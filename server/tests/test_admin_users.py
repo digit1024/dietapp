@@ -439,3 +439,22 @@ async def test_set_role_rejects_bad_role_at_the_domain_layer(client, aconn):
     uid = create_user("guard3", "guard-pass-1")
     with pytest.raises(users.InvalidUserState):
         await users.set_role(aconn, None, uid, "owner")
+
+
+def test_quota_for_a_missing_user_is_a_clean_404(client, admin):
+    # Covers the quota route's UserError translation branch: users.set_quota
+    # resolves the target first, so a nonexistent id must be a 404 in the
+    # standard envelope — never a raw database error, never a 500.
+    r = client.post(
+        "/api/v1/admin/users/999999/quota", headers=admin,
+        json={"max_private_recipes": 5},
+    )
+    assert r.status_code == 404
+    assert r.json()["error"] == {
+        "code": "not_found", "message": "User not found", "details": {},
+    }
+    # Nothing was written and no audit row was invented for a ghost target.
+    with sync_conn() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) AS c FROM admin_audit_log WHERE target_user_id = 999999"
+        ).fetchone()["c"] == 0

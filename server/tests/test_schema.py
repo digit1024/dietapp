@@ -273,3 +273,73 @@ def test_required_indexes_exist(client):
         "ix_admin_audit_log_target",
         "ix_admin_audit_log_created",
     } <= names
+
+
+# ---------------------------------------------------------------------------
+# The schema identifier is interpolated into DDL (alembic env.py, both version
+# scripts) and into the libpq `options` string, so config.SQL_IDENTIFIER_RE is
+# the injection guard for it. Production shares a Postgres instance with another
+# project: a hostile or merely malformed DB_SCHEMA must be refused at Settings
+# construction, before anything reaches the database.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", [
+    "public; DROP TABLE users",     # statement terminator
+    'dietapp"; DROP TABLE users;--',  # quote breakout
+    "dietapp'",                     # unbalanced quote
+    "diet app",                     # whitespace
+    "diet-app",                     # hyphen
+    "1dietapp",                     # may not start with a digit
+    "",                             # empty
+    "dietapp--",                    # line comment
+    "dietapp/*x*/",                 # block comment
+    "public.dietapp",               # schema-qualified
+    "dietapp\n\n",                  # more than one trailing newline
+    "dietapp\r\n",                  # CRLF
+    "dietapp\nDROP",                # newline + payload
+    "*",                             # wildcard
+])
+def test_db_schema_rejects_anything_that_is_not_a_plain_identifier(bad):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings(database_url=TEST_DATABASE_URL, db_schema=bad)
+    assert "db_schema" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("ok", ["dietapp", "a", "_diet", "DietApp2", "app_2026"])
+def test_db_schema_accepts_plain_sql_identifiers(ok):
+    assert Settings(database_url=TEST_DATABASE_URL, db_schema=ok).db_schema == ok
+
+
+def test_public_is_a_valid_identifier_so_the_guard_is_shape_only():
+    # Honest limitation worth pinning: the regex validates SHAPE, not policy.
+    # DB_SCHEMA=public passes validation even though STACK.md §6a says the app
+    # must never create anything in public on the shared production instance.
+    assert Settings(database_url=TEST_DATABASE_URL, db_schema="public").db_schema == "public"
+
+
+def test_known_gap_a_single_trailing_newline_still_passes_the_identifier_guard():
+    r"""TRIPOWIRE for a real (minor) weakness — do not delete, tighten instead.
+
+    config.SQL_IDENTIFIER_RE is ``^[A-Za-z_][A-Za-z0-9_]*$``, and in Python ``$``
+    also matches immediately before ONE trailing newline, so ``"dietapp\n"``
+    validates. Every DDL site double-quotes the identifier (or uses
+    psycopg.sql.Identifier), so this is not an SQL-injection hole — but
+    alembic/env.py interpolates it UNQUOTED into the libpq startup ``options``
+    string (``-csearch_path=<schema>,public``), where a newline is a token
+    separator and would silently drop `public` off the migration search_path.
+    A stray trailing newline in a generated .env is a plausible way to hit it.
+
+    The fix is to anchor with ``\A``/``\Z`` instead of ``^``/``$`` (or to
+    .strip() the value). When that lands, this test FAILS: move the ``"dietapp\n"``
+    case up into test_db_schema_rejects_anything_that_is_not_a_plain_identifier
+    and delete this one.
+    """
+    from app.config import SQL_IDENTIFIER_RE
+
+    assert SQL_IDENTIFIER_RE.match("dietapp\n"), (
+        "the trailing-newline hole appears to be FIXED — move this case into "
+        "test_db_schema_rejects_anything_that_is_not_a_plain_identifier and "
+        "delete this tripwire"
+    )
