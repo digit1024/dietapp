@@ -33,6 +33,7 @@ from conftest import (
     create_user,
     login_headers,
     reset_db,
+    strict_json,
     sync_conn,
     user_id_of,
 )
@@ -256,7 +257,11 @@ def test_successful_put_bumps_updated_at(client, alice):
     {"goals": 5},
     {"preferences": []},
     {"preferences": {"week_start_day": "monday"}},
-    # explicit nulls (omission is the only "leave unchanged")
+    # explicit nulls (omission is the only "leave unchanged") — at BOTH levels:
+    # a null section is as meaningless as a null field inside one
+    {"goals": None},
+    {"preferences": None},
+    {"goals": None, "preferences": None},
     {"goals": {"calorie_goal": None}},
     {"preferences": {"theme_mode": None}},
     # unknown keys — rejected, never ignored into the JSONB sink
@@ -294,6 +299,72 @@ def test_rejected_payloads_store_nothing(client, alice):
     body = client.get(SETTINGS, headers=alice).json()
     assert body["goals"] == DEFAULT_GOALS_WIRE
     assert body["preferences"] == DEFAULT_PREFS_WIRE
+
+
+@pytest.mark.parametrize("payload", [{"goals": None}, {"preferences": None},
+                                     {"goals": None, "preferences": None}])
+def test_top_level_null_section_is_a_422(client, alice, payload):
+    """"Leave unchanged" is OMISSION at every level (docs/STACK.md §4).
+
+    GoalsIn and PreferencesIn already rejected an explicit null for their own
+    fields; SettingsUpdateIn is the third model in the same contract and must
+    agree with its siblings rather than quietly treating null as "not sent".
+    """
+    # Store something first, so a regression that treats null as "clear it"
+    # would be visible and not merely a no-op on a default row.
+    assert client.put(
+        SETTINGS, headers=alice,
+        json={"goals": {"calorie_goal": 2500}, "preferences": {"theme_mode": "dark"}},
+    ).status_code == 200
+
+    r = client.put(SETTINGS, headers=alice, json=payload)
+    assert r.status_code == 422, (payload, r.text[:200])
+    err = strict_json(r.text)["error"]
+    assert err["code"] == "validation_error"
+    assert isinstance(err["details"], dict) and err["details"]
+    # One model-level error naming an offending section, so a client can tell
+    # what to omit (like GoalsIn/PreferencesIn, the validator stops at the
+    # first null rather than reporting every one).
+    errors = err["details"]["errors"]
+    assert len(errors) == 1, errors
+    assert errors[0]["loc"] == ["body"]
+    assert "must not be null" in errors[0]["msg"]
+    assert any(key in errors[0]["msg"] for key in payload), (payload, errors)
+
+    # Nothing was clobbered by the rejected write.
+    body = client.get(SETTINGS, headers=alice).json()
+    assert body["goals"]["calorie_goal"] == 2500
+    assert body["preferences"]["theme_mode"] == "dark"
+
+
+@pytest.mark.parametrize("literal", ["Infinity", "-Infinity", "NaN", "1e400"])
+def test_non_finite_goal_is_a_clean_422(client, alice, literal):
+    """A rejected value must still produce a parseable body.
+
+    The 422 handler echoes the offending input back, and Starlette renders
+    response bodies with json.dumps(allow_nan=False) — so before the echoed
+    detail was sanitised, correctly rejecting a non-finite goal crashed the
+    handler itself and answered a bare 500.
+    """
+    r = client.put(
+        SETTINGS,
+        content=('{"goals":{"calorie_goal":' + literal + "}}").encode(),
+        headers={**alice, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422, (literal, r.status_code, r.text[:200])
+    err = strict_json(r.text)["error"]  # raises on a bare NaN/Infinity token
+    assert err["code"] == "validation_error"
+    assert err["details"]["errors"][0]["loc"] == ["body", "goals", "calorie_goal"]
+    assert err["details"]["errors"][0]["type"] == "finite_number"
+    for forbidden in ("Traceback", "jsonable_encoder", "ValueError", "main.py"):
+        assert forbidden not in r.text
+
+    # The stored goal is untouched and the surface still works.
+    body = client.get(SETTINGS, headers=alice).json()
+    assert body["goals"] == DEFAULT_GOALS_WIRE
+    assert client.put(
+        SETTINGS, headers=alice, json={"goals": {"calorie_goal": 2000}}
+    ).status_code == 200
 
 
 def test_boundary_values_are_accepted(client, alice):

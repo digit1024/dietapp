@@ -234,12 +234,22 @@ class SettingsUpdateIn(BaseModel):
     Both sections are optional and an omitted section is untouched — sending
     only goals never wipes preferences, and vice versa. Unknown top-level
     keys are rejected (422) rather than ignored.
+
+    "Leave unchanged" is OMISSION at this level too (docs/STACK.md §4): an
+    explicit top-level null is a 422, exactly as it already is for the fields
+    inside GoalsIn and PreferencesIn. Without this validator the three settings
+    models would disagree about the same contract.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     goals: Optional[GoalsIn] = None
     preferences: Optional[PreferencesIn] = None
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self):
+        _reject_set_nulls(self)
+        return self
 
 
 class MealCreate(BaseModel):
