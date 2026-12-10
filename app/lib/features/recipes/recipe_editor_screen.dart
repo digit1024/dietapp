@@ -23,15 +23,19 @@ import 'widgets/log_recipe_dialog.dart';
 ///
 /// [adminGlobal] switches the SAME form into the admin/global mode: it calls the
 /// `/admin/recipes` endpoints through [adminActionsProvider] and treats the
-/// global recipe as editable. The admin list already carries the full recipe
-/// (the admin API has no single-recipe GET), so the caller passes it as
-/// [initialRecipe]; a null initial recipe means "create a new shared recipe".
+/// global recipe as editable. The admin list already carries the full recipe,
+/// so it is passed as [initialRecipe] when navigating from the list. A deep
+/// link or web reload loses `extra`, so a set [recipeId] without an
+/// [initialRecipe] is loaded from the admin list (there is no single-recipe
+/// admin GET) — never silently turned into a create form. [invalidId] marks a
+/// non-numeric id in the route and renders a load error.
 class RecipeEditorScreen extends ConsumerWidget {
   const RecipeEditorScreen({
     super.key,
     this.recipeId,
     this.adminGlobal = false,
     this.initialRecipe,
+    this.invalidId = false,
   });
 
   /// Null → create a new recipe; otherwise the recipe to load/edit.
@@ -43,21 +47,54 @@ class RecipeEditorScreen extends ConsumerWidget {
   /// The global recipe supplied by the admin list; used when [adminGlobal].
   final Recipe? initialRecipe;
 
+  /// The route's id was not an integer (`/recipes/abc`): show a load error
+  /// instead of degrading to the "new recipe" form.
+  final bool invalidId;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (adminGlobal) {
-      final recipe =
-          initialRecipe ?? const Recipe(id: 0, name: '', servings: 1);
-      return _RecipeForm(
-        key: ValueKey(
-          initialRecipe == null
-              ? 'admin-new-recipe'
-              : 'admin-recipe-${recipe.id}',
-        ),
-        recipe: recipe,
-        isNew: initialRecipe == null,
-        adminGlobal: true,
+    if (invalidId) {
+      return _errorScaffold(
+        title: 'Recipe not found',
+        message: 'This recipe link is invalid.',
       );
+    }
+
+    if (adminGlobal) {
+      final provided = initialRecipe;
+      if (provided != null) {
+        return _RecipeForm(
+          key: ValueKey('admin-recipe-${provided.id}'),
+          recipe: provided,
+          isNew: false,
+          adminGlobal: true,
+        );
+      }
+      final id = recipeId;
+      if (id == null) {
+        return const _RecipeForm(
+          key: ValueKey('admin-new-recipe'),
+          recipe: Recipe(id: 0, name: '', servings: 1),
+          isNew: true,
+          adminGlobal: true,
+        );
+      }
+      return ref
+          .watch(adminRecipeByIdProvider(id))
+          .when(
+            loading: _loadingScaffold,
+            error: (error, _) => _errorScaffold(
+              title: 'Cannot load this shared recipe',
+              message: error is ApiException ? error.message : '$error',
+              onRetry: () => ref.invalidate(adminRecipeByIdProvider(id)),
+            ),
+            data: (recipe) => _RecipeForm(
+              key: ValueKey('admin-recipe-${recipe.id}'),
+              recipe: recipe,
+              isNew: false,
+              adminGlobal: true,
+            ),
+          );
     }
 
     final id = recipeId;
@@ -69,31 +106,38 @@ class RecipeEditorScreen extends ConsumerWidget {
       );
     }
 
-    final recipeAsync = ref.watch(recipeDetailProvider(id));
-    return recipeAsync.when(
-      loading: () => Scaffold(
-        key: TestKeys.recipeEditor,
-        appBar: AppBar(title: const Text('Recipe')),
-        body: const Center(
-          child: CircularProgressIndicator(key: TestKeys.loading),
-        ),
-      ),
-      error: (error, _) => Scaffold(
-        key: TestKeys.recipeEditor,
-        appBar: AppBar(title: const Text('Recipe')),
-        body: ErrorView(
-          title: 'Cannot load this recipe',
-          message: error is ApiException ? error.message : '$error',
-          onRetry: () => ref.invalidate(recipeDetailProvider(id)),
-        ),
-      ),
-      data: (recipe) => _RecipeForm(
-        key: ValueKey('recipe-${recipe.id}'),
-        recipe: recipe,
-        isNew: false,
-      ),
-    );
+    return ref
+        .watch(recipeDetailProvider(id))
+        .when(
+          loading: _loadingScaffold,
+          error: (error, _) => _errorScaffold(
+            title: 'Cannot load this recipe',
+            message: error is ApiException ? error.message : '$error',
+            onRetry: () => ref.invalidate(recipeDetailProvider(id)),
+          ),
+          data: (recipe) => _RecipeForm(
+            key: ValueKey('recipe-${recipe.id}'),
+            recipe: recipe,
+            isNew: false,
+          ),
+        );
   }
+
+  Widget _loadingScaffold() => Scaffold(
+    key: TestKeys.recipeEditor,
+    appBar: AppBar(title: const Text('Recipe')),
+    body: const Center(child: CircularProgressIndicator(key: TestKeys.loading)),
+  );
+
+  Widget _errorScaffold({
+    required String title,
+    required String message,
+    VoidCallback? onRetry,
+  }) => Scaffold(
+    key: TestKeys.recipeEditor,
+    appBar: AppBar(title: const Text('Recipe')),
+    body: ErrorView(title: title, message: message, onRetry: onRetry),
+  );
 }
 
 /// A mutable ingredient line while the form is open.

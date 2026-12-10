@@ -250,4 +250,20 @@ void main() {
     expect(find.text('Cannot load this recipe'), findsOneWidget);
     expect(find.text('Recipe not found'), findsOneWidget);
   });
+
+  testWidgets('a malformed recipe id shows a load error, not a new form', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const RecipeEditorScreen(invalidId: true),
+      recipes: FakeRecipesRepository(),
+      foods: foods,
+      meals: meals,
+    );
+
+    expect(find.text('This recipe link is invalid.'), findsOneWidget);
+    expect(find.byKey(TestKeys.recipeName), findsNothing);
+    expect(find.text('New recipe'), findsNothing);
+  });
 }

@@ -22,6 +22,47 @@ final adminRecipesProvider = FutureProvider.autoDispose
       (ref, page) => ref.watch(adminRepositoryProvider).listRecipes(page: page),
     );
 
+/// Resolve one shared recipe by id from the paged admin list: the admin API
+/// has no single-recipe GET, so a deep link (web reload/bookmark) with no
+/// `extra` must page until it finds the row. Throws [SharedRecipeNotFound] when
+/// the id is absent from the whole library — the editor then shows an error
+/// instead of silently defaulting to a create form.
+const _adminRecipeLookupPageSize = 100; // the server's MAX_LIMIT
+
+final adminRecipeByIdProvider = FutureProvider.autoDispose.family<Recipe, int>((
+  ref,
+  id,
+) async {
+  final repository = ref.watch(adminRepositoryProvider);
+  var page = 1;
+  while (true) {
+    final result = await repository.listRecipes(
+      page: page,
+      limit: _adminRecipeLookupPageSize,
+    );
+    for (final recipe in result.items) {
+      if (recipe.id == id) return recipe;
+    }
+    if (result.items.isEmpty ||
+        page * _adminRecipeLookupPageSize >= result.total) {
+      throw SharedRecipeNotFound(id);
+    }
+    page++;
+  }
+});
+
+/// The id a shared-recipe UI link pointed at is not in the library (or not a
+/// global recipe at all). Its message is safe to show verbatim.
+class SharedRecipeNotFound implements Exception {
+  const SharedRecipeNotFound(this.id);
+
+  final int id;
+
+  @override
+  String toString() =>
+      'Shared recipe #$id could not be found. Open it from the shared library.';
+}
+
 /// Outcome of an admin mutation: whether it is in flight and, on failure, the
 /// server's refusal verbatim (403 not-admin, 409 conflict, 422 validation).
 class AdminActionState {
@@ -96,6 +137,7 @@ class AdminActions extends Notifier<AdminActionState> {
     try {
       final recipe = await run();
       ref.invalidate(adminRecipesProvider);
+      ref.invalidate(adminRecipeByIdProvider);
       state = const AdminActionState();
       return recipe;
     } on ApiException catch (e) {
@@ -117,6 +159,7 @@ class AdminActions extends Notifier<AdminActionState> {
     try {
       await ref.read(adminRepositoryProvider).deleteRecipe(id);
       ref.invalidate(adminRecipesProvider);
+      ref.invalidate(adminRecipeByIdProvider);
       state = const AdminActionState();
       return true;
     } on ApiException catch (e) {

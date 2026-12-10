@@ -89,6 +89,66 @@ void main() {
     expect(find.byKey(TestKeys.recipeLog), findsNothing);
   });
 
+  testWidgets('a deep link with no extra loads and edits the shared recipe', (
+    tester,
+  ) async {
+    admin.recipes = [sampleGlobalRecipe(id: 5, name: 'Stew five')];
+
+    // Navigating from the list passes `extra`; a reload/bookmark does not. The
+    // editor must resolve the id from the list instead of creating a new row.
+    await pumpScreen(
+      tester,
+      const RecipeEditorScreen(adminGlobal: true, recipeId: 5),
+      admin: admin,
+      foods: foods,
+    );
+
+    expect(fieldValue(tester, TestKeys.recipeName), 'Stew five');
+    expect(find.text('New shared recipe'), findsNothing);
+
+    await enterTextAt(tester, TestKeys.recipeName, 'Renamed five');
+    await tapFinder(tester, find.byKey(TestKeys.recipeSave));
+
+    expect(admin.updatedRecipeId, 5);
+    expect(admin.createdRecipe, isNull);
+  });
+
+  testWidgets('an unknown shared-recipe id shows an error, never create', (
+    tester,
+  ) async {
+    admin.recipes = [sampleGlobalRecipe(id: 1)];
+
+    await pumpScreen(
+      tester,
+      const RecipeEditorScreen(adminGlobal: true, recipeId: 99),
+      admin: admin,
+      foods: foods,
+    );
+
+    expect(find.text('Cannot load this shared recipe'), findsOneWidget);
+    expect(
+      find.textContaining('Open it from the shared library'),
+      findsOneWidget,
+    );
+    expect(find.byKey(TestKeys.recipeName), findsNothing);
+    expect(find.text('New shared recipe'), findsNothing);
+  });
+
+  testWidgets('a malformed shared-recipe id is an error, not a create form', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const RecipeEditorScreen(adminGlobal: true, invalidId: true),
+      admin: admin,
+      foods: foods,
+    );
+
+    expect(find.text('This recipe link is invalid.'), findsOneWidget);
+    expect(find.text('New shared recipe'), findsNothing);
+    expect(find.byKey(TestKeys.recipeSave), findsNothing);
+  });
+
   testWidgets('deletes a global recipe after confirmation', (tester) async {
     await pumpAdminEditor(tester, id: 1);
 

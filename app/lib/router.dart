@@ -59,12 +59,21 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'recipes/:id',
             parentNavigatorKey: _rootNavigatorKey,
-            builder: (_, state) => RecipeEditorScreen(
-              adminGlobal: true,
-              initialRecipe: state.extra is Recipe
+            builder: (_, state) {
+              final rawId = state.pathParameters['id'];
+              final id = int.tryParse(rawId ?? '');
+              final extra = state.extra is Recipe
                   ? state.extra as Recipe
-                  : null,
-            ),
+                  : null;
+              return RecipeEditorScreen(
+                adminGlobal: true,
+                recipeId: id,
+                invalidId: rawId != null && id == null,
+                // Trust the path id over a stale `extra`: a deep link/reload
+                // arrives with no extra and must still edit the right row.
+                initialRecipe: extra?.id == id ? extra : null,
+              );
+            },
           ),
         ],
       ),
@@ -98,9 +107,14 @@ final routerProvider = Provider<GoRouter>((ref) {
                   ),
                   GoRoute(
                     path: ':id',
-                    builder: (_, state) => RecipeEditorScreen(
-                      recipeId: int.tryParse(state.pathParameters['id'] ?? ''),
-                    ),
+                    builder: (_, state) {
+                      final rawId = state.pathParameters['id'];
+                      final id = int.tryParse(rawId ?? '');
+                      return RecipeEditorScreen(
+                        recipeId: id,
+                        invalidId: rawId != null && id == null,
+                      );
+                    },
                   ),
                 ],
               ),
