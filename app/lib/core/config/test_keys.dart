@@ -139,4 +139,45 @@ abstract final class TestKeys {
 
   /// Save/parse failure message on the goals form.
   static const goalsError = Key('goals_error');
+
+  // Admin panel
+  static const settingsAdmin = Key('settings_admin');
+  static const adminScreen = Key('admin_screen');
+  static const adminAccessDenied = Key('admin_access_denied');
+  static const adminUsersTab = Key('admin_users_tab');
+  static const adminRecipesTab = Key('admin_recipes_tab');
+  static const adminAuditTab = Key('admin_audit_tab');
+  static const adminUsersCreate = Key('admin_users_create');
+  static const adminUsersEmpty = Key('admin_users_empty');
+  static const adminUsersError = Key('admin_users_error');
+  static const adminAuditEmpty = Key('admin_audit_empty');
+  static const adminRecipesEmpty = Key('admin_recipes_empty');
+  static const adminRecipesAdd = Key('admin_recipes_add');
+  static const adminPagePrev = Key('admin_page_prev');
+  static const adminPageNext = Key('admin_page_next');
+  static const adminUserNewUsername = Key('admin_user_new_username');
+  static const adminUserNewPassword = Key('admin_user_new_password');
+  static const adminUserNewEmail = Key('admin_user_new_email');
+  static const adminUserNewSubmit = Key('admin_user_new_submit');
+  static const adminSuspendReason = Key('admin_suspend_reason');
+  static const adminSuspendSubmit = Key('admin_suspend_submit');
+  static const adminQuotaValue = Key('admin_quota_value');
+  static const adminQuotaClear = Key('admin_quota_clear');
+  static const adminQuotaSubmit = Key('admin_quota_submit');
+  static const adminPasswordValue = Key('admin_password_value');
+  static const adminPasswordSubmit = Key('admin_password_submit');
+  static const adminRoleUser = Key('admin_role_user');
+  static const adminRoleAdmin = Key('admin_role_admin');
+  static const adminRoleSubmit = Key('admin_role_submit');
+
+  static Key adminUserMenu(int id) => Key('admin_user_menu_$id');
+  static Key adminUserStatus(int id) => Key('admin_user_status_$id');
+  static Key adminUserApprove(int id) => Key('admin_user_approve_$id');
+  static Key adminUserSuspend(int id) => Key('admin_user_suspend_$id');
+  static Key adminUserReactivate(int id) => Key('admin_user_reactivate_$id');
+  static Key adminUserRole(int id) => Key('admin_user_role_$id');
+  static Key adminUserQuota(int id) => Key('admin_user_quota_$id');
+  static Key adminUserPassword(int id) => Key('admin_user_password_$id');
+  static Key adminRecipeCard(int id) => Key('admin_recipe_card_$id');
+  static Key adminAuditRow(int id) => Key('admin_audit_row_$id');
 }

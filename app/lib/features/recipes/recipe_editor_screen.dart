@@ -8,25 +8,58 @@ import '../../domain/models/recipe.dart';
 import '../../domain/models/recipe_macros.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
+import '../admin/admin_providers.dart';
 import 'recipe_actions_provider.dart';
 import 'widgets/food_picker_sheet.dart';
 import 'widgets/log_recipe_dialog.dart';
 
 /// The recipe editor/detail.
 ///
-/// A private recipe is editable; a shared (global) recipe is read-only — it can
-/// still be logged to the diary. When [recipeId] is null the screen creates a
-/// new private recipe. Live macros are computed client-side from each
-/// ingredient's per-100 g values; the server's totals are authoritative after
-/// a save.
+/// A private recipe is editable; a shared (global) recipe is read-only for a
+/// normal user — it can still be logged to the diary. When [recipeId] is null
+/// the screen creates a new private recipe. Live macros are computed
+/// client-side from each ingredient's per-100 g values; the server's totals
+/// are authoritative after a save.
+///
+/// [adminGlobal] switches the SAME form into the admin/global mode: it calls the
+/// `/admin/recipes` endpoints through [adminActionsProvider] and treats the
+/// global recipe as editable. The admin list already carries the full recipe
+/// (the admin API has no single-recipe GET), so the caller passes it as
+/// [initialRecipe]; a null initial recipe means "create a new shared recipe".
 class RecipeEditorScreen extends ConsumerWidget {
-  const RecipeEditorScreen({super.key, this.recipeId});
+  const RecipeEditorScreen({
+    super.key,
+    this.recipeId,
+    this.adminGlobal = false,
+    this.initialRecipe,
+  });
 
   /// Null → create a new recipe; otherwise the recipe to load/edit.
   final int? recipeId;
 
+  /// Manage the shared/global library via the admin endpoints.
+  final bool adminGlobal;
+
+  /// The global recipe supplied by the admin list; used when [adminGlobal].
+  final Recipe? initialRecipe;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (adminGlobal) {
+      final recipe =
+          initialRecipe ?? const Recipe(id: 0, name: '', servings: 1);
+      return _RecipeForm(
+        key: ValueKey(
+          initialRecipe == null
+              ? 'admin-new-recipe'
+              : 'admin-recipe-${recipe.id}',
+        ),
+        recipe: recipe,
+        isNew: initialRecipe == null,
+        adminGlobal: true,
+      );
+    }
+
     final id = recipeId;
     if (id == null) {
       return const _RecipeForm(
@@ -83,10 +116,16 @@ class _DraftIngredient {
 }
 
 class _RecipeForm extends ConsumerStatefulWidget {
-  const _RecipeForm({super.key, required this.recipe, required this.isNew});
+  const _RecipeForm({
+    super.key,
+    required this.recipe,
+    required this.isNew,
+    this.adminGlobal = false,
+  });
 
   final Recipe recipe;
   final bool isNew;
+  final bool adminGlobal;
 
   @override
   ConsumerState<_RecipeForm> createState() => _RecipeFormState();
@@ -100,7 +139,9 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
 
   int _nextLocalId = 1;
 
-  bool get _readOnly => widget.recipe.isGlobal;
+  // A shared recipe is read-only for a normal user, but the admin/global mode
+  // is exactly the place where the shared library is edited.
+  bool get _readOnly => !widget.adminGlobal && widget.recipe.isGlobal;
 
   @override
   void initState() {
@@ -196,11 +237,22 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
     ],
   );
 
+  String? get _actionError => widget.adminGlobal
+      ? ref.read(adminActionsProvider).error
+      : ref.read(recipeActionsProvider).error;
+
   Future<void> _save() async {
-    final actions = ref.read(recipeActionsProvider.notifier);
-    final saved = widget.isNew
-        ? await actions.create(_draft())
-        : await actions.update(widget.recipe.id, _draft());
+    final saved = widget.adminGlobal
+        ? await (widget.isNew
+              ? ref.read(adminActionsProvider.notifier).createRecipe(_draft())
+              : ref
+                    .read(adminActionsProvider.notifier)
+                    .updateRecipe(widget.recipe.id, _draft()))
+        : await (widget.isNew
+              ? ref.read(recipeActionsProvider.notifier).create(_draft())
+              : ref
+                    .read(recipeActionsProvider.notifier)
+                    .update(widget.recipe.id, _draft()));
     if (!mounted) return;
     if (saved != null) {
       showAppSnackBar(
@@ -211,7 +263,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
     } else {
       showAppSnackBar(
         context,
-        ref.read(recipeActionsProvider).error ?? 'Could not save the recipe',
+        _actionError ?? 'Could not save the recipe',
         isError: true,
       );
     }
@@ -226,9 +278,13 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
       confirmKey: TestKeys.deleteConfirm,
     );
     if (!confirmed || !mounted) return;
-    final deleted = await ref
-        .read(recipeActionsProvider.notifier)
-        .delete(widget.recipe.id);
+    final deleted = widget.adminGlobal
+        ? await ref
+              .read(adminActionsProvider.notifier)
+              .deleteRecipe(widget.recipe.id)
+        : await ref
+              .read(recipeActionsProvider.notifier)
+              .delete(widget.recipe.id);
     if (!mounted) return;
     if (deleted) {
       showAppSnackBar(context, 'Recipe deleted');
@@ -236,7 +292,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
     } else {
       showAppSnackBar(
         context,
-        ref.read(recipeActionsProvider).error ?? 'Could not delete the recipe',
+        _actionError ?? 'Could not delete the recipe',
         isError: true,
       );
     }
@@ -270,9 +326,15 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
 
   @override
   Widget build(BuildContext context) {
-    final actionState = ref.watch(recipeActionsProvider);
-    final busy = actionState.busy;
-    final title = widget.isNew
+    final busy = widget.adminGlobal
+        ? ref.watch(adminActionsProvider).busy
+        : ref.watch(recipeActionsProvider).busy;
+    final error = widget.adminGlobal
+        ? ref.watch(adminActionsProvider).error
+        : ref.watch(recipeActionsProvider).error;
+    final title = widget.adminGlobal
+        ? (widget.isNew ? 'New shared recipe' : 'Edit shared recipe')
+        : widget.isNew
         ? 'New recipe'
         : (_readOnly ? 'Shared recipe' : 'Edit recipe');
 
@@ -343,11 +405,11 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
               ),
           const SizedBox(height: 12),
           _MacroPreview(totals: _totals, perServing: _perServing),
-          if (actionState.error != null)
+          if (error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                actionState.error!,
+                error,
                 key: TestKeys.recipeError,
                 style: AppText.ui(
                   size: 13,
@@ -366,9 +428,17 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
                       width: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Text(widget.isNew ? 'Create recipe' : 'Save changes'),
+                  : Text(
+                      widget.adminGlobal
+                          ? (widget.isNew
+                                ? 'Create shared recipe'
+                                : 'Save changes')
+                          : (widget.isNew ? 'Create recipe' : 'Save changes'),
+                    ),
             ),
-          if (!widget.isNew) ...[
+          // Logging a recipe to *your own* diary is not part of curating the
+          // shared library, so admin mode omits it.
+          if (!widget.isNew && !widget.adminGlobal) ...[
             const SizedBox(height: 10),
             OutlinedButton.icon(
               key: TestKeys.recipeLog,

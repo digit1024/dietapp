@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_provider.dart';
+import 'domain/models/recipe.dart';
+import 'features/admin/admin_screen.dart';
 import 'features/log_meal/log_meal_screen.dart';
 import 'features/login/login_screen.dart';
 import 'features/recipes/recipe_editor_screen.dart';
@@ -43,6 +45,28 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/goals',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (_, _) => const GoalsScreen(),
+      ),
+      GoRoute(
+        path: '/admin',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, _) => const AdminScreen(),
+        routes: [
+          GoRoute(
+            path: 'recipes/new',
+            parentNavigatorKey: _rootNavigatorKey,
+            builder: (_, _) => const RecipeEditorScreen(adminGlobal: true),
+          ),
+          GoRoute(
+            path: 'recipes/:id',
+            parentNavigatorKey: _rootNavigatorKey,
+            builder: (_, state) => RecipeEditorScreen(
+              adminGlobal: true,
+              initialRecipe: state.extra is Recipe
+                  ? state.extra as Recipe
+                  : null,
+            ),
+          ),
+        ],
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>

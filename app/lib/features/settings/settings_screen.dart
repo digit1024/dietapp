@@ -162,6 +162,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+          // Administration is visible only to an admin; the server still
+          // authorises every /admin/* call independently.
+          if (role == 'admin') ...[
+            const SizedBox(height: 20),
+            const SectionTitle('Administration'),
+            AppCard(
+              child: ListTile(
+                key: TestKeys.settingsAdmin,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.admin_panel_settings_outlined),
+                title: const Text('Admin panel'),
+                subtitle: Text(
+                  'Manage accounts, the shared recipes and the audit log',
+                  style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/admin'),
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           const SectionTitle('Server'),
           AppCard(
