@@ -194,10 +194,18 @@ def clear_login_failures(username: str) -> None:
 
 
 def _client_ip(scope) -> str:
-    # scope["client"] is the socket peer. Behind a reverse proxy, run uvicorn
-    # with --proxy-headers (and --forwarded-allow-ips) so it reflects the real
-    # client instead of the proxy; trusting X-Forwarded-For directly here would
-    # let any client spoof its own bucket.
+    # The socket peer, never a request header: reading X-Forwarded-For here
+    # would let any client pick its own rate-limit bucket.
+    #
+    # That is only half the story. uvicorn's ProxyHeadersMiddleware rewrites
+    # scope["client"] from X-Forwarded-For BEFORE this runs, and its defaults
+    # (proxy_headers=True, forwarded_allow_ips=127.0.0.1) would hand a
+    # directly-published port a client-chosen address. The trust boundary is
+    # therefore set where it can actually be enforced — the server launch:
+    # server/docker-entrypoint.sh passes --no-proxy-headers unless the operator
+    # opts in with TRUST_PROXY_HEADERS=true AND names the proxy in
+    # FORWARDED_ALLOW_IPS. See docs/DEPLOY.md §8 before putting this behind a
+    # reverse proxy.
     client = scope.get("client")
     return client[0] if client else "unknown"
 

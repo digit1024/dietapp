@@ -8,9 +8,13 @@ COPY app ./app
 # (app/db.py), so the same code path serves compose, bare uvicorn, and tests.
 COPY alembic ./alembic
 COPY alembic.ini .
+# uvicorn is launched through this script so the proxy-header trust boundary is
+# explicit and safe by default — a directly published port must never honour a
+# client-supplied X-Forwarded-For (docs/DEPLOY.md §8).
+COPY docker-entrypoint.sh ./docker-entrypoint.sh
 COPY static ./static
-RUN useradd -m app && chown -R app /srv
+RUN useradd -m app && chown -R app /srv && chmod +x /srv/docker-entrypoint.sh
 USER app
 ENV STATIC_DIR=/srv/static
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["/srv/docker-entrypoint.sh"]

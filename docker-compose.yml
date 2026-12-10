@@ -52,6 +52,12 @@ services:
       db:
         condition: service_healthy
     ports:
+      # Published DIRECTLY: there is no reverse proxy in this topology, so the
+      # container ignores X-Forwarded-For (server/docker-entrypoint.sh runs
+      # uvicorn with --no-proxy-headers). Honouring it here would let any
+      # client rotate the header and pick its own rate-limit bucket. When you
+      # DO put a proxy in front, set TRUST_PROXY_HEADERS=true and
+      # FORWARDED_ALLOW_IPS=<proxy ip> in .env — see docs/DEPLOY.md §8.
       - "${SERVER_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz')"]

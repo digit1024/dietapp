@@ -222,3 +222,59 @@ lock makes a brief old/new overlap safe. Rollback of *code* is
 `docker compose up -d --build` on the previous revision — note that Alembic
 downgrades are **not** run automatically; `alembic downgrade` is a manual,
 deliberate act.
+
+## 8. Reverse proxy, TLS and forwarded headers
+
+The container is published **directly** by default (`docker-compose.yml` maps
+`SERVER_PORT` straight to uvicorn; there is no reverse proxy in that
+topology). Because of that, `server/docker-entrypoint.sh` launches uvicorn
+with **`--no-proxy-headers`**: `X-Forwarded-For` / `X-Forwarded-Proto` are
+ignored and `scope["client"]` is the real socket peer.
+
+This is a rate-limiting control, not a cosmetic one. `app/deps._client_ip`
+keys every limiter on the socket peer and never on a request header — but
+uvicorn's own defaults are `proxy_headers=True` with
+`forwarded_allow_ips="127.0.0.1,::1"`, and its `ProxyHeadersMiddleware`
+rewrites `scope["client"]` from `X-Forwarded-For` *before* the application
+runs. On a directly published port that lets any caller rotate the header and
+pick its own bucket: the per-IP login budget and the global budget both stop
+working, and a password spray becomes unlimited. (The per-*username* failed
+-login budget is keyed on the account, so it survives either way — it slows a
+targeted brute force but cannot stop a spray across many usernames.)
+
+### Putting a proxy in front
+
+Set **both** of these in `.env` (they are read by the entrypoint, not by
+`app.config.Settings`):
+
+```bash
+TRUST_PROXY_HEADERS=true
+FORWARDED_ALLOW_IPS=<the proxy's address as this container sees it>
+```
+
+- Behind **nginx/traefik/caddy on the same host or docker network**, that is
+  the proxy's address on the compose network (typically the gateway, e.g.
+  `172.18.0.1`) or `127.0.0.1` for a host-network proxy. A comma-separated
+  list or a CIDR is accepted; `*` trusts everyone and is never correct here.
+- Behind **Cloudflare Tunnel**, `cloudflared` connects out to Cloudflare and
+  serves the app from localhost, so `FORWARDED_ALLOW_IPS=127.0.0.1` is right —
+  but note the tunnel terminates TLS itself, and the real client IP arrives in
+  `CF-Connecting-IP` / `X-Forwarded-For` only if `cloudflared` is configured to
+  set it. Rate limiting then applies per Cloudflare edge, not per visitor.
+- **TLS is the proxy's job.** uvicorn here serves plain HTTP; terminate TLS in
+  the proxy and forward `X-Forwarded-Proto: https`. Do not add `--ssl-*` flags
+  to the container.
+
+The entrypoint **refuses to start** if `TRUST_PROXY_HEADERS=true` and
+`FORWARDED_ALLOW_IPS` is empty: passing an empty value to uvicorn silently
+means its spoofable default, which is the one failure mode this contract
+exists to prevent.
+
+### What happens if you get it wrong
+
+| Mistake | Effect |
+|---|---|
+| Behind a proxy, left at the default (`TRUST_PROXY_HEADERS` unset) | No bypass — the safe direction. Every request shares the proxy's **one** rate-limit bucket, so a busy deployment throttles itself, and access logs record the proxy's address instead of the client's. |
+| Exposed directly, `TRUST_PROXY_HEADERS=true` | **The bypass above.** Any client can defeat the per-IP and global rate limits. Never do this. |
+| `FORWARDED_ALLOW_IPS` wider than the actual proxy (e.g. a whole `/8`, or `*`) | Anyone able to reach the port from inside that range can spoof the header. Name the proxy precisely. |
+| Multiple proxy hops | List only the hop that connects directly to this container; uvicorn walks the `X-Forwarded-For` chain from the right, dropping one entry per trusted hop. |

@@ -9,6 +9,11 @@ patching the settings object the middleware reads per request, never by editing
 the process-wide environment.
 """
 
+import pathlib
+import re
+import subprocess
+import tempfile
+
 from conftest import ADMIN_PASSWORD, ADMIN_USER, create_user, login_headers
 
 from fastapi.testclient import TestClient
@@ -252,3 +257,85 @@ def test_client_ip_is_the_socket_peer_not_a_forwarded_header():
 def test_client_ip_falls_back_when_there_is_no_peer():
     assert _client_ip({}) == "unknown"
     assert _client_ip({"client": None}) == "unknown"
+
+
+# ---------------------------------------------------------------------------
+# The container's proxy-header trust boundary. Pinning _client_ip above is only
+# HALF the control: uvicorn's ProxyHeadersMiddleware rewrites scope["client"]
+# from X-Forwarded-For BEFORE the application runs, and uvicorn's default
+# trusts 127.0.0.1 — so on a directly published port every limiter would be
+# keyed on a client-chosen address no matter what _client_ip does. The decision
+# is made where it can actually be enforced, in server/docker-entrypoint.sh, so
+# that script is what these tests run (for real, with `uvicorn` stubbed out).
+# ---------------------------------------------------------------------------
+
+SERVER_DIR = pathlib.Path(__file__).resolve().parents[1]
+ENTRYPOINT = SERVER_DIR / "docker-entrypoint.sh"
+
+
+def _run_entrypoint(**env):
+    """Execute docker-entrypoint.sh with a stub `uvicorn` first on PATH, and
+    return the CompletedProcess — stdout is the argv uvicorn would have got."""
+    with tempfile.TemporaryDirectory() as bindir:
+        stub = pathlib.Path(bindir) / "uvicorn"
+        stub.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done\n')
+        stub.chmod(0o755)
+        return subprocess.run(
+            ["/bin/sh", str(ENTRYPOINT)],
+            env={"PATH": f"{bindir}:/usr/bin:/bin", **env},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+
+def test_container_ignores_forwarded_headers_by_default():
+    result = _run_entrypoint()
+    assert result.returncode == 0, result.stderr
+    args = result.stdout.split()
+    assert "--no-proxy-headers" in args
+    assert "--proxy-headers" not in args
+    assert "--forwarded-allow-ips" not in args
+    # Still serves the documented address.
+    assert args[args.index("--host") + 1] == "0.0.0.0"
+    assert args[args.index("--port") + 1] == "8000"
+
+
+def test_container_opts_into_proxy_headers_only_with_a_named_proxy():
+    result = _run_entrypoint(TRUST_PROXY_HEADERS="true", FORWARDED_ALLOW_IPS="172.18.0.1")
+    assert result.returncode == 0, result.stderr
+    args = result.stdout.split()
+    assert "--proxy-headers" in args
+    assert "--no-proxy-headers" not in args
+    assert args[args.index("--forwarded-allow-ips") + 1] == "172.18.0.1"
+
+
+def test_trusting_a_proxy_without_naming_one_refuses_to_start():
+    # An EMPTY --forwarded-allow-ips means uvicorn's own spoofable default, so
+    # the entrypoint fails loudly instead of quietly enabling the bypass.
+    result = _run_entrypoint(TRUST_PROXY_HEADERS="true")
+    assert result.returncode == 1
+    assert "FORWARDED_ALLOW_IPS" in result.stderr
+    assert result.stdout == ""  # uvicorn was never launched
+
+
+def test_trust_proxy_headers_accepts_only_the_literal_true():
+    # Anything else (including the plausible "1" and "yes") keeps the safe
+    # default, so a typo in .env cannot silently open the bypass.
+    for value in ("1", "yes", "TRUE", ""):
+        args = _run_entrypoint(TRUST_PROXY_HEADERS=value).stdout.split()
+        assert "--no-proxy-headers" in args, value
+
+
+def test_bind_address_and_port_are_overridable():
+    args = _run_entrypoint(UVICORN_HOST="127.0.0.1", UVICORN_PORT="9001").stdout.split()
+    assert args[args.index("--host") + 1] == "127.0.0.1"
+    assert args[args.index("--port") + 1] == "9001"
+
+
+def test_dockerfile_launches_through_the_entrypoint():
+    """The script must not be orphaned: a bare `CMD ["uvicorn", ...]` would
+    come straight back with uvicorn's spoofable proxy-header defaults."""
+    dockerfile = (SERVER_DIR / "Dockerfile").read_text()
+    assert 'CMD ["/srv/docker-entrypoint.sh"]' in dockerfile
+    assert not re.search(r'^\s*CMD \["uvicorn"', dockerfile, re.MULTILINE)

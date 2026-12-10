@@ -37,6 +37,7 @@ dietapp/
 │   ├── tests/               # pytest: conftest.py + test_*.py (run against Postgres)
 │   ├── static/              # GENERATED — `flutter build web` output (gitignored)
 │   ├── Dockerfile
+│   ├── docker-entrypoint.sh  # launches uvicorn; owns the proxy-header trust boundary
 │   ├── .dockerignore
 │   └── requirements.txt
 ├── app/                     # Flutter client (web + Android, one codebase)
@@ -382,6 +383,16 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   budget under its own key space. All in-process (single container) by design;
   if the service is ever scaled out, move it to a shared store before adding
   replicas.
+- **The per-IP buckets key on the socket peer, never on a request header.**
+  `deps._client_ip` reads `scope["client"]` and ignores `X-Forwarded-For` —
+  but uvicorn rewrites `scope["client"]` *from* that header when proxy headers
+  are on, and its default trusts `127.0.0.1`, so a directly published port
+  would hand every limiter a client-chosen address. The trust boundary is
+  therefore set where it can be enforced: `server/docker-entrypoint.sh` runs
+  uvicorn with `--no-proxy-headers` unless the operator sets
+  `TRUST_PROXY_HEADERS=true` **and** names the proxy in `FORWARDED_ALLOW_IPS`
+  (it refuses to start if the latter is empty). Contract and failure modes:
+  docs/DEPLOY.md §8.
 - Security headers on every response (the `helmet` equivalent):
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer`.
