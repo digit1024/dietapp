@@ -192,6 +192,11 @@ python3 scripts/import_foods.py fdc.json --language pl   # B6 translation prep
 # One-time import of the legacy Sequelize diary (~/diet.db -> meals)
 python3 scripts/migrate_diet_db.py --dry-run
 python3 scripts/migrate_diet_db.py
+
+# One-time migration of a legacy diet.db for a named user account, including
+# the global foods/ingredient reference (see docs/MIGRATION.md).
+python3 scripts/migrate_legacy_sqlite.py --dry-run
+python3 scripts/migrate_legacy_sqlite.py --username digit1024
 ```
 
 Both scripts migrate the schema to head themselves and honour
