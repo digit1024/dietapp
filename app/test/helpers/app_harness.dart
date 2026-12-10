@@ -2,6 +2,7 @@ import 'package:dietapp/app.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/auth/auth_storage_base.dart';
 import 'package:dietapp/core/auth/memory_auth_storage.dart';
+import 'package:dietapp/data/repositories/admin_repository.dart';
 import 'package:dietapp/data/repositories/auth_repository.dart';
 import 'package:dietapp/data/repositories/food_repository.dart';
 import 'package:dietapp/data/repositories/meal_repository.dart';
@@ -94,6 +95,7 @@ Widget wrapWithProviders(
   MealRepository? meals,
   FoodRepository? foods,
   RecipesRepository? recipes,
+  AdminRepository? admin,
   AuthRepository? auth,
   SettingsRepository? settings,
   AuthState? authState,
@@ -131,6 +133,7 @@ Widget wrapWithProviders(
     if (meals != null) mealRepositoryProvider.overrideWithValue(meals),
     if (foods != null) foodRepositoryProvider.overrideWithValue(foods),
     if (recipes != null) recipesRepositoryProvider.overrideWithValue(recipes),
+    if (admin != null) adminRepositoryProvider.overrideWithValue(admin),
     if (auth != null) authRepositoryProvider.overrideWithValue(auth),
     settingsRepositoryProvider.overrideWithValue(
       settings ??
@@ -152,6 +155,7 @@ Future<void> pumpScreen(
   MealRepository? meals,
   FoodRepository? foods,
   RecipesRepository? recipes,
+  AdminRepository? admin,
   AuthRepository? auth,
   SettingsRepository? settings,
   AuthState? authState,
@@ -190,6 +194,19 @@ Future<void> pumpScreen(
         builder: (_, state) =>
             StubScreen('stub:/recipes/${state.pathParameters['id']}'),
       ),
+      GoRoute(
+        path: '/admin',
+        builder: (_, _) => const StubScreen('stub:/admin'),
+      ),
+      GoRoute(
+        path: '/admin/recipes/new',
+        builder: (_, _) => const StubScreen('stub:/admin/recipes/new'),
+      ),
+      GoRoute(
+        path: '/admin/recipes/:id',
+        builder: (_, state) =>
+            StubScreen('stub:/admin/recipes/${state.pathParameters['id']}'),
+      ),
     ],
   );
 
@@ -204,6 +221,7 @@ Future<void> pumpScreen(
       meals: meals,
       foods: foods,
       recipes: recipes,
+      admin: admin,
       auth: auth,
       settings: settings,
       authState: authState,

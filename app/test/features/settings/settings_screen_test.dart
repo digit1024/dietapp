@@ -254,4 +254,35 @@ void main() {
     );
     expect(find.text('Theme updated'), findsNothing);
   });
+
+  testWidgets('an admin sees the Administration entry and opens the panel', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+
+    expect(find.byKey(TestKeys.settingsAdmin), findsOneWidget);
+
+    await tapFinder(tester, find.byKey(TestKeys.settingsAdmin));
+    expect(find.text('stub:/admin'), findsOneWidget);
+  });
+
+  testWidgets('a normal user does not see the Administration entry', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const SettingsScreen(),
+      auth: auth,
+      authState: const AuthState(
+        baseUrl: 'http://test.local',
+        token: 'jwt-token',
+        username: 'bob',
+        role: 'user',
+      ),
+      authStorage: storage,
+    );
+
+    expect(find.byKey(TestKeys.settingsAdmin), findsNothing);
+    expect(find.text('Admin panel'), findsNothing);
+  });
 }
