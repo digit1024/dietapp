@@ -5,10 +5,12 @@ the Diet Tracker server against PostgreSQL 17. Two supported topologies, one
 code path: the server only ever reads `DATABASE_URL` / `DB_SCHEMA` and migrates
 itself to head at startup.
 
-> **Phase status (B2).** Multi-user auth, per-request tenant isolation, the
+> **Phase status (B3).** Multi-user auth, per-request tenant isolation, the
 > accounts-only admin surface (`/api/v1/admin/*`), the `admin_audit_log`, a
-> self-service password change, and flag-gated self-registration are
-> **implemented**. Server-side settings endpoints (B3), recipes +
+> self-service password change, flag-gated self-registration, and the
+> server-owned user settings (`GET/PUT /api/v1/me/settings` — goals +
+> validated preferences; the Flutter client syncs them and caches them for
+> offline use) are **implemented**. Recipes +
 > private-recipe quota (B4, `max_private_recipes` is settable but not yet
 > enforced), the admin *panel* (B5 — the JSON API exists, no UI), and the food
 > translation pipeline (B6) are **upcoming**. Self-registration is scaffolded

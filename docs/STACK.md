@@ -26,10 +26,11 @@ dietapp/
 │   │   ├── security.py      # password hashing + JWT encode/decode (no HTTP knowledge)
 │   │   ├── deps.py          # FastAPI dependencies: db_conn (async), current_user, require_admin, rate limits
 │   │   ├── models.py        # pydantic request/response schemas
-│   │   ├── aggregate.py     # pure business logic for the meals domain (async, per-user scoped)
+│   │   ├── aggregate.py    # pure business logic for the meals domain (async, per-user scoped)
 │   │   ├── foods.py         # pure business logic for the food-search domain (async)
 │   │   ├── users.py         # pure business logic for accounts/auth/admin/audit (async)
-│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, admin.py, errors.py
+│   │   ├── user_settings.py # pure business logic for goals/preferences (async, self-scoped)
+│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, settings.py, admin.py, errors.py
 │   │   └── main.py          # create_app() factory, lifespan (migrate+pool), middleware, SPA
 │   ├── alembic/             # migrations: async env.py + hand-written SQL versions/
 │   ├── alembic.ini
@@ -65,11 +66,11 @@ Nothing new is added to them.
 ## 2. Server layering (strict)
 
 ```
-routers/*.py  →  aggregate.py / foods.py / users.py  →  db.py
-   ↓   ↓                     ↓          ↓
+routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py  →  db.py
+    ↓   ↓                     ↓          ↓
 models.py deps.py         security.py  security.py
-              ↓
-          config.py
+               ↓
+           config.py
 ```
 
 `routers/errors.py` is a thin translation layer (users-domain error →
@@ -78,9 +79,10 @@ and `fastapi`.
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `fastapi` | Contain SQL. Contain business rules. |
+| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `fastapi` | Contain SQL. Contain business rules. |
 | `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
-| `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. |
+| `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. Select from `user_settings` (the admin-never-sees-user-data invariant). |
+| `user_settings.py` | `aggregate` (shared `iso` helper only), `psycopg` (JSONB adapter), stdlib | Import `fastapi`. Be imported by `users.py` or `routers/admin.py`. Address any row but the caller's own. |
 | `db.py` | `config`, `security` (startup seeding only), `psycopg`/`psycopg_pool`/`alembic`, stdlib | Contain business rules. |
 | `security.py` | stdlib, `jwt` | Import `fastapi` or `db`. |
 | `deps.py` | `config`, `db`, `security`, `users`, `fastapi` | Contain business rules (the per-request account load is delegated to `users.load_for_auth`). |
@@ -139,6 +141,13 @@ Rules:
   second caller exists; do not duplicate one that already is there.
 - One codebase, two targets: `flutter build web` (served by `server/static/`) and
   `flutter build apk`. No web-only or Android-only forks of business logic.
+- **`shared_preferences` is a read-through cache for server-owned state, never
+  the source of truth** (settings — goals + preferences, incl. `theme_mode` —
+  since B3): the cache seeds the first frame (no theme flash, instant values),
+  every successful server read/write refreshes it, and a connectivity failure
+  falls back to the cached values with a non-blocking offline indication. A
+  failed SAVE surfaces an error and keeps the previous values — it never
+  pretends it succeeded.
 - `flutter analyze` must be clean; prefer fixing the warning over `// ignore:`.
 
 ---
@@ -185,6 +194,51 @@ GET /healthz  →  200 {"ok": true, "version": "1.0.0"}
 
 Unauthenticated, mounted **outside** `/api/v1`, `Cache-Control: no-store`.
 There is no `/health` and no `/api-docs*`.
+
+### Settings — the user's own goals + preferences (B3)
+
+```http
+GET /api/v1/me/settings   (bearer required)
+200 → {"goals": {"calorie_goal": 2000, "protein_goal": 150, "carbs_goal": 200,
+                 "fat_goal": 65, "fiber_goal": 28, "sugar_goal": 50},
+       "preferences": {"language": "en", "theme_mode": "system",
+                       "units": "metric", "week_start_day": 1},
+       "updated_at": "2026-12-10T09:00:00"}
+
+PUT /api/v1/me/settings   (bearer required)
+body: {"goals": {…}, "preferences": {…}}   ← both sections optional
+200 → the full settings object after the update (same shape as GET)
+```
+
+- **Own-surface only.** Settings exist exclusively under `/me/...`. There is
+  NO route — admin included — that addresses another user's settings, so
+  cross-tenant access is unaddressable rather than merely denied (probes
+  answer 404; the admin route allowlist test stays exactly as pinned in B2).
+- **Merge contract for PUT** (also the handler's OpenAPI description):
+  an omitted *section* is untouched — sending only `goals` never wipes
+  `preferences` and vice versa. Within `goals`, fields merge individually
+  (sent fields replace, omitted fields stay). Within `preferences`, the patch
+  is shallow-merged into the stored JSONB via Postgres `jsonb || jsonb`
+  (sent keys replace, unsent keys survive; keys cannot be removed, only
+  overwritten). A body with neither section changes nothing and does not
+  bump `updated_at`. "Leave unchanged" is **omission** — an explicit `null`
+  is a 422.
+- **Validation.** Goals are bounded (calories 500–10 000 kcal; protein/carbs/
+  fat 0–1 000 g; fiber 0–200 g; sugar 0–500 g — storage sanity, not diet
+  advice; rationale in `models.GoalsIn`). Preferences are a **closed
+  allowlist**: keys `language` (`en`|`pl`), `theme_mode` (`light`|`dark`|
+  `system`), `units` (`metric`|`imperial`), `week_start_day` (ISO 1–7,
+  Monday=1). Unknown keys and bad enum values are **rejected** with the
+  standard 422 envelope — never silently dropped, never stored. The
+  vocabulary lives in BOTH `models.PreferencesIn` and
+  `user_settings.PREFERENCE_ENUMS`/`PREFERENCE_INT_RANGES`, pinned equal by a
+  test; adding a key is a one-commit change in both files, never a migration.
+- **Canonical defaults live on the SERVER** (`user_settings.DEFAULT_GOALS` /
+  `DEFAULT_PREFERENCES`): 2000 kcal / 150 P / 200 C / 65 F (matching the
+  client's historical device-local defaults), fiber 28 g / sugar 50 g (FDA
+  daily values). NULL goal columns read back as defaults; a missing row is
+  lazily re-created (never a 500). The Flutter client keeps defaults only as
+  an offline/first-frame fallback.
 
 ### Naming
 
@@ -388,7 +442,9 @@ No ORM, no query builder. **Alembic** owns the schema.
   meal query is scoped to the authenticated user — list, get, summaries,
   create, update, delete; cross-tenant access returns **404, never 403**, so a
   foreign id is indistinguishable from a missing one), `user_settings` (row
-  created with the account; endpoints arrive in B3), and
+  created with the account; served since B3 exclusively through
+  `/api/v1/me/settings` — goals + an allowlisted `preferences` JSONB, merge
+  semantics and bounds in §4), and
   `users.max_private_recipes` (settable by admins; enforcement arrives in B4).
   `admin_audit_log` records every account-changing admin action.
   `foods.language` + `UNIQUE (fdc_id, language)` are still ahead of their
