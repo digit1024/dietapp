@@ -72,6 +72,13 @@ void main() {
 
       await addIngredient(tester, grams: '200');
 
+      // The line's own live contribution (not just the totals): 200 g of rice
+      // at 130 kcal / 2.7 P / 28 C / 0.3 F per 100 g.
+      expect(
+        find.textContaining('200 g · 260.00 kcal · P 5.40 · C 56.00 · F 0.60'),
+        findsOneWidget,
+      );
+
       // Live totals: oats (300 kcal) + 200 g rice (260 kcal) = 560; per
       // serving at 2 servings = 280.
       expect(find.byKey(TestKeys.recipeIngredient(1)), findsOneWidget);

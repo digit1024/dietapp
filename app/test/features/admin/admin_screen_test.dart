@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/domain/models/user_account.dart';
 import 'package:dietapp/features/admin/admin_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/admin_fakes.dart';
 import '../../helpers/app_harness.dart';
@@ -35,6 +39,39 @@ void main() {
     expect(find.byKey(TestKeys.adminAccessDenied), findsOneWidget);
     expect(find.text('Administrator access required'), findsOneWidget);
     expect(find.byKey(TestKeys.adminUsersTab), findsNothing);
+  });
+
+  testWidgets('shows loading, not access-denied, while /me is refetched', (
+    tester,
+  ) async {
+    final admin = FakeAdminRepository(users: [adminUser()]);
+    final auth = MockAuthRepository();
+    final gate = Completer<UserAccount>();
+    when(() => auth.me()).thenAnswer((_) => gate.future);
+
+    // A cold start persists only the token, so currentAccountProvider calls
+    // /me before it knows the role. The screen must not accuse the admin of
+    // having no access while that request is still in flight.
+    await pumpScreen(
+      tester,
+      const AdminScreen(),
+      admin: admin,
+      auth: auth,
+      authState: const AuthState(
+        baseUrl: 'http://test.local',
+        token: harnessToken,
+      ),
+      settle: false,
+    );
+
+    expect(find.byKey(TestKeys.loading), findsOneWidget);
+    expect(find.byKey(TestKeys.adminAccessDenied), findsNothing);
+
+    gate.complete(const UserAccount(username: 'admin', role: 'admin'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(TestKeys.adminAccessDenied), findsNothing);
+    expect(find.byKey(TestKeys.adminUsersTab), findsOneWidget);
   });
 
   testWidgets('renders the users list with status, quota and meal count', (
