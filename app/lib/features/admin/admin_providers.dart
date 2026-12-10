@@ -1,0 +1,131 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/api/api_exception.dart';
+import '../../data/repositories/admin_repository.dart';
+import '../../domain/models/admin_user.dart';
+import '../../domain/models/recipe.dart';
+
+/// The per-page list providers. Each is a `family` keyed by page number; a
+/// refresh is `ref.invalidate(provider(page))`, and a mutation invalidates the
+/// family root so every visible page refetches.
+final adminUsersProvider = FutureProvider.autoDispose
+    .family<AdminUserPage, int>(
+      (ref, page) => ref.watch(adminRepositoryProvider).listUsers(page: page),
+    );
+
+final adminAuditProvider = FutureProvider.autoDispose.family<AuditPage, int>(
+  (ref, page) => ref.watch(adminRepositoryProvider).listAudit(page: page),
+);
+
+final adminRecipesProvider = FutureProvider.autoDispose
+    .family<AdminRecipePage, int>(
+      (ref, page) => ref.watch(adminRepositoryProvider).listRecipes(page: page),
+    );
+
+/// Outcome of an admin mutation: whether it is in flight and, on failure, the
+/// server's refusal verbatim (403 not-admin, 409 conflict, 422 validation).
+class AdminActionState {
+  const AdminActionState({this.busy = false, this.error});
+
+  final bool busy;
+  final String? error;
+}
+
+/// Every account/global-recipe mutation lives here. Successful actions
+/// invalidate the list they change (with `ref.invalidate`, never `ref.refresh`)
+/// so the UI reflects the server's answer without a stale flash.
+class AdminActions extends Notifier<AdminActionState> {
+  @override
+  AdminActionState build() => const AdminActionState();
+
+  Future<AdminUser?> _userAction(Future<AdminUser> Function() run) async {
+    state = const AdminActionState(busy: true);
+    try {
+      final user = await run();
+      ref.invalidate(adminUsersProvider);
+      state = const AdminActionState();
+      return user;
+    } on ApiException catch (e) {
+      state = AdminActionState(error: e.message);
+      return null;
+    }
+  }
+
+  Future<AdminUser?> createUser({
+    required String username,
+    required String password,
+    String? email,
+    String role = 'user',
+  }) => _userAction(
+    () => ref
+        .read(adminRepositoryProvider)
+        .createUser(
+          username: username,
+          password: password,
+          email: email,
+          role: role,
+        ),
+  );
+
+  Future<AdminUser?> approve(int id) =>
+      _userAction(() => ref.read(adminRepositoryProvider).approveUser(id));
+
+  Future<AdminUser?> suspend(int id, {required String reason}) => _userAction(
+    () => ref.read(adminRepositoryProvider).suspendUser(id, reason: reason),
+  );
+
+  Future<AdminUser?> reactivate(int id) =>
+      _userAction(() => ref.read(adminRepositoryProvider).reactivateUser(id));
+
+  Future<AdminUser?> setRole(int id, String role) =>
+      _userAction(() => ref.read(adminRepositoryProvider).setRole(id, role));
+
+  Future<AdminUser?> setQuota(int id, int? maxPrivateRecipes) => _userAction(
+    () => ref.read(adminRepositoryProvider).setQuota(id, maxPrivateRecipes),
+  );
+
+  Future<AdminUser?> resetPassword(int id, {required String password}) =>
+      _userAction(
+        () => ref
+            .read(adminRepositoryProvider)
+            .resetPassword(id, password: password),
+      );
+
+  Future<Recipe?> _recipeAction(Future<Recipe> Function() run) async {
+    state = const AdminActionState(busy: true);
+    try {
+      final recipe = await run();
+      ref.invalidate(adminRecipesProvider);
+      state = const AdminActionState();
+      return recipe;
+    } on ApiException catch (e) {
+      state = AdminActionState(error: e.message);
+      return null;
+    }
+  }
+
+  Future<Recipe?> createRecipe(Recipe recipe) => _recipeAction(
+    () => ref.read(adminRepositoryProvider).createRecipe(recipe),
+  );
+
+  Future<Recipe?> updateRecipe(int id, Recipe recipe) => _recipeAction(
+    () => ref.read(adminRepositoryProvider).updateRecipe(id, recipe),
+  );
+
+  Future<bool> deleteRecipe(int id) async {
+    state = const AdminActionState(busy: true);
+    try {
+      await ref.read(adminRepositoryProvider).deleteRecipe(id);
+      ref.invalidate(adminRecipesProvider);
+      state = const AdminActionState();
+      return true;
+    } on ApiException catch (e) {
+      state = AdminActionState(error: e.message);
+      return false;
+    }
+  }
+}
+
+final adminActionsProvider = NotifierProvider<AdminActions, AdminActionState>(
+  AdminActions.new,
+);
