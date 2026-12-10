@@ -36,7 +36,7 @@ EPHEMERAL_DB = f"dietapp_mig_probe_{os.getpid()}"
 EPHEMERAL_SCHEMA = "probe_schema"
 APP_TABLES = (
     "users", "meals", "user_settings", "foods", "admin_audit_log",
-    "recipes", "recipe_ingredients",
+    "recipes", "recipe_ingredients", "personal_access_tokens",
 )
 
 

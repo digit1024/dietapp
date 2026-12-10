@@ -196,6 +196,13 @@ The native default is `http://10.0.2.2:8000`; override with
   `uid`, but **authorisation never trusts the claims**: every request reloads
   the account from the database and enforces the current status and role.
   Suspension or demotion therefore takes effect on the next request.
+- **Personal Access Tokens:** scripts and external clients can mint a
+  revocable, never-expiring credential (`pat_...`) at `POST /api/v1/me/tokens`,
+  which requires the current password. The plaintext is shown once; only a hash
+  is stored. Send `Authorization: Bearer pat_...` exactly like a JWT — the
+  owner's account is re-verified from the database on every request, so
+  revocation and suspension take effect immediately. Tokens are user-only; an
+  admin can never see or manage another user's tokens.
 - **Isolation:** every meal and settings query is scoped to the authenticated
   user. Cross-tenant access returns **404, never 403**, so a foreign id is
   indistinguishable from a missing one.
@@ -224,6 +231,9 @@ Base: `http://localhost:8000/api/v1` · Interactive docs: `/docs`
 | POST | `/login` | No |
 | GET | `/me` | Yes |
 | POST | `/me/password` | Yes |
+| GET/POST | `/me/tokens` | Yes (JWT or PAT) |
+| DELETE | `/me/tokens/{id}` | Yes (JWT or PAT) |
+| POST | `/me/tokens/revoke-all` | Yes (JWT or PAT) |
 | GET/PUT | `/me/settings` | Yes |
 | CRUD | `/meals`, `/meals/{id}` | Yes |
 | GET | `/meals/summary/{date}` | Yes |

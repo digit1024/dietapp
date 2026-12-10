@@ -73,6 +73,10 @@ os.environ["LOGIN_FAIL_THROTTLE_MAX"] = "5"
 # settings copy on to exercise the enabled path.
 os.environ["REGISTRATION_ENABLED"] = "false"
 os.environ["CORS_ORIGINS"] = ""
+# PAT minting is throttled per user in production; relax it for the suite so a
+# test exercising the active-token cap is not rate-limited first. The throttle
+# itself is tested explicitly with a patched settings object.
+os.environ["PAT_CREATE_RATE_MAX"] = "100000"
 # Small pool: proves request queuing works in the concurrency tests.
 os.environ["DB_POOL_MIN_SIZE"] = "1"
 os.environ["DB_POOL_MAX_SIZE"] = "4"
@@ -164,7 +168,7 @@ def reset_db() -> None:
     with sync_conn() as conn:
         conn.execute(
             "TRUNCATE users, meals, foods, user_settings, admin_audit_log,"
-            " recipes, recipe_ingredients"
+            " recipes, recipe_ingredients, personal_access_tokens"
             " RESTART IDENTITY CASCADE"
         )
 

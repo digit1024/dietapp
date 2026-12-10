@@ -208,6 +208,20 @@ async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User 
     )
 
 
+async def verify_current_password(conn, user_id: int, password: str) -> bool:
+    """Re-authentication helper: does ``password`` match the user's stored hash?
+
+    Used by the PAT mint endpoint (B8a), which requires the current password so
+    a hijacked session cannot create a persistent credential. Verification is
+    ``security.verify_password`` (PBKDF2, constant-time compare) — the same
+    scheme as login; a missing row is simply False.
+    """
+    row = await get_by_id(conn, user_id)
+    if row is None:
+        return False
+    return verify_password(password, row["password_hash"])
+
+
 async def authenticate(conn, username: str, password: str) -> dict:
     """Verify credentials against the users table and return the row.
 

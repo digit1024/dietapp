@@ -10,7 +10,7 @@ DuplicateField by users.create_user.
 
 from fastapi import HTTPException
 
-from .. import recipes, users
+from .. import recipes, tokens, users
 
 
 def error_envelope(code: str, message: str, details: dict | None = None) -> dict:
@@ -48,6 +48,22 @@ def translate_user_error(exc: users.UserError) -> HTTPException:
         return HTTPException(400, error_envelope("invalid_operation", str(exc)))
     if isinstance(exc, users.InvalidUserState):
         return HTTPException(409, error_envelope("invalid_state", str(exc)))
+    # Unknown domain error: generic 500 envelope, no internals.
+    return HTTPException(500, error_envelope("internal_error", "Internal server error"))
+
+
+def translate_token_error(exc: tokens.TokenError) -> HTTPException:
+    """Token-domain errors → HTTP. The per-user active-token cap is a 409 with
+    the configured limit in `details`; nothing else escapes the domain."""
+    if isinstance(exc, tokens.TokenLimitExceeded):
+        return HTTPException(
+            409,
+            error_envelope(
+                "token_limit_exceeded",
+                "Active token limit reached",
+                {"limit": exc.limit},
+            ),
+        )
     # Unknown domain error: generic 500 envelope, no internals.
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))
 

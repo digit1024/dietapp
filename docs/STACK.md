@@ -81,14 +81,15 @@ the standard envelope); it is part of `routers/` and imports only `users`,
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `fastapi` | Contain SQL. Contain business rules. |
+| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `tokens`, `fastapi` | Contain SQL. Contain business rules. |
 | `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
 | `recipes.py` | `aggregate` (shared `iso`/pagination/SUM_CAP helpers only), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
 | `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. Select from `user_settings` (the admin-never-sees-user-data invariant). |
+| `tokens.py` | `security`, `users` (per-request auth reload only), `aggregate` (shared `iso` helper only), stdlib | Import `fastapi`. Trust a token's own role/status (a PAT carries none). Select anything but `personal_access_tokens`/`users`. |
 | `user_settings.py` | `aggregate` (shared `iso` helper only), `psycopg` (JSONB adapter), stdlib | Import `fastapi`. Be imported by `users.py` or `routers/admin.py`. Address any row but the caller's own. |
 | `db.py` | `config`, `security` (startup seeding only), `psycopg`/`psycopg_pool`/`alembic`, stdlib | Contain business rules. |
 | `security.py` | stdlib, `jwt` | Import `fastapi` or `db`. |
-| `deps.py` | `config`, `db`, `security`, `users`, `fastapi` | Contain business rules (the per-request account load is delegated to `users.load_for_auth`). |
+| `deps.py` | `config`, `db`, `security`, `users`, `tokens`, `fastapi` | Contain business rules (the per-request account load is delegated to `users.load_for_auth`; PAT resolution to `tokens.authenticate_pat`). |
 | `models.py` | `pydantic`, stdlib `re`/`typing` | Import `fastapi`, `db`, or business modules. |
 | `config.py` | `pydantic_settings` | Import anything from the app except a deferred `__version__`. |
 
@@ -251,6 +252,36 @@ body: {"goals": {…}, "preferences": {…}}   ← both sections optional
   daily values). NULL goal columns read back as defaults; a missing row is
   lazily re-created (never a 500). The Flutter client keeps defaults only as
   an offline/first-frame fallback.
+
+### Personal Access Tokens — the user's own credentials (B8a)
+
+```http
+GET  /api/v1/me/tokens              (JWT or PAT) → {"items": [PatOut, …]}
+POST /api/v1/me/tokens              (JWT or PAT) → 201 PatCreatedOut (token shown ONCE)
+DELETE /api/v1/me/tokens/{id}       (JWT or PAT) → 204
+POST /api/v1/me/tokens/revoke-all   (JWT or PAT) → {"revoked": <n>}
+```
+
+- **Own surface only.** Tokens live exclusively under `/me/tokens`; there is
+  NO admin token route, so an admin can never list or revoke another user's
+  credentials. Foreign/nonexistent ids answer **404**, never 403.
+- **`PatOut`** = `{id, name, token_prefix, scopes, created_at, last_used_at,
+  expires_at, revoked_at, active}`. `token_prefix` is a display-only leading
+  slice of the token; `scopes` is a JSON array (v1 always `["*"]`); `active`
+  is derived from `revoked_at IS NULL`. The hash and plaintext never appear in
+  a list. The list is not paged — the active-token cap bounds it.
+- **`POST /me/tokens`** body `{name, current_password}`. The current password
+  is REQUIRED (re-auth) so a hijacked session cannot create a persistent
+  credential; a wrong one is **403 `bad_current_password`** and creates
+  nothing. The response is the `PatOut` fields PLUS the one-time plaintext
+  `token` (`pat_…`). Minting is throttled per user (`PAT_CREATE_RATE_MAX`
+  over `RATE_LIMIT_WINDOW_SECONDS`) and the active-token cap is a **409
+  `token_limit_exceeded`** with `details.limit`.
+- **Never expires** in v1 (`expires_at` is reserved and stays NULL); full user
+  access (`scopes = '["*"]'`, not yet configurable).
+- **Revocation is immediate** (next request → 401). `revoke-all` returns the
+  count of tokens it actually revoked. Revoking an already-revoked token is
+  idempotent (still 204).
 
 ### Recipes — reusable meal templates (B4)
 
@@ -419,6 +450,26 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   deliberately NOT required: pre-B2 tokens lack them, and nothing trusts them.
   A test pins `REQUIRED_CLAIMS` to what `create_token` actually issues.
 
+- **Personal Access Tokens (B8a) — the modern replacement for `dk_` keys.**
+  A PAT is an opaque, per-user, revocable credential for external clients
+  (scripts/curl). It shares the `Authorization: Bearer` header and is
+  disambiguated by its `pat_` prefix (JWTs start `eyJ`). Format:
+  `pat_` + base64url(32 random bytes); only a SHA-256 hex `token_hash` (and a
+  short display `token_prefix`) is stored — a slow KDF is unnecessary for a
+  256-bit random secret and would tax every authenticated request. The
+  plaintext is shown **once**, in the create response, and never listed or
+  logged. A PAT **never expires** (`expires_at` is reserved/NULL) and carries
+  **full user access** (`scopes = '["*"]'`, not yet configurable). Minting
+  requires the current password (re-auth) and is throttled per user.
+  Authentication resolves the token to its owner via
+  `tokens.authenticate_pat`, then performs the SAME per-request DB reload as a
+  JWT — so **revocation is immediate** (the next request 401s),
+  **suspension kills it on the next request** (`account_suspended`), and an
+  admin's PAT inherits the owner's DB role (demotion strips admin power
+  immediately). The token surface is user-only (`/api/v1/me/tokens`): an admin
+  cannot see or manage another user's tokens, and there is no admin token
+  route. Usage:
+  `curl -H "Authorization: Bearer pat_..." https://host/api/v1/me`.
 - **Non-`active` accounts get no token and no requests.** `pending`/`suspended`
   fail login with a distinct `403` (`account_pending`/`account_suspended`); a
   suspended user's in-hand token fails every request with `401`
@@ -477,8 +528,9 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   implemented.** Full design: docs/REGISTRATION.md.
 - All comparisons that gate access (username, token, password) must be
   constant-time where a secret is involved.
-- **Dropped and must not return:** `dk_`-prefixed API keys, pairing codes, the
-  `api_keys` / `pairing_codes` tables, `API_KEY_REQUIRED` open-mode, and the
+- **Dropped and must not return:** `dk_`-prefixed API keys (replaced by the
+  `pat_` Personal Access Tokens above), pairing codes, the `api_keys` /
+  `pairing_codes` tables, `API_KEY_REQUIRED` open-mode, and the
   `POST /api/v1/auth/pair` endpoint.
 - Rate limiting is mandatory, not optional: a global per-client-IP limit on
   `/api/v1`, a **stricter** per-IP limit on `POST /api/v1/login`, and a
@@ -588,7 +640,10 @@ No ORM, no query builder. **Alembic** owns the schema.
   meal templates: `recipes.owner_id` non-NULL is a user's private recipe, NULL
   is the admin-managed global library; macros are computed from `foods`, never
   stored; indexes on `recipes(owner_id)` and `recipe_ingredients(recipe_id)`),
-  and `users.max_private_recipes` (settable by admins; on create the effective
+  `personal_access_tokens` (B8a: per-user revocable API credentials for
+  scripts/curl; only a display `token_prefix` and a SHA-256 `token_hash` are
+  stored — never the plaintext; `ON DELETE CASCADE` with the account; indexes
+  on `(user_id)` and `(token_prefix)`), and `users.max_private_recipes` (settable by admins; on create the effective
   quota is this override when non-null, else `MAX_PRIVATE_RECIPES_DEFAULT`
   (500) — a full quota is a 409 `quota_exceeded`, and lowering it never deletes
   rows).

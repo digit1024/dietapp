@@ -254,7 +254,11 @@ python3 scripts/manage_users.py reset-password alice
 Authorisation never trusts a token's claims: every request re-loads the account
 from the database (see STACK.md §5). Suspending a user or demoting an admin
 takes effect on their **next request** — already-issued tokens stop working at
-once, with no cache TTL or token revocation list to wait for.
+once, with no cache TTL or token revocation list to wait for. The same is true
+for Personal Access Tokens (`pat_…`): they resolve to their owner through the
+same per-request DB reload, so revoking a token (or suspending its owner) kills
+it on the very next call. Tokens are user-only; there is no admin route to see
+or revoke another user's tokens.
 
 ## 7. Upgrading
 

@@ -70,6 +70,17 @@ class Settings(BaseSettings):
     # a successful login clears the counter (see deps.LOGIN_FAIL_LIMITER).
     login_fail_throttle_max: int = 10
 
+    # Personal Access Tokens (B8a): revocable, never-expiring credentials for
+    # external API clients. A user may hold at most this many ACTIVE (not
+    # revoked) tokens; the cap bounds a pilot of the per-request PAT lookup and
+    # the one-time mint response. Minting requires the current password and is
+    # additionally throttled per user over rate_limit_window_seconds.
+    pat_max_per_user: int = 20
+    pat_create_rate_max: int = 10
+    # last_used_at is updated at most this often per token. The update is a
+    # single conditional UPDATE, so a burst of calls cannot hammer the row.
+    pat_last_used_throttle_seconds: int = 300
+
     # Self-service registration (POST /api/v1/register) is scaffolded but
     # DISABLED by default: while false the route answers 404 like any unknown
     # path. See docs/REGISTRATION.md for the intended end-state flow and the

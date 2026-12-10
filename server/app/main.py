@@ -19,6 +19,7 @@ from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migratio
 from .deps import SECURITY_HEADERS, RateLimitMiddleware, SecurityHeadersMiddleware
 from .routers import admin, auth, foods, meals, recipes
 from .routers import settings as settings_router
+from .routers import tokens as tokens_router
 
 log = logging.getLogger("dietapp.main")
 
@@ -154,6 +155,10 @@ def create_app() -> FastAPI:
     # (docs/STACK.md §5); aliased import because `settings` is the local name
     # of the app Settings instance in create_app().
     app.include_router(settings_router.router, prefix="/api/v1", tags=["settings"])
+    # Personal Access Tokens: the caller's OWN /me/tokens surface only. There
+    # is deliberately no admin token route (an admin cannot see or manage
+    # another user's credentials) — see routers/tokens.py.
+    app.include_router(tokens_router.router, prefix="/api/v1", tags=["tokens"])
     # The admin surface is accounts-only by design — see routers/admin.py.
     app.include_router(admin.router, prefix="/api/v1", tags=["admin"])
 

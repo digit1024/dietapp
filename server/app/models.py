@@ -150,6 +150,60 @@ class PasswordChangeIn(BaseModel):
     new_password: str
 
 
+# --- Personal Access Tokens (B8a) -------------------------------------------
+#
+# A PAT is minted on the user's own /me surface and shown exactly once. `name`
+# is a human label; `current_password` is a re-auth proof. The full token only
+# ever appears in PatCreatedOut.token.
+PAT_NAME_MAX = 100
+
+
+class PatCreateIn(BaseModel):
+    """POST /api/v1/me/tokens body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=PAT_NAME_MAX)
+    current_password: str = Field(min_length=1)
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v):
+        return _check_non_blank(v)
+
+
+class PatOut(BaseModel):
+    """A token as listed. Never contains `token_hash` or the plaintext token.
+
+    `scopes` is stored as JSON text and exposed as an array; v1 always shows
+    `["*"]`. `active` is derived from revocation — v1 tokens never expire.
+    """
+
+    id: int
+    name: str
+    token_prefix: str
+    scopes: list[str]
+    created_at: str
+    last_used_at: Optional[str]
+    expires_at: Optional[str]
+    revoked_at: Optional[str]
+    active: bool
+
+
+class PatCreatedOut(PatOut):
+    """The create response: the newly created token PLUS the one-time plaintext
+    `token`. This is the only response in the whole API that ever carries it."""
+
+    token: str
+
+
+class PatListOut(BaseModel):
+    """`GET /api/v1/me/tokens`. Tokens are not paged — the per-user active cap
+    bounds the list — so there is no pagination block."""
+
+    items: list[PatOut]
+
+
 class RegisterIn(BaseModel):
     """POST /api/v1/register — only served when REGISTRATION_ENABLED is true
     (docs/REGISTRATION.md). `captcha_token` is the client half of the captcha

@@ -7,10 +7,10 @@ from fastapi import Depends, Header, HTTPException
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 
-from . import users
+from . import tokens, users
 from .config import get_settings
 from .db import get_pool
-from .security import decode_token
+from .security import decode_token, is_pat
 from .users import User
 
 API_PREFIX = "/api/v1"
@@ -37,30 +37,47 @@ async def current_user(
 ) -> User:
     """Resolve the bearer AND re-verify the account against the database.
 
-    The token's `uid`/`role` claims are identity hints, never authorisation:
-    JWTs are stateless and live up to 7 days, so trusting the claims would let
-    a suspended or demoted user keep working access until expiry. Instead
-    every request performs one indexed lookup (PK when `uid` is present) via
-    users.load_for_auth and enforces the CURRENT status and role from the DB.
-    Suspension therefore kills already-issued tokens immediately, and demotion
-    strips admin powers immediately. The lookup is deliberately not cached —
+    Two credential types share `Authorization: Bearer`:
+
+    * a JWT (starts `eyJ`), decoded for identity hints only; and
+    * a Personal Access Token (starts `pat_`), resolved by
+      ``tokens.authenticate_pat``.
+
+    Both paths end in the SAME per-request DB reload. PATs are opaque and carry
+    no claims, but they too resolve to a user row that is reloaded and checked
+    here — so suspension, demotion, and token revocation all take effect on the
+    next request, exactly like a JWT. The token's `uid`/`role` claims (JWT) are
+    identity hints, never authorisation: JWTs are stateless and live up to 7
+    days, so trusting the claims would let a suspended or demoted user keep
+    working access until expiry. Instead every request performs one indexed
+    lookup (PK when `uid` is present) via users.load_for_auth and enforces the
+    CURRENT status and role from the DB. The lookup is deliberately not cached —
     any cache TTL would reintroduce exactly the staleness bug this design
     avoids, and a PK read on the request's own pooled connection is cheap.
+
+    Anything invalid — a bad/expired JWT or an invalid/revoked/expired/malformed
+    PAT — is the same generic 401 (`Invalid or expired token`), so no oracle
+    distinguishes the failure modes.
     """
     settings = get_settings()
     if not authorization.lower().startswith("bearer "):
         raise _unauthorized("Missing bearer token")
     token = authorization.split(" ", 1)[1].strip()
-    try:
-        payload = decode_token(token, settings)
-    except jwt.PyJWTError:
-        raise _unauthorized("Invalid or expired token")
-    user = await users.load_for_auth(
-        conn, uid=payload.get("uid"), username=payload.get("sub")
-    )
+    if is_pat(token):
+        user = await tokens.authenticate_pat(
+            conn, token, last_used_throttle_seconds=settings.pat_last_used_throttle_seconds
+        )
+    else:
+        try:
+            payload = decode_token(token, settings)
+        except jwt.PyJWTError:
+            raise _unauthorized("Invalid or expired token")
+        user = await users.load_for_auth(
+            conn, uid=payload.get("uid"), username=payload.get("sub")
+        )
     if user is None:
-        # Account deleted since the token was minted — same generic 401 as a
-        # bad signature; do not reveal which.
+        # Account deleted since the token/PAT was minted — same generic 401 as
+        # a bad signature; do not reveal which.
         raise _unauthorized("Invalid or expired token")
     if user.status != "active":
         # Distinct codes (account_suspended / account_pending) so a client can
@@ -159,6 +176,11 @@ LOGIN_LIMITER = SlidingWindowLimiter()
 # user is never locked out by someone else's attack for longer than the
 # sliding window. In-process like the other limiters (see class docstring).
 LOGIN_FAIL_LIMITER = SlidingWindowLimiter()
+# Per-USER token-mint budget (B8a): minting a PAT runs a full PBKDF2 password
+# verification and writes a persistent credential, so even an authenticated
+# session cannot hammer it. Keyed by user id, not IP (an authenticated caller
+# is identified by the account). In-process like the other limiters.
+PAT_CREATE_LIMITER = SlidingWindowLimiter()
 
 
 def reset_rate_limits() -> None:
@@ -166,6 +188,7 @@ def reset_rate_limits() -> None:
     GLOBAL_LIMITER.reset()
     LOGIN_LIMITER.reset()
     LOGIN_FAIL_LIMITER.reset()
+    PAT_CREATE_LIMITER.reset()
 
 
 def _login_fail_key(username: str) -> str:
