@@ -2,14 +2,17 @@
 
 **Your calories, macros, and meals — on the web and on Android.**
 
-A self-hosted diet tracker with a **Node.js + SQLite** API, a **React** dashboard, and a **Flutter** mobile app. Log meals in seconds, search a Food Data Central–style database, and see whether you’re on target for the day or the week.
+A self-hosted, multi-user diet tracker: a **FastAPI + PostgreSQL** API and a
+**Flutter** client (one codebase for web and Android). Log meals in seconds,
+search a Food Data Central–style database, and see whether you’re on target for
+the day or the week.
 
 <p align="center">
   <img src="screenshot/Screenshot_20260601_200721.jpg" alt="Today screen — calorie ring, macros, meals by type" width="320" />
 </p>
 
 <p align="center">
-  <em>Material 3 dark theme · daily goal ring · protein / carbs / fat · meals grouped by Breakfast, Snack, and more</em>
+  <em>Material 3 · daily goal ring · protein / carbs / fat · meals grouped by Breakfast, Snack, and more</em>
 </p>
 
 ---
@@ -19,7 +22,7 @@ A self-hosted diet tracker with a **Node.js + SQLite** API, a **React** dashboar
 | Today | Log meal | Week |
 |:---:|:---:|:---:|
 | <img src="screenshot/Screenshot_20260601_200721.jpg" width="240" alt="Today — daily summary and meal list" /> | <img src="screenshot/Screenshot_20260601_200708.jpg" width="240" alt="Log meal — food search" /> | <img src="screenshot/Screenshot_20260601_200740.jpg" width="240" alt="Week — 7-day calorie chart vs goal" /> |
-| Daily ring, macros, swipe-friendly meal list | FTS food search with kcal per 100g | Bar chart vs 2000 kcal goal · green on target · pink over |
+| Daily ring, macros, swipe-friendly meal list | Food search with kcal per 100g | Bar chart vs your calorie goal · green on target · pink over |
 
 | Date picker |
 |:---:|
@@ -38,11 +41,12 @@ A self-hosted diet tracker with a **Node.js + SQLite** API, a **React** dashboar
 
 | | |
 |---|---|
-| **Self-hosted** | Your data lives in `~/diet.db` on your machine — no third-party diet SaaS |
-| **One API, two clients** | Same REST backend powers the React web app and the Android app |
-| **Fast food lookup** | SQLite FTS5 search over imported FDC-style foods |
-| **Sensible auth** | Dev-friendly open API locally; flip `API_KEY_REQUIRED` + pairing before Wi‑Fi exposure |
-| **Built for real use** | Meal types from time, weekly summary in one request, E2E tests on mobile |
+| **Self-hosted** | Your data lives in your own PostgreSQL instance — no third-party diet SaaS |
+| **One codebase, two targets** | The same Flutter client ships as a web bundle the server serves itself and as an Android APK |
+| **Multi-user** | Every account’s meals and settings are isolated; admins manage accounts, never user data |
+| **Fast food lookup** | Trigram search (`pg_trgm` + `unaccent`) over imported FDC-style foods |
+| **Real auth** | Username/password login → JWT, re-verified against the database on every request |
+| **Built for real use** | Meal types from time, weekly summary in one request, e2e tests against a real server |
 
 ---
 
@@ -50,50 +54,60 @@ A self-hosted diet tracker with a **Node.js + SQLite** API, a **React** dashboar
 
 | Layer | Tech | Docs |
 |-------|------|------|
-| API | Express, Sequelize, SQLite, Swagger | [`backend/README.md`](backend/README.md) |
-| Web | React 19, Vite, Fluent-inspired UI | [`frontend/README.md`](frontend/README.md) |
-| Mobile | Flutter 3, Riverpod, go_router, Material 3 | [`mobile/README.md`](mobile/README.md) |
+| API | Python 3.12, FastAPI, psycopg 3 (async), Alembic, PostgreSQL 17 | [`docs/STACK.md`](docs/STACK.md), [`docs/DEPLOY.md`](docs/DEPLOY.md) |
+| Client | Flutter 3.47 / Dart 3.13, Riverpod 3, Dio — web + Android | [`app/README.md`](app/README.md) |
 
 ```mermaid
 flowchart LR
   subgraph clients
-    Web[React Web]
+    Web[Flutter Web]
     App[Flutter Android]
   end
-  API[Express API\n/api/v1]
-  DB[(SQLite\ndiet.db)]
+  API[FastAPI /api/v1]
+  DB[(PostgreSQL 17)]
   Web --> API
   App --> API
   API --> DB
 ```
 
+The web bundle is served **by** the API (`server/static/`), so there is no
+separate front-end host and the API is same-origin.
+
 ---
 
 ## Features
 
-### Tracking
-- Daily summary — calories, protein, carbs, fat
+### Tracking (implemented)
+- Daily summary — calories, protein, carbs, fat, fiber, sugar
 - Meals CRUD with meal type inferred from time of day
 - Date navigation and historical days
-- Weekly chart vs calorie goal (single `GET` for 7 days)
+- Weekly chart vs calorie goal (a single `GET` for 7 days)
+- Per-user daily goals and UI preferences (theme, language, units, week start),
+  synced to the server and cached on the device for offline use
 
-### Food database
-- Full-text search (`GET /foods/search?q=`)
+### Food database (implemented)
+- Search (`GET /api/v1/foods/search?q=`) over an imported FDC-style database
 - Food detail with portions and per-100g macros
-- Import pipeline for FDC-style data — see [`backend/FOOD_IMPLEMENTATION_GUIDE.md`](backend/FOOD_IMPLEMENTATION_GUIDE.md)
+- Import pipeline: [`scripts/import_foods.py`](scripts/import_foods.py)
 
-### Mobile app
-- **Today** — progress ring, macro chips, grouped meals, edit & swipe delete
-- **Log** — search, pick portion, save
-- **Week** — bar chart with on-target coloring
-- **Settings** — goals, server URL, pairing / API key
-- Secrets in **Android Keystore** via `flutter_secure_storage`
+### Accounts and operations (implemented)
+- Username/password login → JWT (`Authorization: Bearer …`)
+- Account roles (`user`/`admin`), statuses (`pending`/`active`/`suspended`)
+- Admin account management over `/api/v1/admin/*`, plus the
+  [`scripts/manage_users.py`](scripts/manage_users.py) CLI
+- Every account change is written to `admin_audit_log`
+- Health probe at `GET /healthz`; interactive OpenAPI docs at `/docs`
+  (and the raw spec at `/openapi.json`)
 
-### API & ops
-- OpenAPI / Swagger UI at `/api-docs`
-- Optional API keys + 6-digit pairing for phones
-- Rate limiting on `/api/v1`
-- Optional HTTPS
+### Upcoming (not yet built — do not rely on these)
+- **Recipes** (B4): private/public recipes and the per-user
+  `max_private_recipes` quota (the column exists; enforcement lands in B4)
+- **Admin panel UI** (B5): the accounts/admin JSON API exists; there is no UI yet
+- **Food translation pipeline** (B6)
+- **Self-registration**: scaffolded but **disabled by default**
+  (`REGISTRATION_ENABLED=false`). While off, `/api/v1/register` answers exactly
+  like an unknown route. Its captcha/email-confirmation steps are still stubs —
+  see [`docs/REGISTRATION.md`](docs/REGISTRATION.md). Do not enable publicly.
 
 ---
 
@@ -101,112 +115,118 @@ flowchart LR
 
 ### Prerequisites
 
-- **Node.js** 18+ and **npm**
-- **Flutter** 3.x + **Android SDK** (mobile only)
+- Docker + Docker Compose (bundled PostgreSQL 17 and server), or a reachable
+  PostgreSQL 17 for host-side development
+- Flutter 3.47.8 / Dart 3.13.7 (`stable`) only if you are building the client
 
-### Web (backend + frontend)
-
-```bash
-# Terminal 1 — API
-cd backend
-cp .env.example .env    # optional; sensible defaults for local dev
-npm install
-npm run dev             # http://localhost:5000
-
-# Terminal 2 — UI
-cd frontend
-npm install
-npm run dev             # http://localhost:3000
-```
-
-SQLite database: `~/diet.db` (models sync on startup in development).
-
-**Optional — populate food search:**
+### Run the stack (bundled Postgres)
 
 ```bash
-cd backend
-npm run migrate:foods
-npm run import:foods
+python3 scripts/gen_env.py        # writes a gitignored .env with random secrets
+docker compose up -d --build      # Postgres 17 + FastAPI; migrates at startup
+curl -sf http://localhost:8000/healthz
 ```
+
+`gen_env.py` prints the generated `ADMIN_PASSWORD`; it is the **bootstrap
+admin** (first login). Change it after signing in (`POST /api/v1/me/password`,
+or `python3 scripts/manage_users.py reset-password admin`). Login authenticates
+against the database, not the environment — see [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+- API + web client: <http://localhost:8000/> (the web UI appears once a bundle
+  has been built) · docs: <http://localhost:8000/docs>
+- Postgres is published on **127.0.0.1:5433** (loopback-only, off the default
+  port so it coexists with any other Postgres).
+
+Serve the real Flutter web bundle at `/`:
+
+```bash
+bash scripts/build_app.sh         # flutter build web → server/static/
+```
+
+### External PostgreSQL
+
+Point `DATABASE_URL` at your instance in `.env` and start only the server:
+`docker compose up --no-deps server`. The full privilege/migration contract is
+in [`docs/DEPLOY.md`](docs/DEPLOY.md) §2.
 
 ### Android
 
 ```bash
-# Backend reachable from phone/emulator
-cd backend
-HOST=0.0.0.0 npm run dev
-
-# App
-cd mobile
+cd app
 flutter pub get
 flutter run -d <device-id>
 ```
 
-| Device | Server URL in app |
-|--------|-------------------|
-| Emulator → host PC | `http://10.0.2.2:5000` |
-| Physical phone (same Wi‑Fi) | `http://<your-LAN-IP>:5000` |
+| Device | Server URL |
+|--------|------------|
+| Emulator → host PC | `http://10.0.2.2:8000` |
+| Physical device (same LAN) | `http://<your-LAN-IP>:8000` |
 
-Find LAN IP: `hostname -I | awk '{print $1}'`
-
-Full mobile setup, E2E tests, and architecture: [`mobile/README.md`](mobile/README.md)
+The native default is `http://10.0.2.2:8000`; override with
+`--dart-define=DIET_SERVER=http://<host>:8000`, or change it at runtime in
+**Settings → Server URL**. Full client setup: [`app/README.md`](app/README.md).
 
 ---
 
-## Security
+## Multi-user tenancy model
 
-> **The API is open by default.** Treat `API_KEY_REQUIRED=false` as *development only*.
+- **Login:** `POST /api/v1/login` with `{"username","password"}` returns a JWT
+  bearer token and the account object. The token carries `sub` (username) and
+  `uid`, but **authorisation never trusts the claims**: every request reloads
+  the account from the database and enforces the current status and role.
+  Suspension or demotion therefore takes effect on the next request.
+- **Isolation:** every meal and settings query is scoped to the authenticated
+  user. Cross-tenant access returns **404, never 403**, so a foreign id is
+  indistinguishable from a missing one.
+- **Admin surface is accounts-only.** Admins may create, approve, suspend,
+  reactivate, re-role, reset passwords, and read the audit log. There is **no**
+  route — admin included — that addresses another user’s meals, meal contents,
+  or settings. This is pinned by an allowlist test.
+- **Accounts are created by an admin** (API or CLI); public self-registration is
+  disabled by default (see Upcoming above).
+- **Settings** (`GET/PUT /api/v1/me/settings`) are own-surface only, with
+  per-key merge semantics for preferences. The Flutter client caches them on the
+  device as an offline fallback; the server is the source of truth.
 
-| Setting | Default | Meaning |
-|---------|---------|---------|
-| `API_KEY_REQUIRED` | `false` | Meals & foods work without a key |
-| `HTTPS_ENABLED` | off | HTTP unless you add certs |
-| Rate limit | on | ~300 req / 15 min per IP on `/api/v1` |
-
-Always public: `GET /health`, `POST /api/v1/auth/pair` (when pairing enabled).
-
-**Before exposing on Wi‑Fi or the internet:**
-
-```bash
-cd backend
-# Set API_KEY_REQUIRED=true in .env
-npm run dev
-npm run auth:pairing-code              # 6-digit code for the app
-# or
-npm run auth:issue-key -- --label "My Phone"
-```
-
-```http
-Authorization: ApiKey dk_your_secret_here
-```
-
-**Web UI:** The React frontend stores your API key encrypted in `localStorage` (PBKDF2 + AES-GCM). You choose a password to encrypt it; the password is never stored. While a tab is open, the decrypted key lives in `sessionStorage` until you close the tab or click **Lock**. See [`frontend/README.md`](frontend/README.md#api-key-authentication).
+The full contract lives in [`docs/STACK.md`](docs/STACK.md) §4–§5.
 
 ---
 
 ## API cheat sheet
 
-Base: `http://localhost:5000/api/v1` · Interactive docs: [localhost:5000/api-docs](http://localhost:5000/api-docs)
+Base: `http://localhost:8000/api/v1` · Interactive docs: `/docs`
 
-| Method | Path | Auth when keys on |
-|--------|------|-------------------|
-| GET | `/health` | No |
-| POST | `/auth/pair` | No |
-| CRUD | `/meals`, `/meals/:id` | Yes |
-| GET | `/meals/summary/:date` | Yes |
+| Method | Path | Auth |
+|--------|------|------|
+| GET | `/healthz` (outside `/api/v1`) | No |
+| POST | `/login` | No |
+| GET | `/me` | Yes |
+| POST | `/me/password` | Yes |
+| GET/PUT | `/me/settings` | Yes |
+| CRUD | `/meals`, `/meals/{id}` | Yes |
+| GET | `/meals/summary/{date}` | Yes |
 | GET | `/meals/summary/weekly?end=YYYY-MM-DD&days=7` | Yes |
 | GET | `/foods/search?q=` | Yes |
-| GET | `/foods/:id` | Yes |
+| GET | `/foods/{id}` | Yes |
+| — | `/admin/*` (accounts only) | Admin |
 
-**Example — create a meal:**
+Success responses are bare domain objects; failures use one envelope,
+`{"error": {"code", "message", "details"}}`.
+
+**Example — log in and create a meal:**
 
 ```bash
-curl -X POST http://localhost:5000/api/v1/meals \
+TOKEN=$(curl -s http://localhost:8000/api/v1/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<ADMIN_PASSWORD>"}' | jq -r .access_token)
+
+curl -X POST http://localhost:8000/api/v1/meals \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "date": "2024-01-15",
     "time": "12:30",
-    "mealName": "Chicken salad",
+    "meal_name": "Chicken salad",
     "quantity": 1,
     "unit": "serving",
     "calories": 350,
@@ -222,62 +242,42 @@ curl -X POST http://localhost:5000/api/v1/meals \
 
 ```
 dietapp/
-├── backend/          # Express API, SQLite, auth, food FTS
-├── frontend/         # React web dashboard
-├── mobile/           # Flutter Android app
+├── server/           # FastAPI API, Alembic migrations, tests (Postgres-backed)
+├── app/              # Flutter client (web + Android)
+├── scripts/          # gen_env.py, build_app.sh, import_foods.py, manage_users.py
+├── docs/             # STACK.md, DEPLOY.md, REGISTRATION.md
 ├── screenshot/       # App screenshots (see gallery above)
+├── docker-compose.yml
 ├── CONTRIBUTING.md   # Code quality rules, conventions, and quality gates
-├── Mobile_app.md     # Mobile development plan
 └── README.md
 ```
+
+`backend/` (Node/Express) and `frontend/` (React) still exist but are **legacy
+trees pending removal**; they are not part of the shipping stack and receive no
+new features. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
 ## Testing
 
 ```bash
-# Backend
-cd backend && npm test
+# Server (needs a Postgres 17; `docker compose up -d db` after gen_env.py)
+cd server
+ruff check app tests alembic ../scripts
+export DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp
+python -m pytest -q
 
-# Frontend
-cd frontend && npm test
-
-# Mobile
-cd mobile && flutter analyze && flutter test
-
-# Mobile E2E (API on host)
-cd backend && npm run dev
-cd mobile && ./scripts/run_e2e.sh host
+# Client
+cd app
+dart format --output=none --set-exit-if-changed .
+flutter analyze
+flutter test --exclude-tags e2e
 ```
 
-Coding rules, conventions, and the full set of quality gates are in
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
-
----
-
-## Production
-
-```bash
-cd backend
-NODE_ENV=production API_KEY_REQUIRED=true npm run start:prod
-```
-
-Serves the built React app from `frontend/dist` on the same Express process.
-
----
-
-## Environment (backend)
-
-See [`backend/.env.example`](backend/.env.example):
-
-```env
-PORT=5000
-NODE_ENV=development
-HOST=0.0.0.0
-
-API_KEY_REQUIRED=false
-PAIRING_ENABLED=true
-```
+The e2e suites are tagged `e2e` and need a running server; see
+[`app/README.md`](app/README.md#tests). Coding rules, conventions, and the full
+set of quality gates (including coverage and secret scanning) are in
+[`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/STACK.md`](docs/STACK.md) §9.
 
 ---
 

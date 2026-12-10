@@ -6,7 +6,10 @@ targets: a web bundle the server serves itself, and an Android APK.
 ## Prerequisites
 
 - Flutter 3.47.8 / Dart 3.13.7 (`stable`) — see [`docs/STACK.md`](../docs/STACK.md) §8
-- A running server: `cd ../server && uvicorn app.main:app --reload --port 8000`
+- A running server against PostgreSQL 17. Easiest: from the repo root,
+  `python3 scripts/gen_env.py && docker compose up -d --build` (serves the API on
+  port 8000). For a host-run server, `docker compose up -d db` and point
+  `DATABASE_URL` at `postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp`.
 - For Android: a device with USB debugging, or an emulator
 
 ## Run
@@ -47,11 +50,17 @@ for local development only — a production build must serve HTTPS and drop
 
 ## Signing in
 
-There is exactly one user, taken from the server's `ADMIN_USER` /
-`ADMIN_PASSWORD` (see `../.env.example`). `POST /api/v1/login` returns a JWT
-which the app stores in `shared_preferences` (`dietapp.token`) and sends as
-`Authorization: Bearer …`. A `401` from any call clears the token and returns
-you to the login screen.
+The server is **multi-user** (since B2). `POST /api/v1/login` authenticates a
+username/password against the database and returns a JWT with the account
+object. The app stores the token in `shared_preferences` (`dietapp.token`) and
+sends it as `Authorization: Bearer …`; a `401` from any call clears the token
+and returns you to the login screen.
+
+`ADMIN_USER` / `ADMIN_PASSWORD` are only the **bootstrap** for the first admin
+account, seeded at startup — not a single shared user. Additional accounts are
+created and approved by an admin (the `/api/v1/admin/*` API or
+`../scripts/manage_users.py`), and every user sees only their own data. Change
+the bootstrap password after the first login. See `../docs/DEPLOY.md` §6.
 
 The login screen also has a **Test connection** action (`GET /healthz`) for
 checking a self-hosted origin before signing in.
@@ -103,14 +112,21 @@ flutter test --exclude-tags e2e     # unit + widget, hermetic
 ```
 
 E2E suites are tagged `e2e` and skipped by default (`dart_test.yaml`). They
-drive a real server and log in for a bearer token:
+drive a real, Postgres-backed server and log in for a bearer token:
 
 ```bash
-cd ../server && SQLITE_PATH=/tmp/e2e.db ADMIN_PASSWORD=testpass \
-  uvicorn app.main:app --port 8000 &
+# From the repo root, with a generated .env (python3 scripts/gen_env.py):
+docker compose up -d db
+cd server
+DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp \
+  ../.venv/bin/uvicorn app.main:app --port 8000 &
 cd ../app
-E2E_PASSWORD=testpass ./scripts/run_e2e.sh host              # on the VM
-E2E_PASSWORD=testpass ./scripts/run_e2e.sh device <id> http://127.0.0.1:8000
+# Credentials default to the bootstrap admin (dev-admin-password unless .env
+# overrides ADMIN_PASSWORD); pass a different account with E2E_USERNAME if you
+# created one:
+E2E_USERNAME=admin E2E_PASSWORD=dev-admin-password ./scripts/run_e2e.sh host
+E2E_USERNAME=admin E2E_PASSWORD=dev-admin-password \
+  ./scripts/run_e2e.sh device <id> http://127.0.0.1:8000
 ```
 
 Seeded meals are named with the `E2E_` prefix and deleted in `tearDown`

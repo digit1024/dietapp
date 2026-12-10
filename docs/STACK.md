@@ -141,8 +141,10 @@ Rules:
 - **Widgets never call Dio.** Repositories never import Flutter widgets.
 - `domain/models/` holds immutable classes with **hand-written `fromJson`**
   (see §4). No code generation, no `json_serializable`, no `freezed`.
-- `core/` is infrastructure: `core/api/`, `core/auth/` (secure storage),
-  `core/config/` (env + `--dart-define`), `core/theme/`.
+- `core/` is infrastructure: `core/api/`, `core/auth/` (session token in
+  `shared_preferences` — plain app preferences on native, web `localStorage`;
+  **not** an OS keystore, because `flutter_secure_storage` has no real web
+  implementation), `core/config/` (env + `--dart-define`), `core/theme/`.
 - **Shared presentational components** used by two or more features live in
   `lib/widgets/`. Components used by exactly one feature live in
   `lib/features/<x>/widgets/`. Do not promote a widget to `lib/widgets/` until a

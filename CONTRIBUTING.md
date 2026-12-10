@@ -10,8 +10,9 @@ that apply to *every* change.
 > wins — fix this file. Do not duplicate STACK detail here; link to it.
 
 `backend/` (Node/Express) and `frontend/` (React) are **legacy trees pending
-removal** (migration phase A5), as is the old `mobile/` Flutter copy. Do not add
-features to them. The live code is `server/` and `app/`.
+removal** (migration phase A5). Do not add features to them. The live code is
+`server/` and `app/` (the Flutter client was renamed from `mobile/` to `app/`;
+there is no `mobile/` tree any more).
 
 ---
 
@@ -181,7 +182,7 @@ Agent/config changes require a restart of opencode to take effect.
 
 ## 9. Known gaps (improve when touched)
 
-- Legacy `backend/`, `frontend/`, and `mobile/` trees remain until the A5
-  removal; their documentation is intentionally minimal here.
+- Legacy `backend/` and `frontend/` trees remain until the A5 removal; their
+  documentation is intentionally minimal here. `app/` is the live client.
 - Keep `docs/STACK.md` authoritative. If a convention changes, update STACK.md
   and point to it from here rather than restating it in two places.
