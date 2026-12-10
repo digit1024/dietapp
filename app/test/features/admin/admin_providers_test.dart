@@ -1,13 +1,26 @@
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/data/repositories/admin_repository.dart';
+import 'package:dietapp/data/repositories/meal_repository.dart';
+import 'package:dietapp/data/repositories/settings_repository.dart';
+import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/recipe.dart';
 import 'package:dietapp/features/admin/admin_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/admin_fakes.dart';
+import '../../helpers/app_harness.dart';
 
 void main() {
+  setUpAll(() {
+    registerFallbacks();
+    registerFallbackValue('');
+    registerFallbackValue(0);
+    registerFallbackValue(const Goals());
+    registerFallbackValue(<String, dynamic>{});
+  });
+
   ProviderContainer buildContainer(FakeAdminRepository repository) {
     final container = ProviderContainer(
       overrides: [adminRepositoryProvider.overrideWithValue(repository)],
@@ -163,6 +176,63 @@ void main() {
           .deleteRecipe(3);
       expect(deleted, isTrue);
       expect(repository.deletedRecipeId, 3);
+    },
+  );
+
+  test(
+    'admin actions never touch the diary or settings repositories',
+    () async {
+      final admin = FakeAdminRepository(
+        users: [adminUser()],
+        recipes: [sampleGlobalRecipe()],
+      );
+      final meals = MockMealRepository();
+      final settings = MockSettingsRepository();
+      final container = ProviderContainer(
+        overrides: [
+          adminRepositoryProvider.overrideWithValue(admin),
+          mealRepositoryProvider.overrideWithValue(meals),
+          settingsRepositoryProvider.overrideWithValue(settings),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final actions = container.read(adminActionsProvider.notifier);
+      await actions.createUser(username: 'bob', password: 'password123');
+      await actions.approve(1);
+      await actions.suspend(1, reason: 'spamming');
+      await actions.reactivate(1);
+      await actions.setRole(1, 'admin');
+      await actions.setQuota(1, 5);
+      await actions.resetPassword(1, password: 'password123');
+      await actions.createRecipe(
+        const Recipe(id: 0, name: 'Shared', servings: 1),
+      );
+      await actions.updateRecipe(
+        1,
+        const Recipe(id: 1, name: 'Shared', servings: 1),
+      );
+      await actions.deleteRecipe(1);
+
+      // The admin surface is structurally unable to reach user data: it never
+      // asks the diary or settings repositories for anything.
+      verifyNever(() => meals.getDailySummary(any()));
+      verifyNever(
+        () => meals.getWeeklySummary(
+          endDate: any(named: 'endDate'),
+          days: any(named: 'days'),
+        ),
+      );
+      verifyNever(() => meals.createMeal(any()));
+      verifyNever(() => meals.updateMeal(any()));
+      verifyNever(() => meals.deleteMeal(any()));
+      verifyNever(() => settings.fetch());
+      verifyNever(
+        () => settings.save(
+          goals: any(named: 'goals'),
+          preferences: any(named: 'preferences'),
+        ),
+      );
     },
   );
 }

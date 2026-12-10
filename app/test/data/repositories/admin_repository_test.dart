@@ -360,4 +360,64 @@ void main() {
       ),
     );
   });
+
+  test('only ever targets /api/v1/admin/* (never user data)', () async {
+    // Answer every method broadly; the assertions below only care about paths.
+    when(
+      () =>
+          client.getMap(any(), queryParameters: any(named: 'queryParameters')),
+    ).thenAnswer((_) async => {'total': 0, 'items': <dynamic>[]});
+    when(() => client.postMap(any(), body: any(named: 'body')))
+        .thenAnswer((_) async => accountJson());
+    when(() => client.putMap(any(), body: any(named: 'body')))
+        .thenAnswer((_) async => recipeJson());
+    when(() => client.deleteForEmpty(any())).thenAnswer((_) async {});
+
+    await repository.listUsers();
+    await repository.listAudit();
+    await repository.listRecipes();
+    await repository.createUser(username: 'bob', password: 'password123');
+    await repository.approveUser(1);
+    await repository.suspendUser(1, reason: 'spamming');
+    await repository.reactivateUser(1);
+    await repository.setRole(1, 'admin');
+    await repository.setQuota(1, null);
+    await repository.resetPassword(1, password: 'password123');
+    await repository.createRecipe(
+      const Recipe(id: 0, name: 'Shared', servings: 1),
+    );
+    await repository.updateRecipe(
+      1,
+      const Recipe(id: 1, name: 'Shared', servings: 1),
+    );
+    await repository.deleteRecipe(1);
+
+    final paths = <String>[
+      ...verify(
+        () => client.getMap(
+          captureAny(),
+          queryParameters: any(named: 'queryParameters'),
+        ),
+      ).captured.cast<String>(),
+      ...verify(() => client.postMap(captureAny(), body: any(named: 'body')))
+          .captured
+          .cast<String>(),
+      ...verify(() => client.putMap(captureAny(), body: any(named: 'body')))
+          .captured
+          .cast<String>(),
+      ...verify(() => client.deleteForEmpty(captureAny())).captured
+          .cast<String>(),
+    ];
+
+    expect(paths, isNotEmpty);
+    for (final path in paths) {
+      expect(
+        path.startsWith('/api/v1/admin/'),
+        isTrue,
+        reason: 'admin repository must stay on /admin/**: $path',
+      );
+      expect(path.contains('/meals'), isFalse, reason: path);
+      expect(path.contains('/me/settings'), isFalse, reason: path);
+    }
+  });
 }
