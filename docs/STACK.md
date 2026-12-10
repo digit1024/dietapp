@@ -51,7 +51,7 @@ dietapp/
 │   ├── test/                # unit + widget tests
 │   ├── integration_test/    # tagged `e2e`
 │   └── pubspec.yaml
-├── scripts/                 # operational helpers (food import, env generation, legacy migration, manage_users)
+├── scripts/                 # operational helpers (build_app, food import, env generation, legacy migration, manage_users)
 ├── data/                    # legacy runtime artefacts (gitignored except .gitkeep)
 ├── docs/                    # STACK.md (this file), DEPLOY.md, REGISTRATION.md and friends
 ├── docker-compose.yml       # server + postgres:17 `db` service
@@ -790,6 +790,7 @@ Rules:
 - `.gitleaks.toml` runs in CI (`.github/workflows/gitleaks.yml`, every push and
   PR). The allowlist covers `.env.example`, `docs/*.md`, `README.md`, and
   `server/app/config.py`, plus — reviewed and verified as non-secrets — agent
-  plan markdown (`.cursor/plans/*.md`) and a test fixture that embeds a fake
-  password and a sample `dk_...` key. Anything else requires review before
-  being added.
+  plan markdown (`.cursor/plans/*.md`), a test fixture that embeds only fake
+  passwords, and two B7-deleted paths (`Mobile_app.md` and the removed
+  `frontend/.../crypto.test.js`) whose history-only contents are verified fake
+  sample values. Anything else requires review before being added.
