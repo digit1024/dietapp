@@ -5,10 +5,13 @@ set -euo pipefail
 #   ./scripts/run_e2e.sh host [api_base_url]        # VM tests (recommended)
 #   ./scripts/run_e2e.sh device [device-id] [url]   # on a connected Android device
 #
-# The server must be running and ADMIN_USER/ADMIN_PASSWORD must match the
-# credentials passed here (env vars, defaulting to the documented dev values):
+# The server must be running (Postgres-backed, see docs/DEPLOY.md) and
+# ADMIN_USER/ADMIN_PASSWORD must match the credentials passed here (env
+# vars, defaulting to the documented dev values):
 #
-#   cd server && SQLITE_PATH=/tmp/e2e.db uvicorn app.main:app --port 8000
+#   docker compose up -d db
+#   cd server && DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp \
+#     uvicorn app.main:app --port 8000
 #   E2E_PASSWORD=testpass ./scripts/run_e2e.sh host
 
 MODE="${1:-host}"
@@ -21,7 +24,7 @@ cd "$(dirname "$0")/.."
 check_health() {
   curl -sf "${1%/}/healthz" >/dev/null || {
     echo "Server not reachable at $1 — start it:"
-    echo "  cd ../server && SQLITE_PATH=/tmp/e2e.db uvicorn app.main:app --port 8000"
+    echo "  cd ../server && DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp uvicorn app.main:app --port 8000"
     exit 1
   }
 }

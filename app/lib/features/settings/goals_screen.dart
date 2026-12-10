@@ -2,10 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/test_keys.dart';
-import '../../data/repositories/goals_repository.dart';
+import '../../domain/models/goals.dart';
+import '../../theme.dart';
 import '../../widgets/common.dart';
+import 'settings_provider.dart';
 
-/// Daily targets, stored locally (never sent to the server).
+/// Daily targets, stored on the server (`PUT /api/v1/me/settings`) with the
+/// device cache as an offline fallback.
+///
+/// A save is only reported as saved when the server confirmed it: on failure
+/// the screen stays open, shows the error, and the previously known values
+/// are kept — nothing here pretends a failed save succeeded.
 class GoalsScreen extends ConsumerStatefulWidget {
   const GoalsScreen({super.key});
 
@@ -19,10 +26,19 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
   late final TextEditingController _carbs;
   late final TextEditingController _fat;
 
+  /// Set once the user types: incoming syncs must not overwrite editing.
+  bool _edited = false;
+
+  /// Local parse complaint, shown in the same place as a server error.
+  String? _inputError;
+
   @override
   void initState() {
     super.initState();
-    final goals = ref.read(goalsProvider);
+    _adopt(ref.read(goalsProvider));
+  }
+
+  void _adopt(Goals goals) {
     _calories = TextEditingController(text: '${goals.calorieGoal}');
     _protein = TextEditingController(text: _whole(goals.proteinGoal));
     _carbs = TextEditingController(text: _whole(goals.carbsGoal));
@@ -39,30 +55,76 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
   }
 
   Future<void> _save() async {
-    final goals = ref
-        .read(goalsProvider)
-        .copyWith(
-          calorieGoal: int.tryParse(_calories.text.trim()) ?? 2000,
-          proteinGoal: double.tryParse(_protein.text.trim()) ?? 150,
-          carbsGoal: double.tryParse(_carbs.text.trim()) ?? 200,
-          fatGoal: double.tryParse(_fat.text.trim()) ?? 65,
+    setState(() => _inputError = null);
+    final calories = int.tryParse(_calories.text.trim());
+    final protein = double.tryParse(_protein.text.trim());
+    final carbs = double.tryParse(_carbs.text.trim());
+    final fat = double.tryParse(_fat.text.trim());
+    if (calories == null || protein == null || carbs == null || fat == null) {
+      // Garbage input is reported, never silently replaced by a default.
+      setState(() => _inputError = 'Enter a number for every goal');
+      return;
+    }
+    final saved = await ref
+        .read(settingsProvider.notifier)
+        .save(
+          goals: ref
+              .read(goalsProvider)
+              .copyWith(
+                calorieGoal: calories,
+                proteinGoal: protein,
+                carbsGoal: carbs,
+                fatGoal: fat,
+              ),
         );
-    await ref.read(goalsProvider.notifier).update(goals);
-    if (!mounted) return;
+    if (!mounted || !saved) return; // the provider's error renders in place
     showAppSnackBar(context, 'Goals saved');
     Navigator.pop(context);
   }
 
+  void _onEdit(String _) => _edited = true;
+
   @override
   Widget build(BuildContext context) {
+    final settings = ref.watch(settingsProvider);
+    final scheme = Theme.of(context).colorScheme;
+    // A sync landing while the screen is open refreshes the fields — unless
+    // the user is already editing, in which case their input wins.
+    ref.listen(goalsProvider, (previous, next) {
+      if (_edited || previous == next) return;
+      _calories.text = '${next.calorieGoal}';
+      _protein.text = _whole(next.proteinGoal);
+      _carbs.text = _whole(next.carbsGoal);
+      _fat.text = _whole(next.fatGoal);
+    });
+    final error = settings.error ?? _inputError;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Goals')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (settings.offline)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                key: TestKeys.goalsOffline,
+                children: [
+                  Icon(Icons.cloud_off, size: 16, color: scheme.error),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Offline — showing the last saved goals',
+                      style: AppText.ui(size: 12, color: scheme.error),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           TextField(
             key: TestKeys.goalsCalories,
             controller: _calories,
+            onChanged: _onEdit,
             decoration: const InputDecoration(
               labelText: 'Daily calories (kcal)',
             ),
@@ -72,6 +134,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
           TextField(
             key: TestKeys.goalsProtein,
             controller: _protein,
+            onChanged: _onEdit,
             decoration: const InputDecoration(labelText: 'Protein (g)'),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
           ),
@@ -79,6 +142,7 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
           TextField(
             key: TestKeys.goalsCarbs,
             controller: _carbs,
+            onChanged: _onEdit,
             decoration: const InputDecoration(labelText: 'Carbs (g)'),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
           ),
@@ -86,14 +150,30 @@ class _GoalsScreenState extends ConsumerState<GoalsScreen> {
           TextField(
             key: TestKeys.goalsFat,
             controller: _fat,
+            onChanged: _onEdit,
             decoration: const InputDecoration(labelText: 'Fat (g)'),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
           ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                error,
+                key: TestKeys.goalsError,
+                style: AppText.ui(size: 13, color: scheme.error),
+              ),
+            ),
           const SizedBox(height: 24),
           FilledButton(
             key: TestKeys.goalsSave,
-            onPressed: _save,
-            child: const Text('Save goals'),
+            onPressed: settings.saving ? null : _save,
+            child: settings.saving
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Save goals'),
           ),
         ],
       ),

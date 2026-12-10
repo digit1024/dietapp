@@ -5,8 +5,8 @@ import 'package:intl/intl.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/config/test_keys.dart';
-import '../../data/repositories/goals_repository.dart';
 import '../../domain/models/weekly_summary.dart';
+import '../settings/settings_provider.dart';
 import '../../theme.dart';
 import '../../widgets/charts.dart';
 import '../../widgets/common.dart';

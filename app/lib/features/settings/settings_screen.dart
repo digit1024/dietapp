@@ -8,11 +8,11 @@ import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
 import '../../data/repositories/auth_repository.dart';
-import '../../data/repositories/goals_repository.dart';
 import '../../domain/models/goals.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/server_url_dialog.dart';
+import 'settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -79,10 +79,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (mounted) context.go('/login');
   }
 
+  /// Theme mode is a server-backed preference (B3): the change is written to
+  /// `/api/v1/me/settings` and applied from the provider's answer. A failure
+  /// is surfaced as an error toast — the selector never pretends it saved.
+  Future<void> _setThemeMode(String mode) async {
+    final saved = await ref
+        .read(settingsProvider.notifier)
+        .save(
+          preferences: ref.read(preferencesProvider).copyWith(themeMode: mode),
+        );
+    if (!mounted) return;
+    if (saved) {
+      showAppSnackBar(context, 'Theme updated');
+    } else {
+      showAppSnackBar(
+        context,
+        ref.read(settingsProvider).error ?? 'Could not save the theme',
+        isError: true,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final auth = ref.watch(authStateProvider);
+    final settings = ref.watch(settingsProvider);
     final username =
         ref.watch(currentUsernameProvider).asData?.value ?? auth.username;
     // Role from the session when the login response carried it; otherwise
@@ -208,14 +230,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: ListTile(
               key: TestKeys.settingsGoals,
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.flag_outlined),
+              leading: Icon(
+                settings.offline ? Icons.cloud_off : Icons.flag_outlined,
+              ),
               title: const Text('Daily goals'),
               subtitle: Text(
-                _goalsSummary(ref.watch(goalsProvider)),
+                settings.offline
+                    ? '${_goalsSummary(settings.goals)} · offline'
+                    : _goalsSummary(settings.goals),
                 style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => context.push('/goals'),
+            ),
+          ),
+          const SizedBox(height: 20),
+          const SectionTitle('Appearance'),
+          AppCard(
+            child: ListTile(
+              key: TestKeys.settingsTheme,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.dark_mode_outlined),
+              title: const Text('Theme'),
+              subtitle: Text(
+                _themeLabel(settings.preferences.themeMode),
+                style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+              ),
+              trailing: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'system', label: Text('Auto')),
+                  ButtonSegment(value: 'light', label: Text('Light')),
+                  ButtonSegment(value: 'dark', label: Text('Dark')),
+                ],
+                selected: {settings.preferences.themeMode},
+                onSelectionChanged: (selection) =>
+                    _setThemeMode(selection.first),
+              ),
             ),
           ),
           const SizedBox(height: 20),
@@ -245,4 +296,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String _goalsSummary(Goals goals) =>
       '${goals.calorieGoal} kcal · P ${goals.proteinGoal.round()}g · '
       'C ${goals.carbsGoal.round()}g · F ${goals.fatGoal.round()}g';
+
+  String _themeLabel(String mode) => switch (mode) {
+    'light' => 'Light',
+    'dark' => 'Dark',
+    _ => 'Follow system',
+  };
 }

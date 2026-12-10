@@ -1,5 +1,9 @@
-/// Local daily targets. Never sent to the server — persisted in
-/// `shared_preferences` under `AppConfig.kGoals`.
+/// The daily targets — the `goals` section of GET/PUT
+/// `/api/v1/me/settings` (server-owned since B3; `shared_preferences` is
+/// only an offline read-through cache). The defaults mirror the server's
+/// canonical defaults so a fresh device and a fresh account agree before the
+/// first sync lands. The fiber/sugar goals the server also stores are not
+/// surfaced in the UI yet and are deliberately not part of this model.
 class Goals {
   const Goals({
     this.calorieGoal = 2000,
@@ -25,7 +29,8 @@ class Goals {
     fatGoal: fatGoal ?? this.fatGoal,
   );
 
-  /// The local blob follows the same snake_case convention as the wire format.
+  /// The cache blob and the wire `goals` object share the same snake_case
+  /// keys, so the same map serves both.
   Map<String, dynamic> toJson() => {
     'calorie_goal': calorieGoal,
     'protein_goal': proteinGoal,

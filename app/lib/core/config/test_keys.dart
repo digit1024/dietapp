@@ -82,6 +82,7 @@ abstract final class TestKeys {
   static const settingsServerSave = Key('settings_server_save');
   static const settingsTestConnection = Key('settings_test_connection');
   static const settingsGoals = Key('settings_goals');
+  static const settingsTheme = Key('settings_theme');
   static const settingsUsername = Key('settings_username');
   static const settingsRole = Key('settings_role');
   static const settingsLogout = Key('settings_logout');
@@ -90,4 +91,10 @@ abstract final class TestKeys {
   static const goalsCarbs = Key('goals_carbs');
   static const goalsFat = Key('goals_fat');
   static const goalsSave = Key('goals_save');
+
+  /// Non-blocking "these values come from the cache" hint on the goals form.
+  static const goalsOffline = Key('goals_offline');
+
+  /// Save/parse failure message on the goals form.
+  static const goalsError = Key('goals_error');
 }

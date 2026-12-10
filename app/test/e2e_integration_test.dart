@@ -11,7 +11,9 @@ import '../integration_test/helpers/test_app.dart';
 
 /// Host-runnable e2e: a real server, the full widget tree, no device needed.
 ///
-///   cd server && SQLITE_PATH=/tmp/e2e.db uvicorn app.main:app --port 8000
+///   docker compose up -d db   # Postgres on 127.0.0.1:5433
+///   cd server && DATABASE_URL=postgresql://dietapp:$POSTGRES_PASSWORD@localhost:5433/dietapp \
+///     uvicorn app.main:app --port 8000
 ///   cd app && ./scripts/run_e2e.sh host
 ///
 /// Tagged `e2e`, so the normal gate (`flutter test --exclude-tags e2e`) skips it.

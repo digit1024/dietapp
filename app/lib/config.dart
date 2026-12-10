@@ -22,6 +22,9 @@ class AppConfig {
 
   static const kToken = 'dietapp.token';
   static const kServer = 'dietapp.server';
+
+  /// Offline read-through caches of the server-owned settings (B3): the daily
+  /// goals blob and the preferences blob (language/theme/units/week start).
   static const kGoals = 'dietapp.goals';
-  static const kTheme = 'dietapp.theme';
+  static const kPreferences = 'dietapp.preferences';
 }

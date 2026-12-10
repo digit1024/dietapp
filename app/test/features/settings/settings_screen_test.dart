@@ -2,7 +2,10 @@ import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/data/repositories/settings_repository.dart';
 import 'package:dietapp/domain/models/user_account.dart';
+import 'package:dietapp/domain/models/user_preferences.dart';
+import 'package:dietapp/domain/models/user_settings.dart';
 import 'package:dietapp/features/settings/settings_screen.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:flutter/foundation.dart';
@@ -22,12 +25,18 @@ void main() {
       baseUrl: 'http://test.local',
       token: 'jwt-token',
     );
+    registerFallbackValue(const UserPreferences());
   });
 
-  Future<void> pumpSettings(WidgetTester tester, {Goals? goals}) => pumpScreen(
+  Future<void> pumpSettings(
+    WidgetTester tester, {
+    Goals? goals,
+    SettingsRepository? settings,
+  }) => pumpScreen(
     tester,
     const SettingsScreen(),
     auth: auth,
+    settings: settings,
     authState: const AuthState(
       baseUrl: 'http://test.local',
       token: 'jwt-token',
@@ -177,5 +186,68 @@ void main() {
     await tapFinder(tester, find.byKey(TestKeys.settingsGoals));
 
     expect(find.text('stub:/goals'), findsOneWidget);
+  });
+
+  testWidgets('changing the theme saves it as a server preference', (
+    tester,
+  ) async {
+    final settings = MockSettingsRepository();
+    when(() => settings.fetch()).thenAnswer((_) async => const UserSettings());
+    when(
+      () => settings.save(
+        goals: any(named: 'goals'),
+        preferences: any(named: 'preferences'),
+      ),
+    ).thenAnswer(
+      (invocation) async => UserSettings(
+        preferences:
+            invocation.namedArguments[#preferences] as UserPreferences? ??
+            const UserPreferences(),
+      ),
+    );
+    await pumpSettings(tester, settings: settings);
+
+    await tapFinder(
+      tester,
+      find.descendant(
+        of: find.byKey(TestKeys.settingsTheme),
+        matching: find.text('Dark'),
+      ),
+    );
+
+    final captured = verify(
+      () => settings.save(
+        goals: any(named: 'goals'),
+        preferences: captureAny(named: 'preferences'),
+      ),
+    ).captured;
+    expect((captured.single as UserPreferences).themeMode, 'dark');
+    expect(find.text('Theme updated'), findsOneWidget);
+  });
+
+  testWidgets('a failed theme save surfaces an error toast', (tester) async {
+    final settings = MockSettingsRepository();
+    when(() => settings.fetch()).thenAnswer((_) async => const UserSettings());
+    when(
+      () => settings.save(
+        goals: any(named: 'goals'),
+        preferences: any(named: 'preferences'),
+      ),
+    ).thenThrow(ApiException('Cannot reach the server (network or URL)'));
+    await pumpSettings(tester, settings: settings);
+
+    await tapFinder(
+      tester,
+      find.descendant(
+        of: find.byKey(TestKeys.settingsTheme),
+        matching: find.text('Dark'),
+      ),
+    );
+
+    expect(
+      find.text('Cannot reach the server (network or URL)'),
+      findsOneWidget,
+    );
+    expect(find.text('Theme updated'), findsNothing);
   });
 }

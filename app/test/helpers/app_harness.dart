@@ -4,10 +4,13 @@ import 'package:dietapp/core/auth/auth_storage_base.dart';
 import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/data/repositories/auth_repository.dart';
 import 'package:dietapp/data/repositories/food_repository.dart';
-import 'package:dietapp/data/repositories/goals_repository.dart';
 import 'package:dietapp/data/repositories/meal_repository.dart';
+import 'package:dietapp/data/repositories/settings_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/meal.dart';
+import 'package:dietapp/domain/models/user_preferences.dart';
+import 'package:dietapp/domain/models/user_settings.dart';
+import 'package:dietapp/features/settings/settings_provider.dart';
 import 'package:dietapp/features/today/today_provider.dart';
 import 'package:dietapp/features/trends/trends_provider.dart';
 import 'package:dietapp/theme.dart';
@@ -24,6 +27,35 @@ class MockFoodRepository extends Mock implements FoodRepository {}
 
 class MockAuthRepository extends Mock implements AuthRepository {}
 
+class MockSettingsRepository extends Mock implements SettingsRepository {}
+
+/// Settings repository behaving as if the server already holds exactly these
+/// values: fetch echoes them and save adopts the patch and echoes the merge —
+/// close enough to the server's semantics for widget tests, and it keeps the
+/// seeded goals stable across the notifier's startup sync.
+class EchoSettingsRepository implements SettingsRepository {
+  EchoSettingsRepository({Goals? goals, UserPreferences? preferences})
+    : _goals = goals ?? const Goals(),
+      _preferences = preferences ?? const UserPreferences();
+
+  Goals _goals;
+  UserPreferences _preferences;
+
+  @override
+  Future<UserSettings> fetch() async =>
+      UserSettings(goals: _goals, preferences: _preferences);
+
+  @override
+  Future<UserSettings> save({
+    Goals? goals,
+    UserPreferences? preferences,
+  }) async {
+    if (goals != null) _goals = goals;
+    if (preferences != null) _preferences = preferences;
+    return UserSettings(goals: _goals, preferences: _preferences);
+  }
+}
+
 /// Placeholder for a route a test only navigates *to*, so the navigation can be
 /// asserted by looking for this label.
 class StubScreen extends StatelessWidget {
@@ -39,18 +71,25 @@ class StubScreen extends StatelessWidget {
 const _stubToday = 'stub:/today';
 const _stubLogin = 'stub:/login';
 
+/// The token the default harness session carries; the settings seed must use
+/// the same one so `SettingsNotifier` accepts it.
+const harnessToken = 'jwt-token';
+
 /// Wraps [child] in a ProviderScope whose repositories are the given fakes.
 ///
 /// Nothing here touches the network or the platform: `shared_preferences` is
-/// mocked so a goals save cannot blow up a widget test.
+/// mocked so a settings cache write cannot blow up a widget test, and the
+/// settings repository defaults to an in-memory echo of the seeded values.
 Widget wrapWithProviders(
   Widget child, {
   MealRepository? meals,
   FoodRepository? foods,
   AuthRepository? auth,
+  SettingsRepository? settings,
   AuthState? authState,
   AuthStorageBase? authStorage,
   Goals? goals,
+  UserPreferences? preferences,
   DateTime? selectedDate,
   DateTime? weekEnd,
   String? sessionNotice,
@@ -62,10 +101,15 @@ Widget wrapWithProviders(
       authState ??
       const AuthState(
         baseUrl: 'http://test.local',
-        token: 'jwt-token',
+        token: harnessToken,
         username: 'admin',
         role: 'admin',
       );
+  final seed = SettingsSeed(
+    token: session.token,
+    goals: goals ?? const Goals(),
+    preferences: preferences ?? const UserPreferences(),
+  );
   final overrides = [
     authStorageProvider.overrideWithValue(
       authStorage ??
@@ -77,10 +121,11 @@ Widget wrapWithProviders(
     if (meals != null) mealRepositoryProvider.overrideWithValue(meals),
     if (foods != null) foodRepositoryProvider.overrideWithValue(foods),
     if (auth != null) authRepositoryProvider.overrideWithValue(auth),
-    if (goals != null)
-      goalsProvider.overrideWith(
-        () => GoalsNotifier(goals, const GoalsRepository()),
-      ),
+    settingsRepositoryProvider.overrideWithValue(
+      settings ??
+          EchoSettingsRepository(goals: goals, preferences: preferences),
+    ),
+    settingsProvider.overrideWith(() => SettingsNotifier(seed)),
     if (selectedDate != null)
       selectedDateProvider.overrideWith(() => SelectedDate(selectedDate)),
     if (weekEnd != null)
@@ -96,9 +141,11 @@ Future<void> pumpScreen(
   MealRepository? meals,
   FoodRepository? foods,
   AuthRepository? auth,
+  SettingsRepository? settings,
   AuthState? authState,
   AuthStorageBase? authStorage,
   Goals? goals,
+  UserPreferences? preferences,
   DateTime? selectedDate,
   DateTime? weekEnd,
   String? sessionNotice,
@@ -131,9 +178,11 @@ Future<void> pumpScreen(
       meals: meals,
       foods: foods,
       auth: auth,
+      settings: settings,
       authState: authState,
       authStorage: authStorage,
       goals: goals,
+      preferences: preferences,
       selectedDate: selectedDate,
       weekEnd: weekEnd,
       sessionNotice: sessionNotice,
@@ -149,9 +198,11 @@ Future<void> pumpApp(
   MealRepository? meals,
   FoodRepository? foods,
   AuthRepository? auth,
+  SettingsRepository? settings,
   AuthState? authState,
   AuthStorageBase? authStorage,
   Goals? goals,
+  UserPreferences? preferences,
   DateTime? selectedDate,
   Size surface = const Size(460, 1200),
 }) async {
@@ -166,9 +217,11 @@ Future<void> pumpApp(
       meals: meals,
       foods: foods,
       auth: auth,
+      settings: settings,
       authState: authState,
       authStorage: authStorage,
       goals: goals,
+      preferences: preferences,
       selectedDate: selectedDate,
     ),
   );

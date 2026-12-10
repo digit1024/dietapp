@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config.dart';
 import 'core/auth/auth_provider.dart';
+import 'features/settings/settings_provider.dart';
 import 'router.dart';
 import 'theme.dart';
 
@@ -22,7 +23,9 @@ class DietApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: themeData(brightness: Brightness.light),
       darkTheme: themeData(brightness: Brightness.dark),
-      themeMode: ThemeMode.system,
+      // Server-backed preference (cached locally before the first frame, so
+      // there is no theme flash on startup).
+      themeMode: ref.watch(themeModeProvider),
       routerConfig: ref.watch(routerProvider),
     );
   }
