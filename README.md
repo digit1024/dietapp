@@ -99,9 +99,18 @@ separate front-end host and the API is same-origin.
 - Health probe at `GET /healthz`; interactive OpenAPI docs at `/docs`
   (and the raw spec at `/openapi.json`)
 
+### Recipes (implemented)
+- Reusable meal templates built from the food database, with computed macros
+- Private recipes per user plus a shared/global library maintained by admins
+- `GET /api/v1/recipes` with `scope` (`all`/`private`/`global`) and name search
+  (`q`); per-ingredient macros in the response
+- Per-user private-recipe quota (`users.max_private_recipes` override, else the
+  server default), enforced on create with a `409 quota_exceeded`
+- Log a recipe into the diary as a meal snapshot
+  (`POST /api/v1/recipes/{id}/log`)
+- The **Flutter recipe UI is still upcoming (B5)** — only the API exists today
+
 ### Upcoming (not yet built — do not rely on these)
-- **Recipes** (B4): private/public recipes and the per-user
-  `max_private_recipes` quota (the column exists; enforcement lands in B4)
 - **Admin panel UI** (B5): the accounts/admin JSON API exists; there is no UI yet
 - **Food translation pipeline** (B6)
 - **Self-registration**: scaffolded but **disabled by default**

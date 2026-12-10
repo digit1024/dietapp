@@ -56,7 +56,10 @@ FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 # meal and orders of magnitude above any macro/quantity a person logs, so it is
 # a storage-sanity ceiling, not diet advice.
 MEAL_NUMERIC_MAX = 1_000_000.0
-MealNumeric = Annotated[float, Field(allow_inf_nan=False, le=MEAL_NUMERIC_MAX)]
+# ge=0 as well as the ceiling: a negative meal macro/quantity is never
+# legitimate input. The aggregate SQL keeps its own negative clamp as
+# defence-in-depth for pre-existing rows, but new data is rejected here.
+MealNumeric = Annotated[float, Field(allow_inf_nan=False, ge=0, le=MEAL_NUMERIC_MAX)]
 
 INT32_MAX = 2**31 - 1
 NonNegativeInt32 = Annotated[int, Field(ge=0, le=INT32_MAX)]
@@ -78,7 +81,20 @@ def _check_time(value: str) -> str:
     return value
 
 
+def _check_no_nul(value: str) -> str:
+    """Reject NUL bytes in text.
+
+    Postgres ``text`` cannot store ``\\x00``, so a NUL that reaches the driver
+    would fail at flush time as a generic 500 instead of a clean 422. Reject it
+    at the request boundary, before any query runs.
+    """
+    if "\x00" in value:
+        raise ValueError("must not contain NUL characters")
+    return value
+
+
 def _check_non_blank(value: str) -> str:
+    _check_no_nul(value)
     if not value.strip():
         raise ValueError("must be a non-empty string")
     return value
@@ -293,6 +309,11 @@ class MealCreate(BaseModel):
     def _validate_non_blank(cls, v):
         return _check_non_blank(v)
 
+    @field_validator("notes")
+    @classmethod
+    def _validate_notes(cls, v):
+        return None if v is None else _check_no_nul(v)
+
     @field_validator("quantity")
     @classmethod
     def _validate_quantity(cls, v):
@@ -338,6 +359,11 @@ class MealUpdate(BaseModel):
     def _validate_non_blank(cls, v):
         return None if v is None else _check_non_blank(v)
 
+    @field_validator("notes")
+    @classmethod
+    def _validate_notes(cls, v):
+        return None if v is None else _check_no_nul(v)
+
     @field_validator("quantity")
     @classmethod
     def _validate_quantity(cls, v):
@@ -356,6 +382,173 @@ class MealUpdate(BaseModel):
             if name not in NULLABLE_FIELDS and getattr(self, name) is None:
                 raise ValueError(f"{name} may be omitted but must not be null")
         return self
+
+
+# --- Recipes (B4) -----------------------------------------------------------
+#
+# A recipe is a reusable meal template built from `foods` rows (not hand-entered
+# macros), so its macros are computed and scale with the ingredient grams. These
+# are storage-sanity bounds, not diet advice: one ingredient over 100 kg or a
+# recipe with more than 100 lines is a typo, not a meal. `servings` is how many
+# servings the summed ingredient totals represent (> 0).
+RECIPE_NAME_MAX = 200
+RECIPE_DESCRIPTION_MAX = 2000
+RECIPE_SERVINGS_MAX = 1000.0
+INGREDIENT_GRAMS_MAX = 100_000.0  # 100 kg
+MAX_RECIPE_INGREDIENTS = 100
+
+RecipeServings = Annotated[float, Field(allow_inf_nan=False, gt=0, le=RECIPE_SERVINGS_MAX)]
+IngredientGrams = Annotated[float, Field(allow_inf_nan=False, gt=0, le=INGREDIENT_GRAMS_MAX)]
+# `foods.id` is a bigint identity, but no realistic food database approaches
+# the int32 range; bounding the wire value to int32 matches every other integer
+# field here and keeps an oversized id a clean 422 rather than a DB-error 500.
+FoodId = Annotated[int, Field(ge=1, le=INT32_MAX)]
+
+
+class IngredientIn(BaseModel):
+    """One ingredient line. Ordering is the LIST order — the server writes
+    `position` from the index, so a client never sends (or needs) a position."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    food_id: FoodId
+    grams: IngredientGrams
+
+
+class RecipeCreate(BaseModel):
+    """POST /api/v1/recipes (private) and POST /api/v1/admin/recipes (global)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=RECIPE_NAME_MAX)
+    description: Optional[str] = Field(default=None, max_length=RECIPE_DESCRIPTION_MAX)
+    servings: RecipeServings
+    # 1..100 ingredients per recipe. The list order defines `position`.
+    ingredients: list[IngredientIn] = Field(
+        min_length=1, max_length=MAX_RECIPE_INGREDIENTS
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v):
+        return _check_non_blank(v)
+
+    @field_validator("description")
+    @classmethod
+    def _validate_description(cls, v):
+        return None if v is None else _check_no_nul(v)
+
+
+class RecipeUpdate(BaseModel):
+    """PUT /api/v1/recipes/{id} (own private) and
+    PUT /api/v1/admin/recipes/{id} (global).
+
+    Partial update: omitted fields stay unchanged. Sending `ingredients`
+    REPLACES the whole ingredient list; omitting it leaves the list untouched.
+    `description` may be explicitly nulled to clear it; the other fields may be
+    omitted but not null.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=RECIPE_NAME_MAX)
+    description: Optional[str] = Field(default=None, max_length=RECIPE_DESCRIPTION_MAX)
+    servings: Optional[RecipeServings] = None
+    ingredients: Optional[list[IngredientIn]] = Field(
+        default=None, min_length=1, max_length=MAX_RECIPE_INGREDIENTS
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v):
+        return None if v is None else _check_non_blank(v)
+
+    @field_validator("description")
+    @classmethod
+    def _validate_description(cls, v):
+        return None if v is None else _check_no_nul(v)
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self):
+        for name in self.model_fields_set:
+            if name != "description" and getattr(self, name) is None:
+                raise ValueError(f"{name} may be omitted but must not be null")
+        return self
+
+
+class RecipeMacros(BaseModel):
+    """Computed macros. `calories` is kcal; protein/carbs/fat are grams."""
+
+    calories: float
+    protein: float
+    carbs: float
+    fat: float
+
+
+class RecipeIngredientOut(BaseModel):
+    """One ingredient line plus the macros a client needs to render it WITHOUT
+    a second `/foods/{id}` call.
+
+    * ``per_100g`` — the food's stored macros, per 100 g (2 dp).
+    * ``macros`` — this line's contribution: ``per_100g * grams / 100`` (2 dp).
+
+    ``macros`` is computed from the UNROUNDED food macros and grams, so summing
+    the lines matches the recipe ``totals`` up to per-line 2-dp rounding.
+    """
+
+    id: int
+    food_id: int
+    food_description: str
+    grams: float
+    position: int
+    per_100g: RecipeMacros
+    macros: RecipeMacros
+
+
+class RecipeLogIn(BaseModel):
+    """POST /api/v1/recipes/{id}/log — snapshot a recipe into the diary.
+
+    `date`/`time` are validated exactly like a meal create, and `servings`
+    shares the recipe bound (finite, > 0, ≤ 1 000).
+    """
+
+    date: str = Field(validation_alias="date")
+    time: str = Field(validation_alias="time")
+    servings: RecipeServings
+
+    @field_validator("date")
+    @classmethod
+    def _validate_date(cls, v):
+        return _check_date(v)
+
+    @field_validator("time")
+    @classmethod
+    def _validate_time(cls, v):
+        return _check_time(v)
+
+
+class RecipeOut(BaseModel):
+    """The wire shape of a recipe. `is_global` is true for a shared/admin-owned
+    recipe (no owner) and false for a caller's private recipe. The owner id is
+    deliberately not exposed: a global recipe has none, and a private recipe is
+    only ever visible to its owner."""
+
+    id: int
+    name: str
+    description: Optional[str]
+    servings: float
+    is_global: bool
+    ingredients: list[RecipeIngredientOut]
+    totals: RecipeMacros
+    per_serving: RecipeMacros
+    created_at: str
+    updated_at: str
+
+
+class RecipeListOut(BaseModel):
+    total: int
+    items: list[RecipeOut]
+    pagination: dict
 
 
 class TokenOut(BaseModel):

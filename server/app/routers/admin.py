@@ -3,33 +3,52 @@
 THE INVARIANT (owner requirement, enforced by the whole shape of this file):
 an admin may edit users, ban them, approve them, and audit those actions —
 but must NEVER have access to user DATA. There is deliberately no route here
-that touches `meals` rows or `user_settings`: the only user-data reference in
-the entire module is the bare COUNT(*) inside users.list_users, a non-content
-aggregate. An admin who wants their OWN meals uses /api/v1/meals like anyone
-else and sees exactly their own. The route surface is pinned by an
-enumeration test (tests/test_tenancy.py) so a careless future addition fails
-the suite loudly.
+that touches `meals` rows, `user_settings`, or a user's private recipes: the
+only user-data reference in the entire module is the bare COUNT(*) inside
+users.list_users, a non-content aggregate. An admin who wants their OWN meals
+or private recipes uses /api/v1/meals and /api/v1/recipes like anyone else and
+sees exactly their own. The route surface is pinned by an enumeration test
+(tests/test_tenancy.py) so a careless future addition fails the suite loudly.
+
+B4 adds the **global (shared) recipe library** at /admin/recipes. Every one of
+those handlers filters on `owner_id IS NULL`, so the admin manages only the
+shared library and a private recipe id answers 404 — there is no path by which
+an admin can even address a user's private recipe, let alone read it. Every
+global change writes one admin_audit_log row (target_user_id NULL).
 
 Every account-changing action writes one admin_audit_log row inside the same
 transaction (users.py). All routes require the DB-verified admin role via
 require_admin — never the token's role claim.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Response
 
-from .. import users
+from .. import recipes, users
 from ..deps import db_conn, require_admin
 from ..models import (
     AdminPasswordResetIn,
     AdminUserCreateIn,
     QuotaIn,
+    RecipeCreate,
+    RecipeListOut,
+    RecipeOut,
+    RecipeUpdate,
     RoleIn,
     SuspendIn,
 )
 from ..users import User
-from .errors import translate_user_error
+from .errors import translate_recipe_error, translate_user_error
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
+
+
+def _recipe_not_found() -> HTTPException:
+    # Same 404 for a nonexistent id and for a PRIVATE recipe id: an admin can
+    # only address the shared library.
+    return HTTPException(
+        status_code=404,
+        detail={"code": "not_found", "message": "Recipe not found", "details": {}},
+    )
 
 
 @router.get("/users")
@@ -127,3 +146,57 @@ async def reset_password(
 @router.get("/audit-log")
 async def audit_log(page: int = 1, limit: int = 20, conn=Depends(db_conn)):
     return await users.list_audit(conn, page, limit)
+
+
+# ---------------------------------------------------------------------------
+# Global (shared) recipe library. These handlers operate ONLY on rows with
+# owner_id IS NULL (see app/recipes.py); a private recipe id is a 404 here.
+# ---------------------------------------------------------------------------
+
+
+@router.get("/recipes", response_model=RecipeListOut)
+async def list_global_recipes(page: int = 1, limit: int = 20, conn=Depends(db_conn)):
+    """The shared/global recipe library (owner_id IS NULL) — no user data."""
+    return await recipes.list_global_recipes(conn, page=page, limit=limit)
+
+
+@router.post("/recipes", status_code=201, response_model=RecipeOut)
+async def create_global_recipe(
+    body: RecipeCreate, actor: User = Depends(require_admin), conn=Depends(db_conn)
+):
+    """Add a recipe to the shared library; audited as `recipe.create`."""
+    try:
+        return await recipes.create_global_recipe(conn, actor.id, body.model_dump())
+    except recipes.RecipeError as exc:
+        raise translate_recipe_error(exc)
+
+
+@router.put("/recipes/{recipe_id}", response_model=RecipeOut)
+async def update_global_recipe(
+    recipe_id: int,
+    body: RecipeUpdate,
+    actor: User = Depends(require_admin),
+    conn=Depends(db_conn),
+):
+    """Edit a shared recipe; a private recipe id answers 404 (never touchable
+    by an admin). Audited as `recipe.update`."""
+    try:
+        recipe = await recipes.update_global_recipe(
+            conn, actor.id, recipe_id, body.model_dump(exclude_unset=True)
+        )
+    except recipes.RecipeError as exc:
+        raise translate_recipe_error(exc)
+    if recipe is None:
+        raise _recipe_not_found()
+    return recipe
+
+
+@router.delete("/recipes/{recipe_id}", status_code=204)
+async def delete_global_recipe(
+    recipe_id: int, actor: User = Depends(require_admin), conn=Depends(db_conn)
+):
+    """Delete a shared recipe; a private recipe id answers 404. Audited as
+    `recipe.delete`."""
+    if not await recipes.delete_global_recipe(conn, actor.id, recipe_id):
+        raise _recipe_not_found()
+    return Response(status_code=204)

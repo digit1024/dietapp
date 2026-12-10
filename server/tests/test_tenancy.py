@@ -172,6 +172,12 @@ def test_created_meal_is_invisible_to_other_users(client, tenants):
 # this test fail until it is reviewed and added here on purpose — that is the
 # point: a careless "admin can fetch a user's meals" endpoint cannot slip in
 # silently.
+#
+# B4 adds /admin/recipes deliberately: these routes manage the GLOBAL (shared)
+# recipe library only — every handler filters on `owner_id IS NULL`, so the
+# admin cannot read or mutate any user's private recipe. A private id answers
+# 404 exactly like a missing one. This is content the admin is MEANT to own;
+# it is not user data.
 EXPECTED_ADMIN_ROUTES = {
     ("GET", "/api/v1/admin/users"),
     ("POST", "/api/v1/admin/users"),
@@ -182,6 +188,10 @@ EXPECTED_ADMIN_ROUTES = {
     ("POST", "/api/v1/admin/users/{user_id}/quota"),
     ("POST", "/api/v1/admin/users/{user_id}/password"),
     ("GET", "/api/v1/admin/audit-log"),
+    ("GET", "/api/v1/admin/recipes"),
+    ("POST", "/api/v1/admin/recipes"),
+    ("PUT", "/api/v1/admin/recipes/{recipe_id}"),
+    ("DELETE", "/api/v1/admin/recipes/{recipe_id}"),
 }
 
 
@@ -207,7 +217,8 @@ def test_admin_route_surface_is_exactly_the_account_management_allowlist():
 def test_no_admin_route_can_address_user_content():
     # Structural guard on top of the allowlist: no admin path may even NAME a
     # user-data resource. An admin edits ACCOUNTS; meal/setting/food content
-    # has no address under /admin at all.
+    # has no address under /admin at all. `/admin/recipes` addresses the
+    # SHARED library (owner_id IS NULL), never a user's private recipe.
     for _, path in _admin_routes():
         lowered = path.lower()
         assert "meal" not in lowered, path
@@ -306,18 +317,33 @@ _PROBE_BODY = {
     "/api/v1/admin/users/{user_id}/quota": {"max_private_recipes": 1},
     "/api/v1/admin/users/{user_id}/password": {"password": "probe-pass-123"},
     "/api/v1/admin/users": None,  # GET needs no body; POST below is special-cased
+    "/api/v1/admin/recipes": None,  # GET needs no body; POST below is special-cased
+    "/api/v1/admin/recipes/{recipe_id}": {"name": "probe"},
+}
+_PROBE_RECIPE_CREATE = {
+    "name": "probe",
+    "servings": 1,
+    "ingredients": [{"food_id": 1, "grams": 100}],
 }
 
 
 def test_non_admin_gets_403_on_every_admin_route(client, tenants):
     alice = tenants["alice"]
     for method, path in sorted(_admin_routes()):
-        url = path.replace("{user_id}", str(tenants["bob_id"]))
+        url = (
+            path.replace("{user_id}", str(tenants["bob_id"]))
+            .replace("{recipe_id}", "1")
+        )
         body = _PROBE_BODY.get(path)
         if method == "POST" and path == "/api/v1/admin/users":
             body = {"username": "probe1", "password": "probe-pass-123"}
-        r = (client.post(url, headers=alice, json=body) if method == "POST"
-             else client.get(url, headers=alice))
+        elif method == "POST" and path == "/api/v1/admin/recipes":
+            body = _PROBE_RECIPE_CREATE
+        request = getattr(client, method.lower())
+        send_body = method in ("POST", "PUT") and body is not None
+        r = request(url, headers=alice, json=body) if send_body else request(
+            url, headers=alice
+        )
         assert r.status_code == 403, f"{method} {path} -> {r.status_code}"
         assert r.json()["error"] == {
             "code": "forbidden", "message": "Admin access required", "details": {},

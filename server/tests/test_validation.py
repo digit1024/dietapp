@@ -30,11 +30,14 @@ from app.main import app
 from app.models import (
     ErrorDetail,
     GoalsIn,
+    IngredientIn,
     LoginIn,
     MealCreate,
     MealUpdate,
     PreferencesIn,
     QuotaIn,
+    RecipeCreate,
+    RecipeUpdate,
     TokenOut,
 )
 
@@ -112,11 +115,54 @@ def test_macros_must_not_be_negative(field):
         MealCreate(**sample_meal(**{field: -1}))
 
 
+def test_meal_numeric_type_has_a_non_negative_floor():
+    """`MealNumeric` now carries `ge=0` as well as the storage ceiling, so a
+    negative value is rejected by the wire type itself (on create AND update).
+    1e10 is above the ceiling and equally rejected. The aggregate SQL keeps
+    its negative clamp as defence-in-depth for rows stored before this bound."""
+    for value in (-1, -0.5, -1e10, 1e10):
+        with pytest.raises(ValidationError):
+            MealCreate(**sample_meal(calories=value))
+        with pytest.raises(ValidationError):
+            MealUpdate(calories=value)
+    # Zero and the documented ceiling remain valid.
+    assert MealCreate(**sample_meal(calories=0)).calories == 0
+    assert MealCreate(**sample_meal(calories=models.MEAL_NUMERIC_MAX)).calories == (
+        models.MEAL_NUMERIC_MAX
+    )
+
+
 @pytest.mark.parametrize("field", ["meal_name", "unit"])
 def test_blank_strings_are_rejected(field):
     for blank in ("", "   ", "\t\n"):
         with pytest.raises(ValidationError):
             MealCreate(**sample_meal(**{field: blank}))
+
+
+@pytest.mark.parametrize("field", ["meal_name", "unit", "notes"])
+def test_nul_bytes_are_rejected_on_meal_create_and_update(client, auth, field):
+    """Postgres `text` cannot store a NUL, so it must die at the boundary (422)
+    instead of reaching the driver and surfacing as a 500."""
+    r = client.post(MEALS, headers=auth, json=sample_meal(**{field: "bad\x00value"}))
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert any(e["loc"][-1] == field for e in err["details"]["errors"])
+    assert client.get(MEALS, headers=auth).json()["total"] == 0
+
+    created = client.post(MEALS, headers=auth, json=sample_meal()).json()
+    r = client.put(
+        f"{MEALS}/{created['id']}", headers=auth, json={field: "bad\x00value"}
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "validation_error"
+    assert any(
+        e["loc"][-1] == field for e in r.json()["error"]["details"]["errors"]
+    )
+    # The stored row is unchanged and still readable.
+    after = client.get(f"{MEALS}/{created['id']}", headers=auth)
+    assert after.status_code == 200
+    assert after.json()["meal_name"] == sample_meal()["meal_name"]
 
 
 def test_camel_case_meal_name_alias_is_accepted():
@@ -206,7 +252,10 @@ def test_error_detail_defaults_to_empty_details():
 # ---------------------------------------------------------------------------
 
 # Every request model that accepts a number from a client.
-NUMERIC_REQUEST_MODELS = (MealCreate, MealUpdate, GoalsIn, PreferencesIn, QuotaIn)
+NUMERIC_REQUEST_MODELS = (
+    MealCreate, MealUpdate, GoalsIn, PreferencesIn, QuotaIn,
+    IngredientIn, RecipeCreate, RecipeUpdate,
+)
 
 # A minimal VALID body per model, so a rejection is unambiguously about the
 # field under test and not about a missing required field.
@@ -216,6 +265,12 @@ VALID_BASE = {
     GoalsIn: {},
     PreferencesIn: {},
     QuotaIn: {"max_private_recipes": 1},
+    IngredientIn: {"food_id": 1, "grams": 100},
+    RecipeCreate: {
+        "name": "Probe", "servings": 1,
+        "ingredients": [{"food_id": 1, "grams": 100}],
+    },
+    RecipeUpdate: {},
 }
 
 
@@ -254,6 +309,9 @@ def test_the_numeric_field_walk_finds_the_fields_it_should():
     assert _numeric_fields(QuotaIn, int) == ["max_private_recipes"]
     assert _numeric_fields(PreferencesIn, int) == ["week_start_day"]
     assert _numeric_fields(MealCreate, int) == []
+    assert _numeric_fields(IngredientIn, float) == ["grams"]
+    assert _numeric_fields(IngredientIn, int) == ["food_id"]
+    assert _numeric_fields(RecipeCreate, float) == ["servings"]
 
 
 @pytest.mark.parametrize("model", NUMERIC_REQUEST_MODELS)
@@ -470,3 +528,14 @@ def test_json_safe_normalises_everything_that_is_not_json():
     # Anything exotic degrades to a repr instead of escaping.
     assert _json_safe(ValueError("x")) == "ValueError('x')"
     strict_json(json.dumps(_json_safe({"v": float("nan")})))
+
+
+def test_text_and_numeric_guards_raise_directly():
+    """The shared helpers are also part of the module's contract for direct
+    callers; exercise the raise arms that pydantic normally short-circuits."""
+    with pytest.raises(ValueError):
+        models._check_no_nul("a\x00b")
+    with pytest.raises(ValueError):
+        models._check_finite(float("nan"))
+    with pytest.raises(ValueError):
+        models._check_non_negative(-1)

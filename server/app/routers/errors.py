@@ -1,7 +1,7 @@
-"""Translation from users-domain errors to the HTTP error envelope.
+"""Translation from domain errors to the HTTP error envelope.
 
-Business modules raise UserError subclasses (they know nothing about HTTP);
-this is the single mapping onto status codes and the standard
+Business modules raise their own error subclasses (they know nothing about
+HTTP); this is the single mapping onto status codes and the standard
 `{"error": {"code", "message", "details"}}` body. Messages are hand-written
 and safe: a raw psycopg error (SQL, constraint DDL, server details) must
 never reach a client — unique violations arrive here pre-translated to
@@ -10,7 +10,7 @@ DuplicateField by users.create_user.
 
 from fastapi import HTTPException
 
-from .. import users
+from .. import recipes, users
 
 
 def error_envelope(code: str, message: str, details: dict | None = None) -> dict:
@@ -48,5 +48,39 @@ def translate_user_error(exc: users.UserError) -> HTTPException:
         return HTTPException(400, error_envelope("invalid_operation", str(exc)))
     if isinstance(exc, users.InvalidUserState):
         return HTTPException(409, error_envelope("invalid_state", str(exc)))
+    # Unknown domain error: generic 500 envelope, no internals.
+    return HTTPException(500, error_envelope("internal_error", "Internal server error"))
+
+
+def translate_recipe_error(exc: recipes.RecipeError) -> HTTPException:
+    """Recipe-domain errors → HTTP. Nothing here echoes SQL or internals.
+
+    * unknown food id: 422 `invalid_food` (a referenced entity does not exist;
+      details lists the offending ids)
+    * private-recipe quota hit: 409 `quota_exceeded` (details carries the limit)
+    * anything else from the domain validator: 422 `validation_error`
+    """
+    if isinstance(exc, recipes.QuotaExceeded):
+        return HTTPException(
+            409,
+            error_envelope(
+                "quota_exceeded",
+                "Private recipe limit reached",
+                {"limit": exc.limit},
+            ),
+        )
+    if isinstance(exc, recipes.UnknownFood):
+        return HTTPException(
+            422,
+            error_envelope(
+                "invalid_food",
+                "Recipe references a food that does not exist",
+                {"food_ids": exc.food_ids},
+            ),
+        )
+    if isinstance(exc, recipes.InvalidRecipe):
+        return HTTPException(
+            422, error_envelope("validation_error", str(exc), {"field": exc.field})
+        )
     # Unknown domain error: generic 500 envelope, no internals.
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))

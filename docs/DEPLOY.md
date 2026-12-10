@@ -5,18 +5,20 @@ the Diet Tracker server against PostgreSQL 17. Two supported topologies, one
 code path: the server only ever reads `DATABASE_URL` / `DB_SCHEMA` and migrates
 itself to head at startup.
 
-> **Phase status (B3).** Multi-user auth, per-request tenant isolation, the
+> **Phase status (B4).** Multi-user auth, per-request tenant isolation, the
 > accounts-only admin surface (`/api/v1/admin/*`), the `admin_audit_log`, a
-> self-service password change, flag-gated self-registration, and the
-> server-owned user settings (`GET/PUT /api/v1/me/settings` — goals +
-> validated preferences; the Flutter client syncs them and caches them for
-> offline use) are **implemented**. Recipes +
-> private-recipe quota (B4, `max_private_recipes` is settable but not yet
-> enforced), the admin *panel* (B5 — the JSON API exists, no UI), and the food
-> translation pipeline (B6) are **upcoming**. Self-registration is scaffolded
-> but **disabled by default** (`REGISTRATION_ENABLED=false`) and its captcha /
-> email-confirmation steps are stubs — see [REGISTRATION.md](REGISTRATION.md).
-> Nothing below documents unimplemented behaviour.
+> self-service password change, flag-gated self-registration, the server-owned
+> user settings (`GET/PUT /api/v1/me/settings` — goals + validated preferences;
+> the Flutter client syncs them and caches them for offline use), and the
+> **recipes** domain (`GET/POST/PUT/DELETE /api/v1/recipes`, the
+> `/admin/recipes` global library, the enforced private-recipe quota, and
+> `POST /api/v1/recipes/{id}/log` to snapshot a recipe into the diary) are
+> **implemented**. The Flutter recipe UI (B5 — the JSON API exists, no UI), the
+> admin *panel* (also B5), and the food translation pipeline (B6) are
+> **upcoming**. Self-registration is scaffolded but **disabled by default**
+> (`REGISTRATION_ENABLED=false`) and its captcha / email-confirmation steps are
+> stubs — see [REGISTRATION.md](REGISTRATION.md). Nothing below documents
+> unimplemented behaviour.
 
 ---
 

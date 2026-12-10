@@ -34,7 +34,10 @@ from app.db import (
 
 EPHEMERAL_DB = f"dietapp_mig_probe_{os.getpid()}"
 EPHEMERAL_SCHEMA = "probe_schema"
-APP_TABLES = ("users", "meals", "user_settings", "foods", "admin_audit_log")
+APP_TABLES = (
+    "users", "meals", "user_settings", "foods", "admin_audit_log",
+    "recipes", "recipe_ingredients",
+)
 
 
 @pytest.fixture
@@ -177,6 +180,61 @@ def test_admin_audit_log_table_shape(client):
     assert cols["created_at"]["data_type"] == "timestamp with time zone"
 
 
+def _columns(table: str) -> dict:
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT column_name, is_nullable, data_type FROM information_schema.columns"
+            " WHERE table_schema = %s AND table_name = %s",
+            (DB_SCHEMA, table),
+        ).fetchall()
+    return {r["column_name"]: r for r in rows}
+
+
+def _constraints(table: str) -> dict:
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT c.conname, c.contype, c.confdeltype"
+            " FROM pg_constraint c"
+            " JOIN pg_class t ON t.oid = c.conrelid"
+            " JOIN pg_namespace n ON n.oid = t.relnamespace"
+            " WHERE n.nspname = %s AND t.relname = %s",
+            (DB_SCHEMA, table),
+        ).fetchall()
+    return {r["conname"]: r for r in rows}
+
+
+def test_recipes_table_shape(client):
+    cols = _columns("recipes")
+    assert set(cols) == {
+        "id", "owner_id", "name", "description", "servings",
+        "created_by", "created_at", "updated_at",
+    }
+    # NULL owner_id = the global/shared library; non-NULL = a private recipe.
+    assert cols["owner_id"]["is_nullable"] == "YES"
+    assert cols["name"]["is_nullable"] == "NO"
+    assert cols["servings"]["is_nullable"] == "NO"
+    assert cols["servings"]["data_type"] == "double precision"
+
+    constraints = _constraints("recipes")
+    # Deleting an owner removes their private recipes; deleting the creating
+    # admin keeps global-library history (created_by → NULL).
+    assert constraints["recipes_owner_id_fkey"]["confdeltype"] == "c"
+    assert constraints["recipes_created_by_fkey"]["confdeltype"] == "n"
+    assert "ck_recipes_servings_positive" in constraints
+
+
+def test_recipe_ingredients_table_shape(client):
+    cols = _columns("recipe_ingredients")
+    assert set(cols) == {"id", "recipe_id", "food_id", "grams", "position"}
+    for name in ("recipe_id", "food_id", "grams", "position"):
+        assert cols[name]["is_nullable"] == "NO"
+    assert cols["grams"]["data_type"] == "double precision"
+
+    constraints = _constraints("recipe_ingredients")
+    assert constraints["recipe_ingredients_recipe_id_fkey"]["confdeltype"] == "c"
+    assert "ck_recipe_ingredients_grams_positive" in constraints
+
+
 def test_meals_user_id_is_not_null(client):
     with pytest.raises(psycopg.errors.NotNullViolation), sync_conn() as conn:
         conn.execute(
@@ -280,6 +338,8 @@ def test_required_indexes_exist(client):
         "ix_admin_audit_log_actor",
         "ix_admin_audit_log_target",
         "ix_admin_audit_log_created",
+        "ix_recipes_owner",
+        "ix_recipe_ingredients_recipe",
     } <= names
 
 

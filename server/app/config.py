@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     # before this is ever turned on for a public deployment.
     registration_enabled: bool = False
 
+    # B4 private-recipe quota. A user's `users.max_private_recipes` overrides
+    # this when non-null; otherwise this instance-wide default applies. It is
+    # a storage quota, not a feature gate: 500 reusable personal templates is
+    # far beyond normal use while still bounding a single account.
+    max_private_recipes_default: int = 500
+
     # /docs, /redoc and /openapi.json. These are unauthenticated, and the
     # generated spec is a map of the whole API including the admin surface —
     # which is a deliberate trade (docs/DEPLOY.md §9): the paths are

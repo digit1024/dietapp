@@ -163,7 +163,8 @@ def sync_conn() -> psycopg.Connection:
 def reset_db() -> None:
     with sync_conn() as conn:
         conn.execute(
-            "TRUNCATE users, meals, foods, user_settings, admin_audit_log"
+            "TRUNCATE users, meals, foods, user_settings, admin_audit_log,"
+            " recipes, recipe_ingredients"
             " RESTART IDENTITY CASCADE"
         )
 

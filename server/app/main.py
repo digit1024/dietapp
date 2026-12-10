@@ -17,7 +17,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import SECURITY_HEADERS, RateLimitMiddleware, SecurityHeadersMiddleware
-from .routers import admin, auth, foods, meals
+from .routers import admin, auth, foods, meals, recipes
 from .routers import settings as settings_router
 
 log = logging.getLogger("dietapp.main")
@@ -146,6 +146,9 @@ def create_app() -> FastAPI:
     app.include_router(auth.registration_router, prefix="/api/v1", tags=["auth"])
     app.include_router(meals.router, prefix="/api/v1", tags=["meals"])
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])
+    # Recipes (reusable meal templates): own private + global library, with the
+    # private-recipe quota enforced on create (B4).
+    app.include_router(recipes.router, prefix="/api/v1", tags=["recipes"])
     # The user's own settings (goals + preferences). Deliberately on the /me
     # surface — there is no admin settings route and there must never be one
     # (docs/STACK.md §5); aliased import because `settings` is the local name

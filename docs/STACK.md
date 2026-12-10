@@ -30,7 +30,8 @@ dietapp/
 │   │   ├── foods.py         # pure business logic for the food-search domain (async)
 │   │   ├── users.py         # pure business logic for accounts/auth/admin/audit (async)
 │   │   ├── user_settings.py # pure business logic for goals/preferences (async, self-scoped)
-│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, settings.py, admin.py, errors.py
+│   │   ├── recipes.py       # pure business logic for reusable meal templates (async, private + global)
+│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, settings.py, recipes.py, admin.py, errors.py
 │   │   └── main.py          # create_app() factory, lifespan (migrate+pool), middleware, SPA
 │   ├── alembic/             # migrations: async env.py + hand-written SQL versions/
 │   ├── alembic.ini
@@ -67,21 +68,22 @@ Nothing new is added to them.
 ## 2. Server layering (strict)
 
 ```
-routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py  →  db.py
+routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py / recipes.py  →  db.py
     ↓   ↓                     ↓          ↓
 models.py deps.py         security.py  security.py
                ↓
            config.py
 ```
 
-`routers/errors.py` is a thin translation layer (users-domain error →
-the standard envelope); it is part of `routers/` and imports only `users`
-and `fastapi`.
+`routers/errors.py` is a thin translation layer (users/recipes-domain error →
+the standard envelope); it is part of `routers/` and imports only `users`,
+`recipes` and `fastapi`.
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `fastapi` | Contain SQL. Contain business rules. |
+| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `fastapi` | Contain SQL. Contain business rules. |
 | `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
+| `recipes.py` | `aggregate` (shared `iso`/pagination/SUM_CAP helpers only), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
 | `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. Select from `user_settings` (the admin-never-sees-user-data invariant). |
 | `user_settings.py` | `aggregate` (shared `iso` helper only), `psycopg` (JSONB adapter), stdlib | Import `fastapi`. Be imported by `users.py` or `routers/admin.py`. Address any row but the caller's own. |
 | `db.py` | `config`, `security` (startup seeding only), `psycopg`/`psycopg_pool`/`alembic`, stdlib | Contain business rules. |
@@ -250,6 +252,86 @@ body: {"goals": {…}, "preferences": {…}}   ← both sections optional
   lazily re-created (never a 500). The Flutter client keeps defaults only as
   an offline/first-frame fallback.
 
+### Recipes — reusable meal templates (B4)
+
+> **Recipes vs diary meals.** `meals` (the `/api/v1/meals` endpoints) is the
+> private per-user food diary. A **recipe** is a reusable *template*: a named
+> set of ingredients linked to the `foods` database whose macros are computed
+> and scale with the grams. Recipes are stored internally as `recipes` to avoid
+> colliding with the diary; the UI calls them "meals", "my meals" and "shared
+> meals". The Flutter recipe UI does not exist yet (B5) — only the API does.
+
+Two kinds share one table, distinguished by `recipes.owner_id`:
+
+- `owner_id` NOT NULL → a user's **private** recipe (created via `/recipes`).
+- `owner_id` NULL → a **global/shared** recipe maintained by an admin via
+  `/admin/recipes` and readable by every authenticated user.
+
+Macros are **computed, never stored**: for each ingredient
+`macro * grams / 100` (foods macros are per 100 g; NULL counts as 0), summed
+into an **unrounded raw total**. `totals = round(raw_total, 2)` and
+`per_serving = round(raw_total / servings, 2)` — note that `per_serving` is
+NOT `round(raw_total) / servings`; the two differ observably (raw 125.2215 / 4
+is 31.31, not 31.3) and that choice is pinned by a test. Calories are kcal;
+protein/carbs/fat are grams. Ingredient ordering is the request list order
+(`position`).
+
+```http
+GET /api/v1/recipes?scope=&q=      (bearer)  → page of visible recipes
+POST /api/v1/recipes               (bearer)  → 201 private recipe (quota enforced)
+GET /api/v1/recipes/{id}           (bearer)  → own private or global (else 404)
+PUT /api/v1/recipes/{id}           (bearer)  → own private only (else 404)
+DELETE /api/v1/recipes/{id}        (bearer)  → own private only (else 404) → 204
+POST /api/v1/recipes/{id}/log      (bearer)  → 201 diary meal snapshot (else 404)
+
+GET /api/v1/admin/recipes          (admin)   → global library only
+POST /api/v1/admin/recipes         (admin)   → 201 global recipe
+PUT /api/v1/admin/recipes/{id}     (admin)   → global only (private id → 404)
+DELETE /api/v1/admin/recipes/{id}  (admin)   → global only (private id → 404) → 204
+```
+
+- **List filters.** `GET /recipes` accepts optional `scope` ∈ {`all` (default),
+  `private`, `global`} and `q` (case- and accent-insensitive name substring via
+  the same `fold()` used by food search). `private` is the caller's own only,
+  `global` is the shared library only, `all` is own private + global. Neither
+  param can widen visibility past that set. Pagination/totals reflect the
+  filtered set. Recipe names are not trigram-indexed, so `q` is a sequential
+  scan — correct at current scale, deliberately not hidden.
+- **Wire shape** (bare object; list wraps `{"total","items","pagination"}`):
+  `{id, name, description, servings, is_global, ingredients:[{id, food_id,
+  food_description, grams, position, per_100g:{calories,protein,carbs,fat},
+  macros:{…}}], totals:{…}, per_serving:{…}, created_at, updated_at}`. Each
+  ingredient carries the food's `per_100g` macros and its own `macros`
+  contribution, so a client edit screen needs no per-ingredient `/foods/{id}`
+  call. The per-line contribution is computed from the unrounded food macros;
+  summing it matches `totals` up to per-line 2-dp rounding. The owner is never
+  exposed — a global recipe has none, and a private recipe is only ever visible
+  to its owner.
+- **Validation** (422): 1–100 ingredients; `food_id` must exist (`invalid_food`,
+  details list the unknown ids) and be a positive int; `grams` finite, > 0,
+  ≤ 100 000; `servings` finite, > 0, ≤ 1 000; `name` non-empty ≤ 200;
+  `description` ≤ 2 000; no text field may contain a NUL byte (Postgres `text`
+  cannot store one; it is rejected at the boundary, never a 500). `PUT` is
+  partial: omitted fields stay, sent `ingredients` replace the list,
+  `description` may be explicitly nulled.
+- **Log to diary.** `POST /recipes/{id}/log` with `{date, time, servings}`
+  (`date`/`time` validated like meal creation; `servings` finite, > 0, ≤ 1 000)
+  resolves the recipe under the same visibility rule (own private or global,
+  else **404**), then creates one diary meal for the caller via the normal
+  meal-create path: `meal_name = recipe.name`, `quantity = servings`,
+  `unit = "serving"`, and each macro = `per_serving × servings` (2 dp). The
+  response is the created meal, exactly the `POST /meals` shape.
+- **Quota** (private recipes only; global rows never count): the effective
+  limit is `users.max_private_recipes` when non-null, else
+  `MAX_PRIVATE_RECIPES_DEFAULT` (default 500). A create at/over the limit is a
+  **409 `quota_exceeded`** (`details.limit`). The count is check-then-insert, so
+  two concurrent creates can briefly exceed it; lowering a limit never deletes
+  existing recipes.
+- **Tenancy.** A foreign private recipe id is a **404, not 403**, byte-identical
+  to a missing id, on every method. Global recipes are readable by all but
+  mutable only by an admin through the admin surface; a non-owner `PUT`/`DELETE`
+  on a global recipe via `/recipes` is a 404.
+
 ### Naming
 
 - Wire JSON is **`snake_case`** (`meal_name`, `total_calories`, `created_at`).
@@ -350,22 +432,29 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
 - **`require_admin`** (403 for non-admins, role from the DB row) guards the
   accounts-only admin surface under `/api/v1/admin/*`: list/create users,
   approve, suspend (with reason), reactivate, change role, set the
-  `max_private_recipes` override, reset a password, and read the audit log.
+  `max_private_recipes` override, reset a password, read the audit log, and
+  maintain the **global/shared recipe library** (`/admin/recipes`).
 - **Admin never sees user data (hard invariant).** An admin may edit accounts,
-  ban, approve, and read the audit log — but must NEVER reach another user's
-  meals, meal contents, or settings. Enforced structurally: `users.py` selects
-  from `users`/`admin_audit_log` only (the single `meals` reference is a bare
+  ban, approve, read the audit log, and curate the shared recipe library — but
+  must NEVER reach another user's meals, meal contents, settings, or **private
+  recipes**. Enforced structurally: `users.py` selects from
+  `users`/`admin_audit_log` only (the single `meals` reference is a bare
   `COUNT(*)`, a non-content aggregate), admins hit the *same* per-user-scoped
-  `/meals` endpoints as everyone else (seeing only their own), and there is no
-  admin route addressing meal/setting/food content at all. The admin route
-  surface is pinned by an enumeration allowlist test
-  (`tests/test_tenancy.py`) so a careless future addition fails loudly.
+  `/meals` and `/recipes` endpoints as everyone else (seeing only their own),
+  the `/admin/recipes` handlers filter on `owner_id IS NULL` (a private id is a
+  404), and there is no admin route addressing meal/setting/food content or a
+  user's private recipe. The admin route surface is pinned by an enumeration
+  allowlist test (`tests/test_tenancy.py`) so a careless future addition fails
+  loudly.
 - **Audit log.** Every account-changing admin action writes one
   `admin_audit_log` row (actor id, action from a fixed vocabulary, target id,
-  timestamp, reason/detail) in the same transaction. The detail never contains
-  a password, hash, or token. CLI operations (`scripts/manage_users.py`) write
-  the same rows with a NULL actor. Readable by admins via
-  `GET /api/v1/admin/audit-log` — audit rows only, still no user data.
+  timestamp, reason/detail) in the same transaction. Every global-recipe
+  mutation writes one too (`recipe.create`/`recipe.update`/`recipe.delete`,
+  `target_user_id` NULL) with the recipe id/name in the detail. The detail
+  never contains a password, hash, or token. CLI operations
+  (`scripts/manage_users.py`) write the same rows with a NULL actor. Readable by
+  admins via `GET /api/v1/admin/audit-log` — audit rows only, still no user
+  data.
 - **Self-service password change:** `POST /api/v1/me/password`
   (`{current_password, new_password}`) verifies the old password, enforces the
   minimum length, re-hashes. Required in practice because admins create the
@@ -488,9 +577,16 @@ No ORM, no query builder. **Alembic** owns the schema.
   foreign id is indistinguishable from a missing one), `user_settings` (row
   created with the account; served since B3 exclusively through
   `/api/v1/me/settings` — goals + an allowlisted `preferences` JSONB, merge
-  semantics and bounds in §4), and
-  `users.max_private_recipes` (settable by admins; enforcement arrives in B4).
-  `admin_audit_log` records every account-changing admin action.
+  semantics and bounds in §4), `recipes` + `recipe_ingredients` (B4 reusable
+  meal templates: `recipes.owner_id` non-NULL is a user's private recipe, NULL
+  is the admin-managed global library; macros are computed from `foods`, never
+  stored; indexes on `recipes(owner_id)` and `recipe_ingredients(recipe_id)`),
+  and `users.max_private_recipes` (settable by admins; on create the effective
+  quota is this override when non-null, else `MAX_PRIVATE_RECIPES_DEFAULT`
+  (500) — a full quota is a 409 `quota_exceeded`, and lowering it never deletes
+  rows).
+  `admin_audit_log` records every account-changing admin action **and** every
+  global-recipe mutation (`recipe.create`/`update`/`delete`, target NULL).
   `foods.language` + `UNIQUE (fdc_id, language)` are still ahead of their
   endpoint (the B6 translation pipeline). Do not document or assume behaviour
   that does not exist yet.
