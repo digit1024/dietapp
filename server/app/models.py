@@ -198,10 +198,17 @@ class PatCreatedOut(PatOut):
 
 
 class PatListOut(BaseModel):
-    """`GET /api/v1/me/tokens`. Tokens are not paged — the per-user active cap
-    bounds the list — so there is no pagination block."""
+    """`GET /api/v1/me/tokens` — a page of the caller's tokens.
 
+    Revoked rows are retained for history, so the per-user *active* cap cannot
+    bound this list. It is paginated like every other collection: ``total``
+    counts every row the caller owns (revoked included) and ``pagination`` is
+    the standard offset block (default 50, max 100).
+    """
+
+    total: int
     items: list[PatOut]
+    pagination: dict
 
 
 class RegisterIn(BaseModel):

@@ -85,7 +85,7 @@ the standard envelope); it is part of `routers/` and imports only `users`,
 | `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
 | `recipes.py` | `aggregate` (shared `iso`/pagination/SUM_CAP helpers only), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
 | `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. Select from `user_settings` (the admin-never-sees-user-data invariant). |
-| `tokens.py` | `security`, `users` (per-request auth reload only), `aggregate` (shared `iso` helper only), stdlib | Import `fastapi`. Trust a token's own role/status (a PAT carries none). Select anything but `personal_access_tokens`/`users`. |
+| `tokens.py` | `security`, `users` (per-request auth reload only), `aggregate` (shared `iso`/pagination helpers only), stdlib | Import `fastapi`. Trust a token's own role/status (a PAT carries none). Select anything but `personal_access_tokens`/`users`. |
 | `user_settings.py` | `aggregate` (shared `iso` helper only), `psycopg` (JSONB adapter), stdlib | Import `fastapi`. Be imported by `users.py` or `routers/admin.py`. Address any row but the caller's own. |
 | `db.py` | `config`, `security` (startup seeding only), `psycopg`/`psycopg_pool`/`alembic`, stdlib | Contain business rules. |
 | `security.py` | stdlib, `jwt` | Import `fastapi` or `db`. |
@@ -256,7 +256,7 @@ body: {"goals": {…}, "preferences": {…}}   ← both sections optional
 ### Personal Access Tokens — the user's own credentials (B8a)
 
 ```http
-GET  /api/v1/me/tokens              (JWT or PAT) → {"items": [PatOut, …]}
+GET  /api/v1/me/tokens?page=1&limit=50  (JWT or PAT) → {"total": n, "items": [PatOut, …], "pagination": {…}}
 POST /api/v1/me/tokens              (JWT or PAT) → 201 PatCreatedOut (token shown ONCE)
 DELETE /api/v1/me/tokens/{id}       (JWT or PAT) → 204
 POST /api/v1/me/tokens/revoke-all   (JWT or PAT) → {"revoked": <n>}
@@ -269,7 +269,11 @@ POST /api/v1/me/tokens/revoke-all   (JWT or PAT) → {"revoked": <n>}
   expires_at, revoked_at, active}`. `token_prefix` is a display-only leading
   slice of the token; `scopes` is a JSON array (v1 always `["*"]`); `active`
   is derived from `revoked_at IS NULL`. The hash and plaintext never appear in
-  a list. The list is not paged — the active-token cap bounds it.
+  a list. Tokens are listed with **`total` + `pagination`** because revoked
+  rows are retained for history: the active-token cap bounds only *active*
+  rows, so it cannot bound the list. `page`/`limit` default to 1/50 (max 100)
+  and the list stays newest-first. Revoked tokens are **not** dropped — the UI
+  shows them with `active:false`.
 - **`POST /me/tokens`** body `{name, current_password}`. The current password
   is REQUIRED (re-auth) so a hijacked session cannot create a persistent
   credential; a wrong one is **403 `bad_current_password`** and creates
@@ -468,7 +472,9 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   admin's PAT inherits the owner's DB role (demotion strips admin power
   immediately). The token surface is user-only (`/api/v1/me/tokens`): an admin
   cannot see or manage another user's tokens, and there is no admin token
-  route. Usage:
+  route. Tokens are listed with `total` + `pagination` (default 50/max 100)
+  because revoked rows are retained — the active-token cap bounds only active
+  rows, not the history. Usage:
   `curl -H "Authorization: Bearer pat_..." https://host/api/v1/me`.
 - **Non-`active` accounts get no token and no requests.** `pending`/`suspended`
   fail login with a distinct `403` (`account_pending`/`account_suspended`); a

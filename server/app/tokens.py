@@ -33,7 +33,12 @@ import json
 from datetime import datetime
 
 from . import security, users
-from .aggregate import iso
+from .aggregate import clamp_pagination, iso, offset_pagination_meta
+
+# GET /me/tokens page size. Larger than the shared meal/food default (20)
+# because the list is metadata-only and a user rarely holds more than a
+# handful of credentials; still bounded by aggregate.MAX_LIMIT (100).
+DEFAULT_TOKEN_PAGE_LIMIT = 50
 
 
 class TokenError(Exception):
@@ -101,17 +106,39 @@ async def create_token(conn, user_id: int, name: str, max_per_user: int) -> tupl
     return row, full_token
 
 
-async def list_tokens(conn, user_id: int) -> list[dict]:
-    """The caller's own tokens, newest first. Never includes the hash or the
-    plaintext — ``token_dict`` is a whitelist."""
+async def list_tokens(
+    conn,
+    user_id: int,
+    page: int = 1,
+    limit: int = DEFAULT_TOKEN_PAGE_LIMIT,
+) -> dict:
+    """A page of the caller's own tokens, newest first.
+
+    Revoked rows are retained (the UI shows their history), so the active-token
+    cap cannot bound this list — it is paginated instead, and ``total`` counts
+    every row the caller owns, revoked included. Never includes the hash or the
+    plaintext — ``token_dict`` is a whitelist.
+    """
+    page, limit = clamp_pagination(page, limit)
+
+    cur = await conn.execute(
+        "SELECT COUNT(*) AS c FROM personal_access_tokens WHERE user_id = %s",
+        (user_id,),
+    )
+    total = (await cur.fetchone())["c"]
     cur = await conn.execute(
         "SELECT id, name, token_prefix, scopes, created_at, last_used_at,"
         " expires_at, revoked_at"
-        " FROM personal_access_tokens WHERE user_id = %s ORDER BY id DESC",
-        (user_id,),
+        " FROM personal_access_tokens WHERE user_id = %s"
+        " ORDER BY id DESC LIMIT %s OFFSET %s",
+        (user_id, limit, (page - 1) * limit),
     )
     rows = await cur.fetchall()
-    return [token_dict(r) for r in rows]
+    return {
+        "total": total,
+        "items": [token_dict(r) for r in rows],
+        "pagination": offset_pagination_meta(page, limit, total),
+    }
 
 
 async def revoke_token(conn, user_id: int, token_id: int) -> bool:

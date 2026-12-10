@@ -40,11 +40,20 @@ def _token_not_found() -> HTTPException:
 
 @router.get("/me/tokens", response_model=PatListOut)
 async def list_my_tokens(
-    user: User = Depends(current_user), conn=Depends(db_conn)
+    page: int = 1,
+    limit: int = tokens.DEFAULT_TOKEN_PAGE_LIMIT,
+    user: User = Depends(current_user),
+    conn=Depends(db_conn),
 ):
-    """The caller's own tokens, newest first. Metadata only — never the hash or
-    the plaintext token (only the display prefix is exposed)."""
-    return {"items": await tokens.list_tokens(conn, user.id)}
+    """A page of the caller's own tokens, newest first.
+
+    Metadata only — never the hash or the plaintext token (only the display
+    prefix is exposed). Revoked rows are retained for history, so the active
+    token cap cannot bound this list; ``total`` counts every row the caller
+    owns (revoked included) and the page is clamped like every other
+    collection (default 50, max 100).
+    """
+    return await tokens.list_tokens(conn, user.id, page=page, limit=limit)
 
 
 @router.post("/me/tokens", status_code=201, response_model=PatCreatedOut)

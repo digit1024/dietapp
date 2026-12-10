@@ -211,7 +211,18 @@ def test_list_returns_only_callers_tokens_newest_first_without_secrets(client, a
 
     r = client.get(TOKENS, headers=alice)
     assert r.status_code == 200
-    items = r.json()["items"]
+    body = r.json()
+    assert set(body) == {"total", "items", "pagination"}
+    assert body["total"] == 2
+    assert body["pagination"] == {
+        "page": 1,
+        "limit": 50,
+        "total": 2,
+        "total_pages": 1,
+        "has_next": False,
+        "has_prev": False,
+    }
+    items = body["items"]
     assert [item["id"] for item in items] == [a2["id"], a1["id"]]  # newest first
     assert {item["id"] for item in items}.isdisjoint({b1["id"]})
 
@@ -237,6 +248,49 @@ def test_list_returns_only_callers_tokens_newest_first_without_secrets(client, a
     assert hashes
     assert all(h not in r.text for h in hashes)
     assert "token_hash" not in r.text
+
+
+def test_list_is_paginated_and_counts_revoked_rows(client, alice):
+    created = [mint(client, alice, ALICE_PASS, name=f"t{i}") for i in range(3)]
+    # Revoke the middle token: revoked rows are retained and must still show up
+    # (with active:false) and count toward total.
+    assert client.delete(f"{TOKENS}/{created[1]['id']}", headers=alice).status_code == 204
+
+    first = client.get(f"{TOKENS}?page=1&limit=2", headers=alice).json()
+    assert first["total"] == 3
+    assert [item["id"] for item in first["items"]] == [created[2]["id"], created[1]["id"]]
+    by_id = {item["id"]: item for item in first["items"]}
+    assert by_id[created[2]["id"]]["active"] is True
+    assert by_id[created[1]["id"]]["active"] is False
+    assert by_id[created[1]["id"]]["revoked_at"] is not None
+    assert first["pagination"] == {
+        "page": 1,
+        "limit": 2,
+        "total": 3,
+        "total_pages": 2,
+        "has_next": True,
+        "has_prev": False,
+    }
+
+    second = client.get(f"{TOKENS}?page=2&limit=2", headers=alice).json()
+    assert second["total"] == 3
+    assert [item["id"] for item in second["items"]] == [created[0]["id"]]
+    assert second["pagination"] == {
+        "page": 2,
+        "limit": 2,
+        "total": 3,
+        "total_pages": 2,
+        "has_next": False,
+        "has_prev": True,
+    }
+
+
+def test_list_page_and_limit_are_clamped(client, alice):
+    mint(client, alice, ALICE_PASS)
+    body = client.get(f"{TOKENS}?page=0&limit=999", headers=alice).json()
+    # clamp_pagination floors page at 1 and caps limit at MAX_LIMIT (100).
+    assert body["pagination"]["page"] == 1
+    assert body["pagination"]["limit"] == 100
 
 
 def test_list_requires_auth(client):
