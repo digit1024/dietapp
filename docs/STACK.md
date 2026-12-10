@@ -271,8 +271,8 @@ POST /api/v1/me/tokens/revoke-all   (JWT or PAT) → {"revoked": <n>}
   is derived from `revoked_at IS NULL AND (expires_at IS NULL OR
   expires_at > now())` — v1 never sets `expires_at`, so it tracks revocation
   in practice, but the expiry clause is forward-compatible. The hash and
-  plaintext never appear in
-  a list. Tokens are listed with **`total` + `pagination`** because revoked
+  plaintext never appear in a list. Tokens are listed with **`total` +
+  `pagination`** because revoked
   rows are retained for history: the active-token cap bounds only *active*
   rows, so it cannot bound the list. `page`/`limit` default to 1/50 (max 100)
   and the list stays newest-first. Revoked tokens are **not** dropped — the UI
