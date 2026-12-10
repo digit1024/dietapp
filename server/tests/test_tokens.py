@@ -477,6 +477,46 @@ def test_suspension_kills_a_live_pat_and_reactivation_restores_it(client, auth, 
     assert client.get("/api/v1/me", headers=h).status_code == 200
 
 
+def test_suspended_owner_does_not_advance_last_used_but_reactivation_does(
+    client, auth, alice
+):
+    """last_used_at tracks real USE. A suspended owner's PAT is rejected by the
+    shared status gate, so its requests must not bump the stamp; a success
+    after reactivation must."""
+    uid = user_id_of(sync_conn(), "alice")
+    created = mint(client, alice, ALICE_PASS)
+    h = pat_headers(created)
+
+    def last_used():
+        with sync_conn() as conn:
+            return conn.execute(
+                "SELECT last_used_at FROM personal_access_tokens WHERE id = %s",
+                (created["id"],),
+            ).fetchone()["last_used_at"]
+
+    assert client.get("/api/v1/me", headers=h).status_code == 200
+    assert last_used() is not None
+    # Age the stamp past the throttle so a successful use WOULD refresh it.
+    with sync_conn() as conn:
+        conn.execute(
+            "UPDATE personal_access_tokens SET last_used_at = now() - interval '1 hour'"
+            " WHERE id = %s",
+            (created["id"],),
+        )
+    stale = last_used()
+
+    assert client.post(
+        f"/api/v1/admin/users/{uid}/suspend", headers=auth, json={"reason": "probe"}
+    ).status_code == 200
+    dead = client.get("/api/v1/me", headers=h)
+    _assert_error(dead, 401, "account_suspended")
+    assert last_used() == stale  # the rejected request did not count as a use
+
+    assert client.post(f"/api/v1/admin/users/{uid}/reactivate", headers=auth).status_code == 200
+    assert client.get("/api/v1/me", headers=h).status_code == 200
+    assert last_used() > stale
+
+
 # ---------------------------------------------------------------------------
 # 7. Admin role comes from the DB row, never from the token
 # ---------------------------------------------------------------------------

@@ -479,7 +479,9 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   because revoked rows are retained — the active-token cap bounds only active
   rows, not the history. A listed token's `active` is `revoked_at IS NULL AND
   (expires_at IS NULL OR expires_at > now())` (v1 never sets `expires_at`;
-  the clause is forward-compatible). Usage:
+  the clause is forward-compatible), and `last_used_at` is refreshed only when
+  the owner is `active` (a rejected suspended/pending request is not a use).
+  Usage:
   `curl -H "Authorization: Bearer pat_..." https://host/api/v1/me`.
 - **Non-`active` accounts get no token and no requests.** `pending`/`suspended`
   fail login with a distinct `403` (`account_pending`/`account_suspended`); a

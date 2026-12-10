@@ -194,9 +194,13 @@ async def authenticate_pat(
     caller's current role/status is what authorises the request, never anything
     embedded in the token (it embeds nothing). A deleted owner yields None.
 
-    On success the ``last_used_at`` stamp is refreshed with one conditional
-    UPDATE, at most once per ``last_used_throttle_seconds`` per token, so a
-    burst of requests cannot turn every authenticated call into a write.
+    ``last_used_at`` is refreshed only when the owner is ACTIVE. The stamp used
+    to run before the shared status gate, so a suspended/pending owner's token
+    advanced it even though every request was rejected; a token is not "used"
+    by a request that never succeeds. The UPDATE is still one conditional
+    statement and throttled to at most once per ``last_used_throttle_seconds``
+    per token, so a burst of requests cannot turn every authenticated call into
+    a write.
     """
     if not security.is_pat(token):
         return None
@@ -221,10 +225,17 @@ async def authenticate_pat(
     if user is None:
         return None
 
-    await conn.execute(
-        "UPDATE personal_access_tokens SET last_used_at = now()"
-        " WHERE id = %s"
-        " AND (last_used_at IS NULL OR last_used_at < now() - make_interval(secs => %s))",
-        (matched["id"], last_used_throttle_seconds),
-    )
+    # Only an ACTIVE owner's request can succeed, so only that request counts
+    # as "use". ``deps.current_user`` enforces the status gate right after this
+    # returns, which is why the stamp must be gated here: otherwise a
+    # suspended/pending owner would keep advancing last_used_at on rejected
+    # requests.
+    if user.status == "active":
+        await conn.execute(
+            "UPDATE personal_access_tokens SET last_used_at = now()"
+            " WHERE id = %s"
+            " AND (last_used_at IS NULL"
+            " OR last_used_at < now() - make_interval(secs => %s))",
+            (matched["id"], last_used_throttle_seconds),
+        )
     return user
