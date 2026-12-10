@@ -11,6 +11,7 @@ import pytest
 from conftest import create_user, login_headers, sync_conn
 
 from app.config import get_settings
+from app.main import app
 
 REGISTER = {"username": "signup", "password": "signup-pass-1", "email": "signup@example.com"}
 
@@ -27,17 +28,44 @@ def _enable_registration(monkeypatch):
     )
 
 
-def test_registration_disabled_by_default_returns_404(client):
+def test_registration_disabled_is_indistinguishable_from_an_unknown_route(client):
     assert get_settings().registration_enabled is False
-    r = client.post("/api/v1/register", json=REGISTER)
-    # Indistinguishable from any unknown route: same 404 + generic envelope.
-    assert r.status_code == 404
-    assert r.json()["error"]["code"] == "not_found"
-    assert r.json()["error"]["message"] == "Not Found"
+    # A disabled feature must not be an existence oracle. Compare it against a
+    # path that was never registered: both status AND body must match, for the
+    # POST (the registration verb) and the GET (a method nobody serves), so a
+    # caller cannot tell /register from a typo either way.
+    for method in ("post", "get"):
+        kwargs = {"json": REGISTER} if method == "post" else {}
+        disabled = getattr(client, method)("/api/v1/register", **kwargs)
+        unknown = getattr(client, method)("/api/v1/definitely-not-a-route", **kwargs)
+        assert disabled.status_code == unknown.status_code, method
+        assert disabled.json() == unknown.json(), method
     with sync_conn() as conn:
         assert conn.execute(
             "SELECT 1 FROM users WHERE username = %s", (REGISTER["username"],)
         ).fetchone() is None
+
+
+def test_disabled_register_is_absent_from_the_openapi_schema(client):
+    # /openapi.json is unauthenticated on the default deployment, so a route
+    # listed there is publicly advertised. A DISABLED feature must not be.
+    assert "/api/v1/register" not in app.openapi()["paths"]
+    # And it stays absent from the served document.
+    assert "/api/v1/register" not in client.get("/openapi.json").json()["paths"]
+
+
+def test_enabled_register_is_advertised_again(monkeypatch):
+    # The flag is process config: FastAPI snapshots route inclusion when the
+    # app is built. A deployment started with REGISTRATION_ENABLED=true must
+    # advertise the route, so build a fresh app under that flag.
+    import app.main as main_module
+    import app.routers.auth as auth_router
+
+    enabled = get_settings().model_copy(update={"registration_enabled": True})
+    monkeypatch.setattr(auth_router, "get_settings", lambda: enabled)
+    monkeypatch.setattr(main_module, "get_settings", lambda: enabled)
+    fresh = main_module.create_app()
+    assert "/api/v1/register" in fresh.openapi()["paths"]
 
 
 def test_registration_enabled_creates_a_pending_user(client, monkeypatch):

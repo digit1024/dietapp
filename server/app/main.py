@@ -109,7 +109,17 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="Diet Tracker API", version=settings.version, lifespan=lifespan)
+    app = FastAPI(
+        title="Diet Tracker API",
+        version=settings.version,
+        lifespan=lifespan,
+        # DOCS_ENABLED=false removes the whole interactive surface. Setting
+        # openapi_url to None would disable /docs and /redoc on its own; all
+        # three are spelled out so the intent is obvious. Rationale: DEPLOY §9.
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
+        docs_url="/docs" if settings.docs_enabled else None,
+        redoc_url="/redoc" if settings.docs_enabled else None,
+    )
 
     # add_middleware() inserts at the front, so the last call is the outermost
     # layer. Resulting nesting, outside in: SecurityHeaders -> CacheHeaders ->
@@ -130,6 +140,10 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
+    # Self-registration is flag-gated at the ROUTING layer (auth._RegistrationRoute):
+    # while REGISTRATION_ENABLED is false the route does not exist, so it answers
+    # exactly like any unknown path and is absent from the schema below.
+    app.include_router(auth.registration_router, prefix="/api/v1", tags=["auth"])
     app.include_router(meals.router, prefix="/api/v1", tags=["meals"])
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])
     # The user's own settings (goals + preferences). Deliberately on the /me

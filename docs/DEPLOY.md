@@ -314,3 +314,38 @@ exists to prevent.
 | Exposed directly, `TRUST_PROXY_HEADERS=true` | **The bypass above.** Any client can defeat the per-IP and global rate limits. Never do this. |
 | `FORWARDED_ALLOW_IPS` wider than the actual proxy (e.g. a whole `/8`, or `*`) | Anyone able to reach the port from inside that range can spoof the header. Name the proxy precisely. |
 | Multiple proxy hops | List only the hop that connects directly to this container; uvicorn walks the `X-Forwarded-For` chain from the right, dropping one entry per trusted hop. |
+
+---
+
+## 9. API documentation and the published surface
+
+By default the server serves the interactive API surface — `/docs` (Swagger UI),
+`/redoc`, and the machine-readable `/openapi.json`. All three are
+**unauthenticated**; set `DOCS_ENABLED=false` in `.env` to remove them on a
+public deployment.
+
+This is a deliberate trade, and it is safe because the spec is a *map*, not a
+key:
+
+- **Every path still enforces auth.** The published admin surface
+  (`/api/v1/admin/*`) is accounts-only (list/create/approve/suspend/reactivate/
+  role/quota/password, audit-log read) and every one of those endpoints requires
+  a DB-verified admin token. There is no admin route that addresses another
+  user's meals, food, or settings — the spec advertises capability, never data.
+- **The paths are conventional anyway.** `/docs` and `/openapi.json` are the
+  FastAPI defaults; hiding them obscures nothing an attacker would not guess
+  from the `server/app/routers/` layout. They are not a secret.
+- **Publishing the spec is load-bearing for the tenancy tests.**
+  `tests/test_tenancy.py` pins the admin route allowlist by reading
+  `/openapi.json` from *outside* the app, so an accidental new admin route
+  fails a test rather than slipping through.
+
+A **disabled feature is never published**: while `REGISTRATION_ENABLED=false`,
+`/api/v1/register` is absent from the schema *and* indistinguishable from an
+unknown path (it does not exist in the router, so it answers a 404/405 exactly
+like a typo — no `not_found` tell). Turning registration on requires a restart,
+which rebuilds the schema with the route present.
+
+If your threat model still disfavours publishing an inventory of endpoints, set
+`DOCS_ENABLED=false`; nothing in the client or in CI depends on the live
+endpoints (the test suite reads the in-process `app.openapi()` directly).

@@ -77,6 +77,17 @@ class Settings(BaseSettings):
     # before this is ever turned on for a public deployment.
     registration_enabled: bool = False
 
+    # /docs, /redoc and /openapi.json. These are unauthenticated, and the
+    # generated spec is a map of the whole API including the admin surface —
+    # which is a deliberate trade (docs/DEPLOY.md §9): the paths are
+    # conventional and every one of them still needs a DB-verified admin token,
+    # while publishing the spec is what lets the admin-route allowlist test pin
+    # the surface from OUTSIDE the app. What must never be published is a
+    # DISABLED feature, so a flag-gated route is stripped from the schema while
+    # its flag is off regardless of this setting. Set false to remove the whole
+    # interactive surface on a public deployment.
+    docs_enabled: bool = True
+
     # Comma-separated list of allowed cross-origin hosts, e.g.
     # "http://localhost:5173". Empty (the default) allows no cross-origin
     # requests at all — the web client is served same-origin from static_dir.

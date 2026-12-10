@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.routing import APIRoute
+from starlette.routing import Match
 
 from .. import users
 from ..config import get_settings
@@ -15,6 +17,47 @@ from ..users import User
 from .errors import error_envelope, translate_user_error
 
 router = APIRouter()
+
+
+class _RegistrationRoute(APIRoute):
+    """A route that does not EXIST while REGISTRATION_ENABLED is false.
+
+    Refusing the request from inside the handler is not enough: the route would
+    still answer with its own status code and envelope, still be listed in
+    /openapi.json, and so stay trivially distinguishable from a path that was
+    never registered. Returning ``Match.NONE`` makes Starlette's router skip it
+    entirely, so a disabled /register is byte-for-byte whatever an unknown path
+    is in this deployment — which is 404 or 405 depending on the method and on
+    whether the SPA catch-all is mounted.
+
+    The flag is read per request rather than at import time, so flipping it (in
+    tests, or by a config reload) takes effect without rebuilding the app.
+    """
+
+    def matches(self, scope):
+        if not get_settings().registration_enabled:
+            return Match.NONE, {}
+        return super().matches(scope)
+
+    @property
+    def include_in_schema(self) -> bool:  # type: ignore[override]
+        # FastAPI reads this when create_app() includes the router (it snapshots
+        # the value into the route table and the generated schema). Deriving it
+        # from the same flag that gates matching keeps the published spec and
+        # the router consistent: a disabled /register is absent from both. The
+        # flag is per-process config, so a change means a restart anyway.
+        return get_settings().registration_enabled
+
+    @include_in_schema.setter
+    def include_in_schema(self, value: bool) -> None:
+        # APIRoute.__init__ assigns this; the constructor value is deliberately
+        # ignored in favour of the live flag above.
+        self._schema_include_hint = value
+
+
+# Its own router only because route_class applies to every route in a router,
+# and /login, /me and /me/password must obviously keep existing.
+registration_router = APIRouter(route_class=_RegistrationRoute)
 
 
 @router.post("/login", response_model=TokenOut)
@@ -87,22 +130,18 @@ async def change_password(
     return {"password_changed": True}
 
 
-@router.post("/register", status_code=201)
+@registration_router.post("/register", status_code=201)
 async def register(body: RegisterIn, conn=Depends(db_conn)):
-    """Flag-gated self-registration (docs/REGISTRATION.md).
+    """Create a `pending` account that cannot log in until an admin approves
+    it (docs/REGISTRATION.md).
 
-    DISABLED by default: while REGISTRATION_ENABLED is false the route
-    answers exactly like an unknown path (404, same envelope), so a disabled
-    feature is indistinguishable from a nonexistent one. When enabled it
-    creates a `pending` account that cannot log in until an admin approves
-    it. The captcha and email-confirmation extension points live in
-    users.verify_captcha / users.queue_email_confirmation.
+    This route only exists while `REGISTRATION_ENABLED` is true — see
+    `_RegistrationRoute`. The captcha and email-confirmation steps are still
+    extension points (`users.verify_captcha`,
+    `users.queue_email_confirmation`) and both must be implemented before the
+    flag is turned on for a public deployment.
     """
     settings = get_settings()
-    if not settings.registration_enabled:
-        raise HTTPException(
-            status_code=404, detail=error_envelope("not_found", "Not Found")
-        )
     try:
         row = await users.register(
             conn,
