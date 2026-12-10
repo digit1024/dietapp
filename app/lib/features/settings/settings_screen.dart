@@ -147,6 +147,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
                   ),
                 ),
+                ListTile(
+                  key: TestKeys.settingsTokens,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.key_outlined),
+                  title: const Text('API tokens'),
+                  subtitle: Text(
+                    'Create and revoke personal tokens for scripts and tools',
+                    style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/tokens'),
+                ),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(

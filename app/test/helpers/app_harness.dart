@@ -8,6 +8,7 @@ import 'package:dietapp/data/repositories/food_repository.dart';
 import 'package:dietapp/data/repositories/meal_repository.dart';
 import 'package:dietapp/data/repositories/recipes_repository.dart';
 import 'package:dietapp/data/repositories/settings_repository.dart';
+import 'package:dietapp/data/repositories/tokens_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/domain/models/user_preferences.dart';
@@ -98,6 +99,7 @@ Widget wrapWithProviders(
   AdminRepository? admin,
   AuthRepository? auth,
   SettingsRepository? settings,
+  TokensRepository? tokens,
   AuthState? authState,
   AuthStorageBase? authStorage,
   Goals? goals,
@@ -134,6 +136,7 @@ Widget wrapWithProviders(
     if (foods != null) foodRepositoryProvider.overrideWithValue(foods),
     if (recipes != null) recipesRepositoryProvider.overrideWithValue(recipes),
     if (admin != null) adminRepositoryProvider.overrideWithValue(admin),
+    if (tokens != null) tokensRepositoryProvider.overrideWithValue(tokens),
     if (auth != null) authRepositoryProvider.overrideWithValue(auth),
     settingsRepositoryProvider.overrideWithValue(
       settings ??
@@ -158,6 +161,7 @@ Future<void> pumpScreen(
   AdminRepository? admin,
   AuthRepository? auth,
   SettingsRepository? settings,
+  TokensRepository? tokens,
   AuthState? authState,
   AuthStorageBase? authStorage,
   Goals? goals,
@@ -195,6 +199,10 @@ Future<void> pumpScreen(
             StubScreen('stub:/recipes/${state.pathParameters['id']}'),
       ),
       GoRoute(
+        path: '/tokens',
+        builder: (_, _) => const StubScreen('stub:/tokens'),
+      ),
+      GoRoute(
         path: '/admin',
         builder: (_, _) => const StubScreen('stub:/admin'),
       ),
@@ -224,6 +232,7 @@ Future<void> pumpScreen(
       admin: admin,
       auth: auth,
       settings: settings,
+      tokens: tokens,
       authState: authState,
       authStorage: authStorage,
       goals: goals,

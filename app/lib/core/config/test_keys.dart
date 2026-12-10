@@ -130,6 +130,7 @@ abstract final class TestKeys {
   static const settingsUsername = Key('settings_username');
   static const settingsRole = Key('settings_role');
   static const settingsLogout = Key('settings_logout');
+  static const settingsTokens = Key('settings_tokens');
   static const goalsCalories = Key('goals_calories');
   static const goalsProtein = Key('goals_protein');
   static const goalsCarbs = Key('goals_carbs');
@@ -171,6 +172,28 @@ abstract final class TestKeys {
   static const adminRoleUser = Key('admin_role_user');
   static const adminRoleAdmin = Key('admin_role_admin');
   static const adminRoleSubmit = Key('admin_role_submit');
+
+  // API tokens (personal access tokens, B8b)
+  static const tokensScreen = Key('tokens_screen');
+  static const tokensAdd = Key('tokens_add');
+  static const tokensRefresh = Key('tokens_refresh');
+  static const tokensRevokeAll = Key('tokens_revoke_all');
+  static const tokensEmpty = Key('tokens_empty');
+  static const tokensPagePrev = Key('tokens_page_prev');
+  static const tokensPageNext = Key('tokens_page_next');
+  static const tokensCreateName = Key('tokens_create_name');
+  static const tokensCreatePassword = Key('tokens_create_password');
+  static const tokensCreateSubmit = Key('tokens_create_submit');
+  static const tokensCreateError = Key('tokens_create_error');
+  static const tokensShowOnce = Key('tokens_show_once');
+  static const tokensShowOnceToken = Key('tokens_show_once_token');
+  static const tokensCopy = Key('tokens_copy');
+  static const tokensRevokeConfirm = Key('tokens_revoke_confirm');
+  static const tokensRevokeAllConfirm = Key('tokens_revoke_all_confirm');
+
+  static Key tokenCard(int id) => Key('token_card_$id');
+  static Key tokenStatus(int id) => Key('token_status_$id');
+  static Key tokenRevoke(int id) => Key('token_revoke_$id');
 
   static Key adminUserMenu(int id) => Key('admin_user_menu_$id');
   static Key adminUserStatus(int id) => Key('admin_user_status_$id');

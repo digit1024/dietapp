@@ -285,4 +285,39 @@ void main() {
     expect(find.byKey(TestKeys.settingsAdmin), findsNothing);
     expect(find.text('Admin panel'), findsNothing);
   });
+
+  testWidgets('an admin sees their own API tokens tile and opens it', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+
+    expect(find.byKey(TestKeys.settingsTokens), findsOneWidget);
+    expect(find.text('API tokens'), findsOneWidget);
+
+    await tapFinder(tester, find.byKey(TestKeys.settingsTokens));
+    expect(find.text('stub:/tokens'), findsOneWidget);
+  });
+
+  testWidgets('a normal user also sees the API tokens tile', (tester) async {
+    await pumpScreen(
+      tester,
+      const SettingsScreen(),
+      auth: auth,
+      authState: const AuthState(
+        baseUrl: 'http://test.local',
+        token: 'jwt-token',
+        username: 'bob',
+        role: 'user',
+      ),
+      authStorage: storage,
+    );
+
+    // The token surface is the user's OWN credentials, so it is never
+    // admin-only.
+    expect(find.byKey(TestKeys.settingsTokens), findsOneWidget);
+    expect(find.text('API tokens'), findsOneWidget);
+
+    await tapFinder(tester, find.byKey(TestKeys.settingsTokens));
+    expect(find.text('stub:/tokens'), findsOneWidget);
+  });
 }

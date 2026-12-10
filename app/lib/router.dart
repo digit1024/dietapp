@@ -12,6 +12,7 @@ import 'features/recipes/recipes_screen.dart';
 import 'features/settings/goals_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
+import 'features/tokens/tokens_screen.dart';
 import 'features/trends/trends_screen.dart';
 import 'shell.dart';
 
@@ -45,6 +46,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/goals',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (_, _) => const GoalsScreen(),
+      ),
+      GoRoute(
+        path: '/tokens',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, _) => const TokensScreen(),
       ),
       GoRoute(
         path: '/admin',
