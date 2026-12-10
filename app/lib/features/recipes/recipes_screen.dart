@@ -126,7 +126,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
               ),
             ),
           ),
-          if (recipesAsync.hasValue)
+          if (recipesAsync.hasValue && !recipesAsync.hasError)
             // Keep the pager clear of the floating "New recipe" button, which
             // occupies the bottom-right corner.
             Padding(

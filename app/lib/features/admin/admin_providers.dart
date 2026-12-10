@@ -63,12 +63,12 @@ class SharedRecipeNotFound implements Exception {
       'Shared recipe #$id could not be found. Open it from the shared library.';
 }
 
-/// Outcome of an admin mutation: whether it is in flight and, on failure, the
-/// server's refusal verbatim (403 not-admin, 409 conflict, 422 validation).
+/// Outcome of an admin mutation: on failure, the server's refusal verbatim
+/// (403 not-admin, 409 conflict, 422 validation). Forms keep their own local
+/// in-flight state, so there is no shared `busy` flag to read here.
 class AdminActionState {
-  const AdminActionState({this.busy = false, this.error});
+  const AdminActionState({this.error});
 
-  final bool busy;
   final String? error;
 }
 
@@ -80,7 +80,6 @@ class AdminActions extends Notifier<AdminActionState> {
   AdminActionState build() => const AdminActionState();
 
   Future<AdminUser?> _userAction(Future<AdminUser> Function() run) async {
-    state = const AdminActionState(busy: true);
     try {
       final user = await run();
       ref.invalidate(adminUsersProvider);
@@ -133,7 +132,6 @@ class AdminActions extends Notifier<AdminActionState> {
       );
 
   Future<Recipe?> _recipeAction(Future<Recipe> Function() run) async {
-    state = const AdminActionState(busy: true);
     try {
       final recipe = await run();
       ref.invalidate(adminRecipesProvider);
@@ -155,7 +153,6 @@ class AdminActions extends Notifier<AdminActionState> {
   );
 
   Future<bool> deleteRecipe(int id) async {
-    state = const AdminActionState(busy: true);
     try {
       await ref.read(adminRepositoryProvider).deleteRecipe(id);
       ref.invalidate(adminRecipesProvider);

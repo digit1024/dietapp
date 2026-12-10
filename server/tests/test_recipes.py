@@ -14,6 +14,9 @@ Covers the behaviour the API promises:
   description.
 """
 
+import pathlib
+import re
+
 import pytest
 from conftest import (
     ADMIN_PASSWORD,
@@ -27,6 +30,7 @@ from conftest import (
     sync_conn,
 )
 
+from app import aggregate as agg
 from app import recipes as domain
 from app.routers import recipes as recipes_router
 
@@ -739,6 +743,23 @@ def test_recipe_bounds_are_pinned_equal_across_layers():
     assert models.MAX_RECIPE_INGREDIENTS == domain.MAX_INGREDIENTS
     assert models.INT32_MAX == domain.FOOD_ID_MAX
     assert models.MEAL_NUMERIC_MAX == domain.MEAL_NUMERIC_MAX
+
+    # The client's admin deep-link lookup pages the shared library with its own
+    # page-size constant; it must not exceed the server clamp or rows would be
+    # skipped between pages.
+    admin_providers = (
+        pathlib.Path(__file__).resolve().parents[2]
+        / "app"
+        / "lib"
+        / "features"
+        / "admin"
+        / "admin_providers.dart"
+    ).read_text()
+    match = re.search(
+        r"const _adminRecipeLookupPageSize = (\d+);", admin_providers
+    )
+    assert match, "admin recipe lookup page-size constant not found"
+    assert int(match.group(1)) == agg.MAX_LIMIT
 
 
 def test_recipe_audit_vocabulary_is_pinned():

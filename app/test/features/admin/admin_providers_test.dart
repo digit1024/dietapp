@@ -142,6 +142,56 @@ void main() {
   });
 
   test(
+    'adminRecipeByIdProvider pages past the first page to find a recipe',
+    () async {
+      final repository = FakeAdminRepository(
+        recipes: [
+          for (var i = 1; i <= 150; i++)
+            sampleGlobalRecipe(id: i, name: 'Recipe $i'),
+        ],
+      );
+      final container = buildContainer(repository);
+      final sub = container.listen(
+        adminRecipeByIdProvider(120),
+        (_, _) {},
+        onError: (_, _) {},
+      );
+      addTearDown(sub.close);
+
+      final recipe = await container.read(adminRecipeByIdProvider(120).future);
+
+      expect(recipe.id, 120);
+      expect(repository.lastRecipesPage, 2);
+      expect(repository.lastRecipesLimit, 100);
+      expect(repository.listRecipesCalls, 2);
+    },
+  );
+
+  test(
+    'adminRecipeByIdProvider reports a not-found for an absent id',
+    () async {
+      final repository = FakeAdminRepository(
+        recipes: [
+          for (var i = 1; i <= 150; i++)
+            sampleGlobalRecipe(id: i, name: 'Recipe $i'),
+        ],
+      );
+      final container = buildContainer(repository);
+      Object? error;
+      final sub = container.listen(adminRecipeByIdProvider(9999), (_, next) {
+        if (next.hasError) error = next.error;
+      }, fireImmediately: true);
+      addTearDown(sub.close);
+
+      // Let the provider's async paging loop run to its terminal error.
+      await pumpEventQueue();
+
+      expect(repository.listRecipesCalls, 2);
+      expect(error, isA<SharedRecipeNotFound>());
+    },
+  );
+
+  test(
     'global recipe CRUD calls the repository and invalidates the list',
     () async {
       final repository = FakeAdminRepository(recipes: [sampleGlobalRecipe()]);

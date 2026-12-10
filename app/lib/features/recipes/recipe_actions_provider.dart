@@ -14,13 +14,13 @@ final recipeDetailProvider = FutureProvider.autoDispose.family<Recipe, int>(
   (ref, id) => ref.watch(recipesRepositoryProvider).get(id),
 );
 
-/// Outcome of a recipe mutation: whether it is in flight and, on failure, the
-/// message to show. The server's refusal is surfaced verbatim (or, for a quota
-/// hit, as a friendlier line) rather than being swallowed.
+/// Outcome of a recipe mutation: on failure, the message to show. The server's
+/// refusal is surfaced verbatim (or, for a quota hit, as a friendlier line)
+/// rather than being swallowed. Forms keep their own local in-flight state, so
+/// there is no shared `busy` flag to read here.
 class RecipeActionState {
-  const RecipeActionState({this.busy = false, this.error});
+  const RecipeActionState({this.error});
 
-  final bool busy;
   final String? error;
 }
 
@@ -46,7 +46,6 @@ class RecipeActions extends Notifier<RecipeActionState> {
   }
 
   Future<Recipe?> create(Recipe recipe) async {
-    state = const RecipeActionState(busy: true);
     try {
       final saved = await ref.read(recipesRepositoryProvider).create(recipe);
       ref.invalidate(recipesListProvider);
@@ -60,7 +59,6 @@ class RecipeActions extends Notifier<RecipeActionState> {
   }
 
   Future<Recipe?> update(int id, Recipe recipe) async {
-    state = const RecipeActionState(busy: true);
     try {
       final saved = await ref
           .read(recipesRepositoryProvider)
@@ -76,7 +74,6 @@ class RecipeActions extends Notifier<RecipeActionState> {
   }
 
   Future<bool> delete(int id) async {
-    state = const RecipeActionState(busy: true);
     try {
       await ref.read(recipesRepositoryProvider).delete(id);
       ref.invalidate(recipesListProvider);
@@ -98,7 +95,6 @@ class RecipeActions extends Notifier<RecipeActionState> {
     required String time,
     required double servings,
   }) async {
-    state = const RecipeActionState(busy: true);
     try {
       final meal = await ref
           .read(recipesRepositoryProvider)

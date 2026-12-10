@@ -1,9 +1,12 @@
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/domain/models/daily_summary.dart';
 import 'package:dietapp/domain/models/food.dart';
+import 'package:dietapp/domain/models/recipe.dart';
 import 'package:dietapp/features/recipes/recipe_editor_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/admin_fakes.dart';
@@ -111,6 +114,48 @@ void main() {
 
     expect(admin.updatedRecipeId, 5);
     expect(admin.createdRecipe, isNull);
+  });
+
+  Future<void> pumpAppAtDeepLink(
+    WidgetTester tester, {
+    required int id,
+    Recipe? extra,
+  }) async {
+    final meals = MockMealRepository();
+    when(() => meals.getDailySummary(any()))
+        .thenAnswer((_) async => DailySummary.fromJson({'date': '2026-12-09'}));
+    await pumpApp(tester, meals: meals, admin: admin);
+    GoRouter.of(tester.element(find.byType(Scaffold).first))
+        .go('/admin/recipes/$id', extra: extra);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the real router resolves /admin/recipes/:id with no extra', (
+    tester,
+  ) async {
+    admin.recipes = [sampleGlobalRecipe(id: 5, name: 'Stew five')];
+
+    await pumpAppAtDeepLink(tester, id: 5);
+
+    expect(fieldValue(tester, TestKeys.recipeName), 'Stew five');
+    expect(find.text('Edit shared recipe'), findsOneWidget);
+    expect(find.text('New shared recipe'), findsNothing);
+  });
+
+  testWidgets('the real router rejects a stale extra with a mismatched id', (
+    tester,
+  ) async {
+    admin.recipes = [sampleGlobalRecipe(id: 5, name: 'Stew five')];
+
+    await pumpAppAtDeepLink(
+      tester,
+      id: 5,
+      extra: sampleGlobalRecipe(id: 9, name: 'Wrong recipe'),
+    );
+
+    // The path id wins; the stale extra is not rendered.
+    expect(fieldValue(tester, TestKeys.recipeName), 'Stew five');
+    expect(find.text('Wrong recipe'), findsNothing);
   });
 
   testWidgets('an unknown shared-recipe id shows an error, never create', (

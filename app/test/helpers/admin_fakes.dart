@@ -63,6 +63,8 @@ class FakeAdminRepository implements AdminRepository {
   int lastUsersPage = 0;
   int listAuditCalls = 0;
   int listRecipesCalls = 0;
+  int lastRecipesPage = 0;
+  int lastRecipesLimit = 0;
 
   Object? listUsersError;
   Object? listAuditError;
@@ -171,8 +173,17 @@ class FakeAdminRepository implements AdminRepository {
   @override
   Future<AdminRecipePage> listRecipes({int page = 1, int limit = 20}) async {
     listRecipesCalls++;
+    lastRecipesPage = page;
+    lastRecipesLimit = limit;
     if (listRecipesError != null) throw listRecipesError!;
-    return (total: recipes.length, items: recipes);
+    // Mirror the server's offset pagination so the deep-link lookup's paging
+    // loop is actually exercised (not handed the whole library every call).
+    final start = (page - 1) * limit;
+    final end = start + limit > recipes.length ? recipes.length : start + limit;
+    final items = start >= recipes.length
+        ? <Recipe>[]
+        : recipes.sublist(start, end);
+    return (total: recipes.length, items: items);
   }
 
   @override

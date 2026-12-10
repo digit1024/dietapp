@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/data/repositories/recipes_repository.dart';
+import 'package:dietapp/features/recipes/recipes_provider.dart';
 import 'package:dietapp/features/recipes/recipes_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/app_harness.dart';
@@ -121,6 +123,30 @@ void main() {
     recipes.listError = null;
     await tapFinder(tester, find.text('Retry'));
     expect(find.byKey(TestKeys.recipeCard(1)), findsOneWidget);
+  });
+
+  testWidgets('a failed refresh hides the pager beneath the error view', (
+    tester,
+  ) async {
+    final recipes = FakeRecipesRepository(
+      privateRecipes: [
+        for (var i = 1; i <= 25; i++) sampleRecipe(id: i, name: 'Recipe $i'),
+      ],
+    );
+    await pumpRecipes(tester, recipes);
+    expect(find.byKey(TestKeys.recipesPageNext), findsOneWidget);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(RecipesScreen)),
+    );
+    recipes.listError = ApiException('Network down');
+    container.invalidate(
+      recipesListProvider((scope: 'private', query: '', page: 1)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cannot load recipes'), findsOneWidget);
+    expect(find.byKey(TestKeys.recipesPageNext), findsNothing);
   });
 
   testWidgets('tapping a card opens that recipe', (tester) async {
