@@ -93,7 +93,8 @@ separate front-end host and the API is same-origin.
 ### Accounts and operations (implemented)
 - Username/password login → JWT (`Authorization: Bearer …`)
 - Account roles (`user`/`admin`), statuses (`pending`/`active`/`suspended`)
-- Admin account management over `/api/v1/admin/*`, plus the
+- Admin account management over `/api/v1/admin/*` (and the in-app
+  Administration panel), plus the
   [`scripts/manage_users.py`](scripts/manage_users.py) CLI
 - Every account change is written to `admin_audit_log`
 - Health probe at `GET /healthz`; interactive OpenAPI docs at `/docs`
@@ -102,17 +103,27 @@ separate front-end host and the API is same-origin.
 ### Recipes (implemented)
 - Reusable meal templates built from the food database, with computed macros
 - Private recipes per user plus a shared/global library maintained by admins
-- `GET /api/v1/recipes` with `scope` (`all`/`private`/`global`) and name search
-  (`q`); per-ingredient macros in the response
+- **Recipes** tab with **My** / **Shared** segments, a debounced name search,
+  offset pagination (every recipe is reachable), an editor with live macro
+  preview, and log-to-diary
+- `GET /api/v1/recipes` with `scope` (`all`/`private`/`global`), name search
+  (`q`) and `page`/`limit`; per-ingredient macros in the response
 - Per-user private-recipe quota (`users.max_private_recipes` override, else the
   server default), enforced on create with a `409 quota_exceeded`
 - Log a recipe into the diary as a meal snapshot
   (`POST /api/v1/recipes/{id}/log`)
-- The **Flutter recipe UI is still upcoming (B5)** — only the API exists today
 
-### Upcoming (not yet built — do not rely on these)
-- **Admin panel UI** (B5): the accounts/admin JSON API exists; there is no UI yet
+### Administration (implemented)
+- Role-gated **Administration** panel: account management (create, approve,
+  suspend/reactivate, role, quota, password reset), curating the shared recipe
+  library, and the audit log
+- Admin-only access is enforced by the server on every `/api/v1/admin/*` call;
+  the panel never shows another user's diary, settings or private recipes
+
+### Still pending (do not rely on these yet)
 - **Food translation pipeline** (B6)
+- **Legacy-tree removal** (B7): `backend/` and `frontend/` are still present
+  but receive no new features
 - **Self-registration**: scaffolded but **disabled by default**
   (`REGISTRATION_ENABLED=false`). While off, `/api/v1/register` answers exactly
   like an unknown route. Its captcha/email-confirmation steps are still stubs —
@@ -187,10 +198,11 @@ The native default is `http://10.0.2.2:8000`; override with
 - **Isolation:** every meal and settings query is scoped to the authenticated
   user. Cross-tenant access returns **404, never 403**, so a foreign id is
   indistinguishable from a missing one.
-- **Admin surface is accounts-only.** Admins may create, approve, suspend,
-  reactivate, re-role, reset passwords, and read the audit log. There is **no**
-  route — admin included — that addresses another user’s meals, meal contents,
-  or settings. This is pinned by an allowlist test.
+- **Admin surface is accounts and the shared library.** Admins may create,
+  approve, suspend, reactivate, re-role, reset passwords, read the audit log,
+  and curate the shared recipe library. There is **no** route — admin included —
+  that addresses another user’s meals, meal contents, settings, or private
+  recipes. This is pinned by an allowlist test.
 - **Accounts are created by an admin** (API or CLI); public self-registration is
   disabled by default (see Upcoming above).
 - **Settings** (`GET/PUT /api/v1/me/settings`) are own-surface only, with
@@ -217,7 +229,10 @@ Base: `http://localhost:8000/api/v1` · Interactive docs: `/docs`
 | GET | `/meals/summary/weekly?end=YYYY-MM-DD&days=7` | Yes |
 | GET | `/foods/search?q=` | Yes |
 | GET | `/foods/{id}` | Yes |
-| — | `/admin/*` (accounts only) | Admin |
+| GET/POST | `/recipes` | Yes |
+| GET/PUT/DELETE | `/recipes/{id}` | Yes |
+| POST | `/recipes/{id}/log` | Yes |
+| — | `/admin/*` (accounts, shared recipes, audit) | Admin |
 
 Success responses are bare domain objects; failures use one envelope,
 `{"error": {"code", "message", "details"}}`.

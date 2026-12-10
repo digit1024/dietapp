@@ -259,7 +259,10 @@ body: {"goals": {…}, "preferences": {…}}   ← both sections optional
 > set of ingredients linked to the `foods` database whose macros are computed
 > and scale with the grams. Recipes are stored internally as `recipes` to avoid
 > colliding with the diary; the UI calls them "meals", "my meals" and "shared
-> meals". The Flutter recipe UI does not exist yet (B5) — only the API does.
+> meals". The Flutter client ships the **Recipes** tab (My / Shared segments,
+> debounced name search, offset pagination, editor and log-to-diary) and an
+> admin panel for curating the shared library. Food i18n (B6) and legacy-tree
+> removal (B7) are still pending.
 
 Two kinds share one table, distinguished by `recipes.owner_id`:
 
@@ -433,7 +436,11 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   accounts-only admin surface under `/api/v1/admin/*`: list/create users,
   approve, suspend (with reason), reactivate, change role, set the
   `max_private_recipes` override, reset a password, read the audit log, and
-  maintain the **global/shared recipe library** (`/admin/recipes`).
+  maintain the **global/shared recipe library** (`/admin/recipes`). The Flutter
+  client renders this as a role-gated **Administration** screen with three
+  tabs — accounts, shared recipes and the audit log. It has no view of any
+  user's diary, settings or private recipes, and it hides the two
+  server-rejected self-operations (suspend/change role) on the admin's own row.
 - **Admin never sees user data (hard invariant).** An admin may edit accounts,
   ban, approve, read the audit log, and curate the shared recipe library — but
   must NEVER reach another user's meals, meal contents, settings, or **private
