@@ -6,6 +6,7 @@ import '../../core/config/test_keys.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../theme.dart';
 import 'widgets/admin_audit_tab.dart';
+import 'widgets/admin_error_view.dart';
 import 'widgets/admin_recipes_tab.dart';
 import 'widgets/admin_users_tab.dart';
 
@@ -31,6 +32,20 @@ class AdminScreen extends ConsumerWidget {
         appBar: AppBar(title: const Text('Administration')),
         body: const Center(
           child: CircularProgressIndicator(key: TestKeys.loading),
+        ),
+      );
+    }
+    // A transient `/me` failure is NOT "this account is not an admin". Show a
+    // load error with a Retry, and only fall through to the access gate when
+    // the account really loaded and its role is not admin.
+    if (accountAsync.hasError && account == null) {
+      return Scaffold(
+        key: TestKeys.adminScreen,
+        appBar: AppBar(title: const Text('Administration')),
+        body: AdminErrorView(
+          error: accountAsync.error!,
+          title: 'Cannot load your account',
+          onRetry: () => ref.invalidate(currentAccountProvider),
         ),
       );
     }

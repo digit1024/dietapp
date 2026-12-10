@@ -74,6 +74,42 @@ void main() {
     expect(find.byKey(TestKeys.adminUsersTab), findsOneWidget);
   });
 
+  testWidgets('a transient /me failure shows Retry, not access denied', (
+    tester,
+  ) async {
+    final admin = FakeAdminRepository();
+    final auth = MockAuthRepository();
+    when(() => auth.me()).thenThrow(
+      ApiException('Server error', code: 'internal_error', statusCode: 500),
+    );
+
+    await pumpScreen(
+      tester,
+      const AdminScreen(),
+      admin: admin,
+      auth: auth,
+      authState: const AuthState(
+        baseUrl: 'http://test.local',
+        token: harnessToken,
+      ),
+    );
+
+    // A 5xx while loading the account is not proof the account is not admin.
+    expect(find.byKey(TestKeys.adminAccessDenied), findsNothing);
+    expect(find.text('Administrator access required'), findsNothing);
+    expect(find.text('Cannot load your account'), findsOneWidget);
+    expect(find.text('Server error'), findsOneWidget);
+
+    // Retry refetches /me and, once it succeeds, opens the panel.
+    when(() => auth.me()).thenAnswer(
+      (_) async => const UserAccount(username: 'admin', role: 'admin'),
+    );
+    await tapFinder(tester, find.text('Retry'));
+
+    expect(find.byKey(TestKeys.adminAccessDenied), findsNothing);
+    expect(find.byKey(TestKeys.adminUsersTab), findsOneWidget);
+  });
+
   testWidgets('renders the users list with status, quota and meal count', (
     tester,
   ) async {

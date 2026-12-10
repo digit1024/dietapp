@@ -79,9 +79,12 @@ final authRepositoryProvider = Provider<AuthRepository>(
 
 /// The signed-in account. Served straight from the session when the login
 /// response already carried a username AND role; otherwise refetched from
-/// `GET /api/v1/me` (after a restart only the token was persisted). A failed
-/// fetch degrades to `null` — the 401 path has already signed the session out
-/// and surfaced the reason via `sessionNoticeProvider`.
+/// `GET /api/v1/me` (after a restart only the token was persisted).
+///
+/// A 401 has already signed the session out (and surfaced the reason via
+/// [sessionNoticeProvider]), so it degrades to `null`. Any other failure is a
+/// transient load error and is rethrown: callers such as the admin gate must
+/// show "failed to load + Retry", never a false "not an administrator".
 final currentAccountProvider = FutureProvider.autoDispose<UserAccount?>((
   ref,
 ) async {
@@ -92,8 +95,9 @@ final currentAccountProvider = FutureProvider.autoDispose<UserAccount?>((
   }
   try {
     return await ref.watch(authRepositoryProvider).me();
-  } on ApiException {
-    return null;
+  } on ApiException catch (e) {
+    if (e.isUnauthorized) return null;
+    rethrow;
   }
 });
 
