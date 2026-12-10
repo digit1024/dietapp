@@ -116,6 +116,89 @@ class AdminPasswordResetIn(BaseModel):
     password: str = Field(min_length=1)
 
 
+def _reject_set_nulls(model: BaseModel) -> None:
+    """Shared "omitted, never null" rule for the settings patch models.
+
+    On a merge-patch surface, "leave unchanged" MUST be expressed by omitting
+    the key: an explicit null would be indistinguishable from "unset the
+    value" and silently reset stored data.
+    """
+    for name in model.model_fields_set:
+        if getattr(model, name) is None:
+            raise ValueError(f"{name} may be omitted but must not be null")
+
+
+class GoalsIn(BaseModel):
+    """Goals patch for PUT /api/v1/me/settings.
+
+    Every field is optional; omitted goals stay unchanged (field-level merge,
+    see routers/settings.py). Bounds are storage sanity, not diet advice —
+    they exist so nonsense (negatives, 1e9) can never be stored, while every
+    legitimate human target passes:
+
+    * calories 500–10 000 kcal/day: below ~500 is starvation-level intake no
+      app should accept as a goal; 10 000 exceeds even elite strongman intake.
+    * protein/carbs/fat 0–1 000 g: 1 000 g of protein is ~4 000 kcal — an
+      intentional extreme, not a typo; the cap only stops absurd magnitudes.
+    * fiber 0–200 g and sugar 0–500 g: targets beyond these have no
+      physiological meaning (the FDA daily values are 28 g / 50 g).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    calorie_goal: Optional[float] = Field(default=None, ge=500, le=10000)
+    protein_goal: Optional[float] = Field(default=None, ge=0, le=1000)
+    carbs_goal: Optional[float] = Field(default=None, ge=0, le=1000)
+    fat_goal: Optional[float] = Field(default=None, ge=0, le=1000)
+    fiber_goal: Optional[float] = Field(default=None, ge=0, le=200)
+    sugar_goal: Optional[float] = Field(default=None, ge=0, le=500)
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self):
+        _reject_set_nulls(self)
+        return self
+
+
+class PreferencesIn(BaseModel):
+    """Preferences patch for PUT /api/v1/me/settings.
+
+    Shallow-merged into the stored JSONB (Postgres ``||``): sent keys replace,
+    unsent keys survive. The key allowlist (``extra="forbid"``) plus the value
+    enumerations make the JSONB column unreachable for arbitrary client data.
+    The vocabulary mirrors user_settings.PREFERENCE_ENUMS /
+    PREFERENCE_INT_RANGES and a test pins the two together; adding a
+    preference is a one-commit code change in both files, never a migration.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: Optional[Literal["en", "pl"]] = None
+    theme_mode: Optional[Literal["light", "dark", "system"]] = None
+    units: Optional[Literal["metric", "imperial"]] = None
+    # ISO-8601 weekday: 1 = Monday … 7 = Sunday (Python isoweekday() and
+    # Dart's DateTime.weekday agree).
+    week_start_day: Optional[int] = Field(default=None, ge=1, le=7)
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self):
+        _reject_set_nulls(self)
+        return self
+
+
+class SettingsUpdateIn(BaseModel):
+    """PUT /api/v1/me/settings body.
+
+    Both sections are optional and an omitted section is untouched — sending
+    only goals never wipes preferences, and vice versa. Unknown top-level
+    keys are rejected (422) rather than ignored.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    goals: Optional[GoalsIn] = None
+    preferences: Optional[PreferencesIn] = None
+
+
 class MealCreate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

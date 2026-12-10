@@ -275,12 +275,22 @@ def test_admin_audit_log_contains_no_user_data(client, tenants):
 
 
 def test_admin_cannot_reach_user_settings(client, tenants):
-    # There is no settings route at all yet (B3), and the admin surface has
-    # none either — /api/v1/settings and /admin/.../settings must both 404.
+    # B3: settings live ONLY under /api/v1/me/settings — no route addresses
+    # another user's row, and the admin surface has none either. Foreign
+    # shapes must 404, and the admin's own settings must never show alice's.
     assert client.get("/api/v1/settings", headers=tenants["admin"]).status_code == 404
     assert client.get(
         f"/api/v1/admin/users/{tenants['alice_id']}/settings", headers=tenants["admin"]
     ).status_code == 404
+
+    marked = client.put(
+        "/api/v1/me/settings", headers=tenants["alice"],
+        json={"goals": {"calorie_goal": 4321}},
+    )
+    assert marked.status_code == 200
+    admin_own = client.get("/api/v1/me/settings", headers=tenants["admin"])
+    assert admin_own.status_code == 200
+    assert "4321" not in admin_own.text
 
 
 # ---------------------------------------------------------------------------

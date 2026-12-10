@@ -16,6 +16,7 @@ from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import RateLimitMiddleware, SecurityHeadersMiddleware
 from .routers import admin, auth, foods, meals
+from .routers import settings as settings_router
 
 
 def _cache_control(path: str) -> str | None:
@@ -93,6 +94,11 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
     app.include_router(meals.router, prefix="/api/v1", tags=["meals"])
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])
+    # The user's own settings (goals + preferences). Deliberately on the /me
+    # surface — there is no admin settings route and there must never be one
+    # (docs/STACK.md §5); aliased import because `settings` is the local name
+    # of the app Settings instance in create_app().
+    app.include_router(settings_router.router, prefix="/api/v1", tags=["settings"])
     # The admin surface is accounts-only by design — see routers/admin.py.
     app.include_router(admin.router, prefix="/api/v1", tags=["admin"])
 
