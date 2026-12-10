@@ -34,10 +34,13 @@ jobs:
           # the pinned server lock is requirements.lock, so scan a copy. The
           # lock is fully `==`-pinned, so every transitive version is audited —
           # the loose requirements.txt alone resolves to nothing statically.
+          #
+          # Scope to the shipping stack (server + Flutter app). The legacy
+          # backend/ (Node) and frontend/ (React) npm trees are excluded
+          # deliberately: they are dead code scheduled for removal (phase A5),
+          # and their stale transitive deps only generate noise.
           cp server/requirements.lock "$RUNNER_TEMP/requirements.txt"
           ./osv-scanner scan \
-            --lockfile=backend/package-lock.json \
-            --lockfile=frontend/package-lock.json \
             --lockfile=app/pubspec.lock \
             --lockfile="$RUNNER_TEMP/requirements.txt" \
             --format=sarif \
