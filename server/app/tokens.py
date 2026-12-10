@@ -174,11 +174,13 @@ async def revoke_all(conn, user_id: int) -> int:
     """Revoke every ACTIVE token belonging to the caller; returns the count."""
     cur = await conn.execute(
         "UPDATE personal_access_tokens SET revoked_at = now()"
-        " WHERE user_id = %s AND revoked_at IS NULL RETURNING id",
+        " WHERE user_id = %s AND revoked_at IS NULL",
         (user_id,),
     )
-    rows = await cur.fetchall()
-    return len(rows)
+    # rowcount is the number of rows the UPDATE actually touched (already-
+    # revoked rows are excluded by the WHERE), so there is no need to fetch
+    # every id just to count them.
+    return cur.rowcount
 
 
 async def authenticate_pat(
