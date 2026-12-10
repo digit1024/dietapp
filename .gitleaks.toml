@@ -27,7 +27,14 @@ paths = [
   # Agent plan documents: prose only, placeholders such as `<your-domain>`.
   # The .cursor plans path may only exist in history.
   '''\.cursor/plans/.*\.md''',
-  # Verified FAKE credentials used to exercise auth/quota/code paths — a test
-  # password and a `dk_...` sample key. Neither is a real secret.
+  # Verified FAKE credentials used to exercise auth/quota/code paths — only
+  # fake test passwords, never a real secret.
   '''server/tests/test_admin_users\.py''',
+  # B7 deleted these two paths from the tree, but their commits remain in
+  # history and gitleaks scans full history in CI. The values are verified
+  # FAKE: a `dk_...` example key in docs prose and a `dk_testKey…` fixture in a
+  # removed unit test. Like .cursor/plans/*.md above, they may only exist in
+  # history — narrow exemptions for these exact paths, no broad suppression.
+  '''Mobile_app\.md''',
+  '''frontend/src/auth/__tests__/crypto\.test\.js''',
 ]
