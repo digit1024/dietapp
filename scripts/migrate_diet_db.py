@@ -37,7 +37,7 @@ sys.path.insert(0, str(ROOT / "server"))
 OLD_TABLE = "diet_diary"
 NEW_TABLE = "meals"
 
-# Columns the legacy Sequelize model defined (see backend/src/models/Meal.js).
+# Columns the retired legacy Sequelize model defined (`Meal`).
 OLD_COLUMNS = (
     "id", "date", "time", "meal_name", "quantity", "unit", "calories",
     "protein", "carbs", "fat", "fiber", "sugar", "notes", "created_at",
@@ -145,7 +145,7 @@ def inspect_source(conn):
             f"legacy table `{OLD_TABLE}` is not present in the source database.\n"
             f"  Tables found: {found}\n"
             f"  Refusing to migrate nothing. Check --source points at the\n"
-            f"  Sequelize database (backend/src/config/database.js used ~/diet.db)."
+            f"  legacy Sequelize database (~/diet.db)."
         )
     columns = {r["name"] for r in conn.execute(f"PRAGMA table_info({OLD_TABLE})")}
     missing = [c for c in OLD_COLUMNS if c not in columns]
