@@ -235,6 +235,39 @@ def test_recipe_ingredients_table_shape(client):
     assert "ck_recipe_ingredients_grams_positive" in constraints
 
 
+def test_personal_access_tokens_table_shape(client):
+    cols = _columns("personal_access_tokens")
+    assert set(cols) == {
+        "id", "user_id", "name", "token_prefix", "token_hash", "scopes",
+        "created_at", "last_used_at", "expires_at", "revoked_at",
+    }
+    for name in ("user_id", "name", "token_prefix", "token_hash", "scopes", "created_at"):
+        assert cols[name]["is_nullable"] == "NO", name
+    # v1 reserves expiry/usage/revocation: all nullable.
+    for name in ("last_used_at", "expires_at", "revoked_at"):
+        assert cols[name]["is_nullable"] == "YES", name
+    assert cols["created_at"]["data_type"] == "timestamp with time zone"
+
+    constraints = _constraints("personal_access_tokens")
+    # A deleted account takes its credentials with it.
+    assert constraints["personal_access_tokens_user_id_fkey"]["confdeltype"] == "c"
+    assert constraints["personal_access_tokens_token_hash_key"]["contype"] == "u"
+
+    with sync_conn() as conn:
+        indexes = {
+            r["indexname"]
+            for r in conn.execute(
+                "SELECT indexname FROM pg_indexes"
+                " WHERE schemaname = %s AND tablename = 'personal_access_tokens'",
+                (DB_SCHEMA,),
+            ).fetchall()
+        }
+    assert {
+        "ix_personal_access_tokens_user",
+        "ix_personal_access_tokens_prefix",
+    } <= indexes
+
+
 def test_meals_user_id_is_not_null(client):
     with pytest.raises(psycopg.errors.NotNullViolation), sync_conn() as conn:
         conn.execute(
