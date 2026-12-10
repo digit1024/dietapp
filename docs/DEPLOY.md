@@ -5,20 +5,22 @@ the Diet Tracker server against PostgreSQL 17. Two supported topologies, one
 code path: the server only ever reads `DATABASE_URL` / `DB_SCHEMA` and migrates
 itself to head at startup.
 
-> **Phase status (B4).** Multi-user auth, per-request tenant isolation, the
+> **Phase status (B7).** Multi-user auth, per-request tenant isolation, the
 > accounts-only admin surface (`/api/v1/admin/*`), the `admin_audit_log`, a
 > self-service password change, flag-gated self-registration, the server-owned
 > user settings (`GET/PUT /api/v1/me/settings` — goals + validated preferences;
-> the Flutter client syncs them and caches them for offline use), and the
+> the Flutter client syncs them and caches them for offline use), the
 > **recipes** domain (`GET/POST/PUT/DELETE /api/v1/recipes`, the
 > `/admin/recipes` global library, the enforced private-recipe quota, and
-> `POST /api/v1/recipes/{id}/log` to snapshot a recipe into the diary) are
-> **implemented**. The Flutter recipe UI (B5 — the JSON API exists, no UI), the
-> admin *panel* (also B5), and the food translation pipeline (B6) are
-> **upcoming**. Self-registration is scaffolded but **disabled by default**
-> (`REGISTRATION_ENABLED=false`) and its captcha / email-confirmation steps are
-> stubs — see [REGISTRATION.md](REGISTRATION.md). Nothing below documents
-> unimplemented behaviour.
+> `POST /api/v1/recipes/{id}/log` to snapshot a recipe into the diary), and the
+> client **recipe UI** plus the **admin panel** (B5) are **implemented**. The
+> **food translation pipeline (B6)** and public **self-registration** remain
+> **pending**. The legacy Node/React trees and their systemd /
+> in-process-HTTPS deployment scripts were removed in B7; **Docker Compose is
+> the deployment story** (topology A below). Self-registration is scaffolded
+> but **disabled by default** (`REGISTRATION_ENABLED=false`) and its captcha /
+> email-confirmation steps are stubs — see [REGISTRATION.md](REGISTRATION.md).
+> Nothing below documents unimplemented behaviour.
 
 ---
 

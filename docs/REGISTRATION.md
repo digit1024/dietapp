@@ -71,10 +71,11 @@ State machine (already enforced by the `ck_users_status` CHECK constraint):
 | Username/email uniqueness → clean `409` (no DB error leak) | Implemented | `users.create_user` → `routers/errors.py` |
 | Minimum password length (8) | Implemented | `users.MIN_PASSWORD_LENGTH` |
 | Registration shares the login rate-limit budget per IP | Implemented | `deps.RateLimitMiddleware` |
-| Admin approve/suspend/reactivate + audit | Implemented | `/api/v1/admin/*`, `users.py` |
+| Admin approval/suspend/reactivate + audit | Implemented | `/api/v1/admin/*`, `users.py` |
+| Admin approval panel (accounts, approve/suspend, audit) | Implemented (B5) | `app/lib/features/admin/` |
 | **Captcha challenge** | **STUB — accepts everything** | `users.verify_captcha` (§3) |
 | **Email confirmation** | **STUB — no-op** | `users.queue_email_confirmation` (§4) |
-| Signup queue UI / admin panel | Not built (phase B5) | — |
+| Public self-service signup UI | Not built — registration stays flag-gated | — |
 
 The registration response is the same whitelisted account object as `GET /me`
 (no `password_hash`), with `status: "pending"`.

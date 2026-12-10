@@ -10,7 +10,7 @@ Audience: humans and agents making changes to `server/`, `app/` (Flutter),
 `scripts/`, or CI. Read it before writing code.
 
 `CONTRIBUTING.md` still governs commit/PR etiquette and the agent workflow; where
-it describes the legacy Node/React stacks (removed in phase A5), this file wins.
+it describes the retired legacy stacks (removed in B7), this file wins.
 
 ---
 
@@ -60,8 +60,8 @@ dietapp/
 └── CONTRIBUTING.md
 ```
 
-Legacy `backend/` (Node/Express) and `frontend/` (React) are removed in phase A5.
-Nothing new is added to them.
+The legacy `backend/` (Node/Express) and `frontend/` (React) trees were removed
+in B7; they are not part of the repository.
 
 ---
 
@@ -261,8 +261,8 @@ body: {"goals": {…}, "preferences": {…}}   ← both sections optional
 > colliding with the diary; the UI calls them "meals", "my meals" and "shared
 > meals". The Flutter client ships the **Recipes** tab (My / Shared segments,
 > debounced name search, offset pagination, editor and log-to-diary) and an
-> admin panel for curating the shared library. Food i18n (B6) and legacy-tree
-> removal (B7) are still pending.
+> admin panel for curating the shared library. Food i18n (B6) remains pending;
+> the legacy-tree removal (B7) is complete.
 
 Two kinds share one table, distinguished by `recipes.owner_id`:
 
@@ -789,7 +789,7 @@ Rules:
   username at most.
 - `.gitleaks.toml` runs in CI (`.github/workflows/gitleaks.yml`, every push and
   PR). The allowlist covers `.env.example`, `docs/*.md`, `README.md`, and
-  `server/app/config.py`, plus — reviewed and verified as non-secrets — root
-  plan/design markdown (`Mobile_app.md`, `.cursor/plans/*.md`) and two test
-  fixtures that embed a fake password and a fake `dk_...` key. Anything else
-  requires review before being added.
+  `server/app/config.py`, plus — reviewed and verified as non-secrets — agent
+  plan markdown (`.cursor/plans/*.md`) and a test fixture that embeds a fake
+  password and a sample `dk_...` key. Anything else requires review before
+  being added.

@@ -122,12 +122,13 @@ separate front-end host and the API is same-origin.
 
 ### Still pending (do not rely on these yet)
 - **Food translation pipeline** (B6)
-- **Legacy-tree removal** (B7): `backend/` and `frontend/` are still present
-  but receive no new features
 - **Self-registration**: scaffolded but **disabled by default**
   (`REGISTRATION_ENABLED=false`). While off, `/api/v1/register` answers exactly
   like an unknown route. Its captcha/email-confirmation steps are still stubs —
   see [`docs/REGISTRATION.md`](docs/REGISTRATION.md). Do not enable publicly.
+
+The legacy Node/React stack and its deployment scripts were removed in B7;
+`server/` and `app/` are the only runtimes.
 
 ---
 
@@ -204,7 +205,7 @@ The native default is `http://10.0.2.2:8000`; override with
   that addresses another user’s meals, meal contents, settings, or private
   recipes. This is pinned by an allowlist test.
 - **Accounts are created by an admin** (API or CLI); public self-registration is
-  disabled by default (see Upcoming above).
+  disabled by default (see Still pending above).
 - **Settings** (`GET/PUT /api/v1/me/settings`) are own-surface only, with
   per-key merge semantics for preferences. The Flutter client caches them on the
   device as an offline fallback; the server is the source of truth.
@@ -275,10 +276,6 @@ dietapp/
 ├── CONTRIBUTING.md   # Code quality rules, conventions, and quality gates
 └── README.md
 ```
-
-`backend/` (Node/Express) and `frontend/` (React) still exist but are **legacy
-trees pending removal**; they are not part of the shipping stack and receive no
-new features. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 

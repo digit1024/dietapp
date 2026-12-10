@@ -9,10 +9,10 @@ that apply to *every* change.
 > quality gates, and secrets policy. If this file and STACK disagree, STACK
 > wins — fix this file. Do not duplicate STACK detail here; link to it.
 
-`backend/` (Node/Express) and `frontend/` (React) are **legacy trees pending
-removal** (migration phase A5). Do not add features to them. The live code is
-`server/` and `app/` (the Flutter client was renamed from `mobile/` to `app/`;
-there is no `mobile/` tree any more).
+The live code is `server/` (FastAPI) and `app/` (the Flutter client). The
+legacy Node/Express `backend/` and React `frontend/` trees — and the `mobile/`
+name the Flutter app once had — were removed in B7; only `server/` + `app/`
+exist.
 
 ---
 
@@ -59,9 +59,8 @@ Rules:
   pass.** The 70% coverage floor is a floor, not a target.
 - Security workflows (CodeQL incl. Python + Actions, gitleaks, OSV/pip-audit,
   dependency review) must stay green.
-- Commit lockfiles: `server/requirements.lock`, `app/pubspec.lock`,
-  `backend/package-lock.json`, `frontend/package-lock.json`. CI installs from
-  the pinned lock, not from floating `>=`.
+- Commit lockfiles: `server/requirements.lock`, `app/pubspec.lock`. CI installs
+  from the pinned lock, not from floating `>=`.
 
 ---
 
@@ -146,8 +145,7 @@ Read STACK §3 and §7 first. The short version:
 
 - **One logical change per commit**, descriptive imperative subject
   (e.g. `Fix weekly summary date bounds`), matching existing history style.
-- Reference the affected layer(s): server / app (and note when touching legacy
-  trees).
+- Reference the affected layer(s): server / app.
 - Include the commands you ran to verify the gates above.
 - Do not mix formatting-only churn with behaviour changes.
 - Never force-push shared branches or commit generated artifacts (`build/`,
@@ -182,7 +180,5 @@ Agent/config changes require a restart of opencode to take effect.
 
 ## 9. Known gaps (improve when touched)
 
-- Legacy `backend/` and `frontend/` trees remain until the A5 removal; their
-  documentation is intentionally minimal here. `app/` is the live client.
 - Keep `docs/STACK.md` authoritative. If a convention changes, update STACK.md
   and point to it from here rather than restating it in two places.
