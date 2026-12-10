@@ -22,6 +22,7 @@ void main() {
     expect(find.byType(NavigationRail), findsNothing);
     expect(find.byKey(TestKeys.navToday), findsOneWidget);
     expect(find.byKey(TestKeys.navLog), findsOneWidget);
+    expect(find.byKey(TestKeys.navRecipes), findsOneWidget);
     expect(find.byKey(TestKeys.navWeek), findsOneWidget);
     expect(find.byKey(TestKeys.navSettings), findsOneWidget);
     // The Today branch keeps its quick-action button.
@@ -37,6 +38,7 @@ void main() {
     expect(rail.destinations.map((d) => (d.label as Text).data), [
       'Today',
       'Log',
+      'Recipes',
       'Week',
       'Settings',
     ]);

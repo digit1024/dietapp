@@ -5,6 +5,7 @@ import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/data/repositories/auth_repository.dart';
 import 'package:dietapp/data/repositories/food_repository.dart';
 import 'package:dietapp/data/repositories/meal_repository.dart';
+import 'package:dietapp/data/repositories/recipes_repository.dart';
 import 'package:dietapp/data/repositories/settings_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/meal.dart';
@@ -24,6 +25,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class MockMealRepository extends Mock implements MealRepository {}
 
 class MockFoodRepository extends Mock implements FoodRepository {}
+
+class MockRecipesRepository extends Mock implements RecipesRepository {}
 
 class MockAuthRepository extends Mock implements AuthRepository {}
 
@@ -90,6 +93,7 @@ Widget wrapWithProviders(
   Widget child, {
   MealRepository? meals,
   FoodRepository? foods,
+  RecipesRepository? recipes,
   AuthRepository? auth,
   SettingsRepository? settings,
   AuthState? authState,
@@ -126,6 +130,7 @@ Widget wrapWithProviders(
       sessionNoticeProvider.overrideWith(() => SessionNotice(sessionNotice)),
     if (meals != null) mealRepositoryProvider.overrideWithValue(meals),
     if (foods != null) foodRepositoryProvider.overrideWithValue(foods),
+    if (recipes != null) recipesRepositoryProvider.overrideWithValue(recipes),
     if (auth != null) authRepositoryProvider.overrideWithValue(auth),
     settingsRepositoryProvider.overrideWithValue(
       settings ??
@@ -146,6 +151,7 @@ Future<void> pumpScreen(
   Widget screen, {
   MealRepository? meals,
   FoodRepository? foods,
+  RecipesRepository? recipes,
   AuthRepository? auth,
   SettingsRepository? settings,
   AuthState? authState,
@@ -156,6 +162,7 @@ Future<void> pumpScreen(
   DateTime? weekEnd,
   String? sessionNotice,
   Size surface = const Size(460, 1200),
+  bool settle = true,
 }) async {
   SharedPreferences.setMockInitialValues({});
   registerFallbacks();
@@ -170,6 +177,19 @@ Future<void> pumpScreen(
         path: '/goals',
         builder: (_, _) => const StubScreen('stub:/goals'),
       ),
+      GoRoute(
+        path: '/recipes',
+        builder: (_, _) => const StubScreen('stub:/recipes'),
+      ),
+      GoRoute(
+        path: '/recipes/new',
+        builder: (_, _) => const StubScreen('stub:/recipes/new'),
+      ),
+      GoRoute(
+        path: '/recipes/:id',
+        builder: (_, state) =>
+            StubScreen('stub:/recipes/${state.pathParameters['id']}'),
+      ),
     ],
   );
 
@@ -183,6 +203,7 @@ Future<void> pumpScreen(
       ),
       meals: meals,
       foods: foods,
+      recipes: recipes,
       auth: auth,
       settings: settings,
       authState: authState,
@@ -194,7 +215,14 @@ Future<void> pumpScreen(
       sessionNotice: sessionNotice,
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    // For screens whose initial load is intentionally left pending (e.g. a
+    // gated repository future) — `pumpAndSettle` would spin forever on the
+    // indeterminate progress indicator.
+    await tester.pump();
+  }
 }
 
 /// Mounts the real [DietApp] — real router, real auth redirect — with faked
@@ -203,6 +231,7 @@ Future<void> pumpApp(
   WidgetTester tester, {
   MealRepository? meals,
   FoodRepository? foods,
+  RecipesRepository? recipes,
   AuthRepository? auth,
   SettingsRepository? settings,
   AuthState? authState,
@@ -222,6 +251,7 @@ Future<void> pumpApp(
       const DietApp(),
       meals: meals,
       foods: foods,
+      recipes: recipes,
       auth: auth,
       settings: settings,
       authState: authState,
