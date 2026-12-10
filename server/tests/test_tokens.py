@@ -553,6 +553,27 @@ def test_revoked_expired_wrong_hash_and_missing_pats_are_the_same_generic_401(
         assert resp.content == revoked.content
 
 
+def test_expired_row_lists_as_inactive_while_auth_already_rejects(client, alice):
+    """Forward-compat: even though v1 never sets expires_at, a row that HAS
+    expired must never be labelled active — and the auth path already refuses
+    it, so the list and auth agree."""
+    created = mint(client, alice, ALICE_PASS)
+    with sync_conn() as conn:
+        conn.execute(
+            "UPDATE personal_access_tokens SET expires_at = now() - interval '1 second'"
+            " WHERE id = %s",
+            (created["id"],),
+        )
+
+    assert client.get("/api/v1/me", headers=pat_headers(created)).status_code == 401
+
+    item = client.get(TOKENS, headers=alice).json()["items"][0]
+    assert item["id"] == created["id"]
+    assert item["revoked_at"] is None
+    assert item["expires_at"] is not None
+    assert item["active"] is False
+
+
 def test_jwt_and_pat_are_disambiguated_by_prefix_not_treated_as_each_other(
     client, alice
 ):

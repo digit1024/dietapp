@@ -268,7 +268,10 @@ POST /api/v1/me/tokens/revoke-all   (JWT or PAT) → {"revoked": <n>}
 - **`PatOut`** = `{id, name, token_prefix, scopes, created_at, last_used_at,
   expires_at, revoked_at, active}`. `token_prefix` is a display-only leading
   slice of the token; `scopes` is a JSON array (v1 always `["*"]`); `active`
-  is derived from `revoked_at IS NULL`. The hash and plaintext never appear in
+  is derived from `revoked_at IS NULL AND (expires_at IS NULL OR
+  expires_at > now())` — v1 never sets `expires_at`, so it tracks revocation
+  in practice, but the expiry clause is forward-compatible. The hash and
+  plaintext never appear in
   a list. Tokens are listed with **`total` + `pagination`** because revoked
   rows are retained for history: the active-token cap bounds only *active*
   rows, so it cannot bound the list. `page`/`limit` default to 1/50 (max 100)
@@ -474,7 +477,9 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   cannot see or manage another user's tokens, and there is no admin token
   route. Tokens are listed with `total` + `pagination` (default 50/max 100)
   because revoked rows are retained — the active-token cap bounds only active
-  rows, not the history. Usage:
+  rows, not the history. A listed token's `active` is `revoked_at IS NULL AND
+  (expires_at IS NULL OR expires_at > now())` (v1 never sets `expires_at`;
+  the clause is forward-compatible). Usage:
   `curl -H "Authorization: Bearer pat_..." https://host/api/v1/me`.
 - **Non-`active` accounts get no token and no requests.** `pending`/`suspended`
   fail login with a distinct `403` (`account_pending`/`account_suspended`); a

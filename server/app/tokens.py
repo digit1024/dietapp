@@ -30,7 +30,7 @@ Security invariants:
 
 import hmac
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from . import security, users
 from .aggregate import clamp_pagination, iso, offset_pagination_meta
@@ -56,10 +56,26 @@ def _ts(value) -> str | None:
     return iso(value) if isinstance(value, datetime) else value
 
 
-def token_dict(row) -> dict:
+def _is_active(row, now: datetime | None) -> bool:
+    """A token is active iff it is neither revoked nor expired.
+
+    v1 never sets ``expires_at``, so in practice this tracks revocation — but
+    the expiry clause is present from the start so a future expiry feature
+    cannot label an already-expired row ``active``. ``now`` is injectable for
+    deterministic tests; production uses the wall clock.
+    """
+    if row["revoked_at"] is not None:
+        return False
+    expires_at = row["expires_at"]
+    if expires_at is None:
+        return True
+    return expires_at > (now or datetime.now(timezone.utc))
+
+
+def token_dict(row, *, now: datetime | None = None) -> dict:
     """The ONLY wire shape for a token row: prefix and metadata, never the
     hash or the plaintext. ``scopes`` is stored as JSON text and exposed as a
-    JSON array; ``active`` is derived from revocation (v1 tokens never expire).
+    JSON array; ``active`` is derived from revocation AND expiry.
     """
     return {
         "id": row["id"],
@@ -70,7 +86,7 @@ def token_dict(row) -> dict:
         "last_used_at": _ts(row["last_used_at"]),
         "expires_at": _ts(row["expires_at"]),
         "revoked_at": _ts(row["revoked_at"]),
-        "active": row["revoked_at"] is None,
+        "active": _is_active(row, now),
     }
 
 

@@ -176,7 +176,9 @@ class PatOut(BaseModel):
     """A token as listed. Never contains `token_hash` or the plaintext token.
 
     `scopes` is stored as JSON text and exposed as an array; v1 always shows
-    `["*"]`. `active` is derived from revocation — v1 tokens never expire.
+    `["*"]`. `active` is derived from `revoked_at IS NULL AND (expires_at IS
+    NULL OR expires_at > now())` — v1 never sets `expires_at`, but the expiry
+    clause keeps an expired row from ever being labelled active.
     """
 
     id: int
