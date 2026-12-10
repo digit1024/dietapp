@@ -74,6 +74,18 @@ def test_search_blank_q(client, auth, foods):
     assert r.json()["error"]["code"] == "invalid_query"
 
 
+def test_search_rejects_nul_in_q(client, auth, foods):
+    """A NUL in the search term cannot be stored in Postgres `text`; reject it
+    at the boundary with the standard 422 instead of a driver DataError 500."""
+    r = client.get(
+        "/api/v1/foods/search", headers=auth, params={"q": "chicken\x00"}
+    )
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert err["details"]
+
+
 def test_search_by_description(client, auth, foods):
     body = client.get("/api/v1/foods/search?q=chicken", headers=auth).json()
     assert body["total"] == 1

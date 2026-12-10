@@ -21,6 +21,7 @@ from .. import recipes
 from ..config import get_settings
 from ..deps import current_user, db_conn
 from ..models import (
+    NulFreeText,
     RecipeCreate,
     RecipeListOut,
     RecipeLogIn,
@@ -47,7 +48,7 @@ async def list_recipes(
     page: int = 1,
     limit: int = agg.DEFAULT_LIMIT,
     scope: Literal["all", "private", "global"] = "all",
-    q: str | None = None,
+    q: NulFreeText | None = None,
     user: User = Depends(current_user),
     conn=Depends(db_conn),
 ):
@@ -100,8 +101,12 @@ async def log_recipe(
 ):
     """Snapshot a visible recipe (own private or global) into the caller's
     diary as one meal. A foreign/unsupported id is a 404, and the meal is
-    always attributed to the caller."""
-    meal = await recipes.log_recipe(conn, user.id, recipe_id, body.model_dump())
+    always attributed to the caller. A derived snapshot that would fall outside
+    the diary meal bounds is a 422, exactly as POST /meals would reject it."""
+    try:
+        meal = await recipes.log_recipe(conn, user.id, recipe_id, body.model_dump())
+    except recipes.RecipeError as exc:
+        raise translate_recipe_error(exc)
     if meal is None:
         raise _recipe_not_found()
     return meal

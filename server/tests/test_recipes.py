@@ -311,6 +311,17 @@ def test_invalid_scope_is_a_clean_4xx(client, people):
     assert err["details"]
 
 
+def test_list_rejects_nul_in_q_with_a_422(client, people):
+    """Postgres `text` cannot hold a NUL, so the search term must die at the
+    boundary (422) rather than reach the `fold(%s)` query as a driver DataError
+    (500)."""
+    r = client.get(API, headers=people["alice"], params={"q": "bad\x00term"})
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert err["details"]
+
+
 def test_cross_tenant_access_is_404_and_byte_identical_to_missing(client, people, food_ids):
     bob_recipe = _create(client, people["bob"], _recipe(food_ids, name="Bob secret"))
     foreign = f"{API}/{bob_recipe['id']}"
@@ -726,6 +737,8 @@ def test_recipe_bounds_are_pinned_equal_across_layers():
     assert models.RECIPE_SERVINGS_MAX == domain.SERVINGS_MAX
     assert models.INGREDIENT_GRAMS_MAX == domain.GRAMS_MAX
     assert models.MAX_RECIPE_INGREDIENTS == domain.MAX_INGREDIENTS
+    assert models.INT32_MAX == domain.FOOD_ID_MAX
+    assert models.MEAL_NUMERIC_MAX == domain.MEAL_NUMERIC_MAX
 
 
 def test_recipe_audit_vocabulary_is_pinned():
@@ -880,6 +893,58 @@ def test_log_rejects_invalid_date_or_time(client, people, food_ids, field, value
     assert client.get("/api/v1/meals", headers=people["alice"]).json()["total"] == 0
 
 
+def test_log_pathological_recipe_is_rejected_not_stored(client, people, food_ids):
+    """A tiny `servings` with large `grams` blows the derived per-serving macros
+    far past models.MEAL_NUMERIC_MAX. The snapshot bypasses MealCreate, so the
+    domain must enforce the same bound POST /meals does. It rejects (rather
+    than clamping) — the same outcome a direct POST /meals with those values
+    would get — and nothing is written to the diary."""
+    recipe = _create(
+        client,
+        people["alice"],
+        _recipe(
+            food_ids,
+            servings=0.01,
+            ingredients=[{"food_id": food_ids[0], "grams": 100_000}],
+        ),
+    )
+    # Chicken is 100 kcal / 100 g: 100 000 g → 100 000 kcal total, / 0.01
+    # servings → 10 000 000 kcal per serving, ten times the meal ceiling.
+    assert recipe["per_serving"]["calories"] == 10_000_000.0
+
+    r = client.post(
+        f"{API}/{recipe['id']}/log",
+        headers=people["alice"],
+        json={"date": "2024-03-01", "time": "12:30", "servings": 1},
+    )
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert err["details"] == {"field": "calories"}
+    assert client.get("/api/v1/meals", headers=people["alice"]).json()["total"] == 0
+
+
+def test_log_rejects_unknown_fields(client, people, food_ids):
+    recipe = _create(client, people["alice"], _recipe(food_ids))
+    r = client.post(
+        f"{API}/{recipe['id']}/log",
+        headers=people["alice"],
+        json={
+            "date": "2024-03-01",
+            "time": "12:30",
+            "servings": 1,
+            "unexpected": "x",
+        },
+    )
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert any(
+        e["type"] == "extra_forbidden" for e in err["details"]["errors"]
+    )
+    assert client.get("/api/v1/meals", headers=people["alice"]).json()["total"] == 0
+
+
 def test_log_requires_authentication(client):
     r = client.post(
         f"{API}/1/log", json={"date": "2024-03-01", "time": "12:30", "servings": 1}
@@ -933,6 +998,8 @@ def test_round_and_finite_helpers_never_emit_non_finite():
     {"name": "x", "servings": 0, "ingredients": [{"food_id": 1, "grams": 1}]},
     {"name": "x", "servings": 1, "ingredients": []},
     {"name": "x", "servings": 1, "ingredients": [{"food_id": 0, "grams": 1}]},
+    {"name": "x", "servings": 1,
+     "ingredients": [{"food_id": 2**31, "grams": 1}]},  # above INT32_MAX
     {"name": "x", "servings": 1, "ingredients": [{"food_id": 1, "grams": 0}]},
     {"name": "x", "servings": 1,
      "ingredients": [{"food_id": 1, "grams": 100_000.5}]},

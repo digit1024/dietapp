@@ -67,6 +67,14 @@ DESCRIPTION_MAX = 2000
 SERVINGS_MAX = 1000.0
 GRAMS_MAX = 100_000.0
 MAX_INGREDIENTS = 100
+# Postgres `foods.id` is a bigint, but the wire value is bounded to int32
+# (models.FoodId does the same) so an oversized id is a clean 422, not a DB
+# overflow 500. Pinned equal to models.INT32_MAX by a test.
+FOOD_ID_MAX = 2**31 - 1
+# A logged recipe snapshot becomes a diary meal, so it must obey the same
+# per-field storage bounds as POST /meals (models.MealNumeric). Pinned equal to
+# models.MEAL_NUMERIC_MAX by a test.
+MEAL_NUMERIC_MAX = 1_000_000.0
 
 # Audit vocabulary for the global (shared) recipe library. Account-changing
 # actions live in users.AUDIT_ACTIONS; these are admin content actions and are
@@ -165,8 +173,15 @@ def _validate_payload(data: dict, *, create: bool) -> None:
             )
         for item in ingredients:
             food_id = item.get("food_id")
-            if not isinstance(food_id, int) or isinstance(food_id, bool) or food_id < 1:
-                raise InvalidRecipe("ingredients", "food_id must be a positive integer")
+            if (
+                not isinstance(food_id, int)
+                or isinstance(food_id, bool)
+                or not 1 <= food_id <= FOOD_ID_MAX
+            ):
+                raise InvalidRecipe(
+                    "ingredients",
+                    f"food_id must be a positive integer no greater than {FOOD_ID_MAX}",
+                )
             grams = _finite(item.get("grams"), default=float("nan"))
             if not (0 < grams <= GRAMS_MAX):
                 raise InvalidRecipe(
@@ -470,6 +485,18 @@ async def log_recipe(conn, user_id: int, recipe_id: int, data: dict,
         "carbs": _round_macro(per_serving["carbs"] * servings),
         "fat": _round_macro(per_serving["fat"] * servings),
     }
+    # A recipe may have tiny `servings` and huge ingredient grams, so the
+    # derived per-serving macros can exceed what POST /meals accepts. The
+    # snapshot bypasses models.MealCreate, so enforce the same storage rule
+    # here: reject (not clamp) a value outside [0, MEAL_NUMERIC_MAX], matching
+    # POST /meals, rather than store a meal that PUT /meals could never re-save.
+    for field in MACRO_FIELDS:
+        if not 0 <= meal[field] <= MEAL_NUMERIC_MAX:
+            raise InvalidRecipe(
+                field,
+                f"{field} snapshot is outside the diary meal bounds"
+                f" (0 to {MEAL_NUMERIC_MAX:.0f})",
+            )
     return await create_meal(conn, user_id, meal, now=now)
 
 

@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal, Optional
 
 from pydantic import (
+    AfterValidator,
     AliasChoices,
     BaseModel,
     ConfigDict,
@@ -91,6 +92,15 @@ def _check_no_nul(value: str) -> str:
     if "\x00" in value:
         raise ValueError("must not contain NUL characters")
     return value
+
+
+# Free-text query-string value. A NUL byte cannot be stored in Postgres `text`
+# and, bound straight into a query (e.g. the `fold(%s)` lookup behind food /
+# recipe search), raises a driver DataError that surfaces as a 500. Annotating
+# the query parameter with this type rejects it at the request boundary, so the
+# standard 422 envelope answers instead. Every free-text search parameter uses
+# this one guard.
+NulFreeText = Annotated[str, AfterValidator(_check_no_nul)]
 
 
 def _check_non_blank(value: str) -> str:
@@ -511,6 +521,8 @@ class RecipeLogIn(BaseModel):
     `date`/`time` are validated exactly like a meal create, and `servings`
     shares the recipe bound (finite, > 0, ≤ 1 000).
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     date: str = Field(validation_alias="date")
     time: str = Field(validation_alias="time")

@@ -1,15 +1,18 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import aggregate as agg
 from .. import foods
 from ..deps import current_user, db_conn
+from ..models import NulFreeText
 
 router = APIRouter(dependencies=[Depends(current_user)])
 
 
 @router.get("/foods/search")
 async def search(
-    q: str = Query(min_length=1),
+    q: Annotated[NulFreeText, Query(min_length=1)],
     # allow_inf_nan=False: the JSON/URL parsers turn `NaN`, `Infinity` and
     # `1e400` into non-finite floats, which would be bound straight into the
     # calorie predicate (see models.FiniteFloat for why that must not happen).
