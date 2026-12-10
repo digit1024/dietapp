@@ -7,7 +7,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # db_schema is interpolated into DDL and into the libpq `options` string, so it
 # must be a plain SQL identifier. This regex is the injection guard; values are
 # additionally quoted with psycopg.sql.Identifier where possible.
-SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+#
+# Anchored with \A/\Z, NOT ^/$: in Python `$` also matches immediately before a
+# single trailing newline, so "dietapp\n" would pass. Every DDL site quotes the
+# identifier, so that is not an SQL-injection hole — but alembic/env.py
+# interpolates it UNQUOTED into the libpq startup options string
+# (`-csearch_path=dietapp\n,public`), where a newline is a token separator and
+# would silently drop `public` off the migration search_path. That matters
+# exactly when a DBA installed pg_trgm/unaccent there (docs/DEPLOY.md §2). The
+# threat is a stray newline in a generated .env, so it is rejected, not
+# silently stripped: an operator should find out their value is malformed.
+SQL_IDENTIFIER_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 class Settings(BaseSettings):
@@ -76,7 +86,10 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_db_schema(cls, v: str) -> str:
         if not SQL_IDENTIFIER_RE.match(v):
-            raise ValueError("db_schema must match [A-Za-z_][A-Za-z0-9_]*")
+            raise ValueError(
+                "db_schema must be a plain SQL identifier matching"
+                " [A-Za-z_][A-Za-z0-9_]* with no surrounding whitespace"
+            )
         return v
 
     @property

@@ -302,6 +302,7 @@ def test_required_indexes_exist(client):
     "dietapp--",                    # line comment
     "dietapp/*x*/",                 # block comment
     "public.dietapp",               # schema-qualified
+    "dietapp\n",                    # ONE trailing newline — `$` used to allow it
     "dietapp\n\n",                  # more than one trailing newline
     "dietapp\r\n",                  # CRLF
     "dietapp\nDROP",                # newline + payload
@@ -327,30 +328,24 @@ def test_public_is_a_valid_identifier_so_the_guard_is_shape_only():
     assert Settings(database_url=TEST_DATABASE_URL, db_schema="public").db_schema == "public"
 
 
-def test_known_gap_a_single_trailing_newline_still_passes_the_identifier_guard():
-    r"""TRIPOWIRE for a real (minor) weakness — do not delete, tighten instead.
+def test_the_identifier_guard_is_anchored_not_dollar_terminated():
+    r"""A single trailing newline must be rejected, and say why.
 
-    config.SQL_IDENTIFIER_RE is ``^[A-Za-z_][A-Za-z0-9_]*$``, and in Python ``$``
-    also matches immediately before ONE trailing newline, so ``"dietapp\n"``
-    validates. Every DDL site double-quotes the identifier (or uses
-    psycopg.sql.Identifier), so this is not an SQL-injection hole — but
-    alembic/env.py interpolates it UNQUOTED into the libpq startup ``options``
-    string (``-csearch_path=<schema>,public``), where a newline is a token
-    separator and would silently drop `public` off the migration search_path.
-    A stray trailing newline in a generated .env is a plausible way to hit it.
-
-    The fix is to anchor with ``\A``/``\Z`` instead of ``^``/``$`` (or to
-    .strip() the value). When that lands, this test FAILS: move the ``"dietapp\n"``
-    case up into test_db_schema_rejects_anything_that_is_not_a_plain_identifier
-    and delete this one.
+    Python's `$` also matches immediately before ONE trailing `\n`, so the
+    original `^[A-Za-z_][A-Za-z0-9_]*$` accepted `"dietapp\n"`. Nothing
+    injectable reaches DDL (every site quotes the identifier or uses
+    psycopg.sql.Identifier), but alembic/env.py interpolates it UNQUOTED into
+    the libpq startup options string, where a newline is a token separator:
+    `-csearch_path=dietapp\n,public` silently drops `public` off the migration
+    search_path — exactly when a DBA installed pg_trgm/unaccent there. The
+    regex is now anchored with `\A`/`\Z`.
     """
     from app.config import SQL_IDENTIFIER_RE
 
-    assert SQL_IDENTIFIER_RE.match("dietapp\n"), (
-        "the trailing-newline hole appears to be FIXED — move this case into "
-        "test_db_schema_rejects_anything_that_is_not_a_plain_identifier and "
-        "delete this tripwire"
-    )
+    assert SQL_IDENTIFIER_RE.pattern.startswith(r"\A"), SQL_IDENTIFIER_RE.pattern
+    assert SQL_IDENTIFIER_RE.pattern.endswith(r"\Z"), SQL_IDENTIFIER_RE.pattern
+    assert not SQL_IDENTIFIER_RE.match("dietapp\n")
+    assert SQL_IDENTIFIER_RE.match("dietapp")
 
 
 # ---------------------------------------------------------------------------
