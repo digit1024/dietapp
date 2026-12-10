@@ -5,6 +5,7 @@ import 'package:dietapp/features/recipes/recipe_editor_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/app_harness.dart';
 import '../../helpers/recipes_fakes.dart';
@@ -265,5 +266,57 @@ void main() {
     expect(find.text('This recipe link is invalid.'), findsOneWidget);
     expect(find.byKey(TestKeys.recipeName), findsNothing);
     expect(find.text('New recipe'), findsNothing);
+  });
+
+  testWidgets('opening another recipe clears a stale save error', (
+    tester,
+  ) async {
+    final recipes =
+        FakeRecipesRepository(
+            privateRecipes: [
+              sampleRecipe(id: 1, name: 'Recipe A'),
+              sampleRecipe(id: 2, name: 'Recipe B'),
+            ],
+          )
+          ..updateError = ApiException(
+            'a recipe needs 1 to 100 ingredients',
+            code: 'validation_error',
+            statusCode: 422,
+          );
+
+    SharedPreferences.setMockInitialValues({});
+    registerFallbacks();
+    setSurface(tester, const Size(460, 1200));
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      wrapWithProviders(
+        MaterialApp(navigatorKey: navigator, home: const Scaffold()),
+        recipes: recipes,
+        foods: foods,
+        meals: meals,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const RecipeEditorScreen(recipeId: 1),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapFinder(tester, find.byKey(TestKeys.recipeSave));
+    expect(find.byKey(TestKeys.recipeError), findsOneWidget);
+
+    // Close A and open B: B must start clean, not inherit A's failure.
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const RecipeEditorScreen(recipeId: 2),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(TestKeys.recipeError), findsNothing);
   });
 }

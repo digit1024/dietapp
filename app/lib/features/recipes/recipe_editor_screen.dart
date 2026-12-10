@@ -183,6 +183,12 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
 
   int _nextLocalId = 1;
 
+  // Mutation display state is local to this form, so reopening the editor for
+  // a different recipe starts clean even though the action notifiers are
+  // app-scoped (their state would otherwise outlive the screen).
+  bool _busy = false;
+  String? _error;
+
   // A shared recipe is read-only for a normal user, but the admin/global mode
   // is exactly the place where the shared library is edited.
   bool get _readOnly => !widget.adminGlobal && widget.recipe.isGlobal;
@@ -281,11 +287,15 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
     ],
   );
 
-  String? get _actionError => widget.adminGlobal
+  String? get _providerError => widget.adminGlobal
       ? ref.read(adminActionsProvider).error
       : ref.read(recipeActionsProvider).error;
 
   Future<void> _save() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     final saved = widget.adminGlobal
         ? await (widget.isNew
               ? ref.read(adminActionsProvider.notifier).createRecipe(_draft())
@@ -298,6 +308,10 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
                     .read(recipeActionsProvider.notifier)
                     .update(widget.recipe.id, _draft()));
     if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = saved == null ? (_providerError ?? 'Could not save') : null;
+    });
     if (saved != null) {
       showAppSnackBar(
         context,
@@ -305,11 +319,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
       );
       if (context.canPop()) context.pop();
     } else {
-      showAppSnackBar(
-        context,
-        _actionError ?? 'Could not save the recipe',
-        isError: true,
-      );
+      showAppSnackBar(context, _error!, isError: true);
     }
   }
 
@@ -322,6 +332,10 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
       confirmKey: TestKeys.deleteConfirm,
     );
     if (!confirmed || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     final deleted = widget.adminGlobal
         ? await ref
               .read(adminActionsProvider.notifier)
@@ -330,15 +344,15 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
               .read(recipeActionsProvider.notifier)
               .delete(widget.recipe.id);
     if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = deleted ? null : (_providerError ?? 'Could not delete');
+    });
     if (deleted) {
       showAppSnackBar(context, 'Recipe deleted');
       if (context.canPop()) context.pop();
     } else {
-      showAppSnackBar(
-        context,
-        _actionError ?? 'Could not delete the recipe',
-        isError: true,
-      );
+      showAppSnackBar(context, _error!, isError: true);
     }
   }
 
@@ -348,6 +362,10 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
       recipeName: widget.recipe.name,
     );
     if (input == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     final meal = await ref
         .read(recipeActionsProvider.notifier)
         .log(
@@ -357,25 +375,23 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
           servings: input.servings,
         );
     if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = meal == null
+          ? (ref.read(recipeActionsProvider).error ?? 'Could not log')
+          : null;
+    });
     if (meal != null) {
       showAppSnackBar(context, 'Logged ${widget.recipe.name}');
     } else {
-      showAppSnackBar(
-        context,
-        ref.read(recipeActionsProvider).error ?? 'Could not log the recipe',
-        isError: true,
-      );
+      showAppSnackBar(context, _error!, isError: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final busy = widget.adminGlobal
-        ? ref.watch(adminActionsProvider).busy
-        : ref.watch(recipeActionsProvider).busy;
-    final error = widget.adminGlobal
-        ? ref.watch(adminActionsProvider).error
-        : ref.watch(recipeActionsProvider).error;
+    final busy = _busy;
+    final error = _error;
     final title = widget.adminGlobal
         ? (widget.isNew ? 'New shared recipe' : 'Edit shared recipe')
         : widget.isNew
