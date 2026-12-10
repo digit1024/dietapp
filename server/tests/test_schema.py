@@ -26,7 +26,7 @@ from app.db import _current_revision, _head_revision, close_pool, init_pool, run
 
 EPHEMERAL_DB = f"dietapp_mig_probe_{os.getpid()}"
 EPHEMERAL_SCHEMA = "probe_schema"
-APP_TABLES = ("users", "meals", "user_settings", "foods")
+APP_TABLES = ("users", "meals", "user_settings", "foods", "admin_audit_log")
 
 
 @pytest.fixture
@@ -139,14 +139,34 @@ def test_startup_seeds_exactly_one_admin_user(client):
     assert rows == [{"username": "admin", "role": "admin", "status": "active"}]
 
 
-def test_meals_are_attributed_to_the_seeded_admin_and_user_id_stays_internal(client, auth):
+def test_meals_are_attributed_to_the_requesting_user_and_user_id_stays_internal(client, auth):
     r = client.post("/api/v1/meals", headers=auth, json=sample_meal())
     assert r.status_code == 201
-    assert "user_id" not in r.json()  # wire contract unchanged (B2 decides otherwise)
+    assert "user_id" not in r.json()  # wire contract unchanged
     with sync_conn() as conn:
         meal = conn.execute("SELECT user_id FROM meals").fetchone()
         admin = conn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()
+    # B2: attribution is the AUTHENTICATED request user (here: the admin,
+    # because that is who the `auth` fixture logs in as).
     assert meal["user_id"] == admin["id"]
+
+
+def test_admin_audit_log_table_shape(client):
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT column_name, is_nullable, data_type FROM information_schema.columns"
+            " WHERE table_schema = %s AND table_name = 'admin_audit_log'",
+            (DB_SCHEMA,),
+        ).fetchall()
+    cols = {r["column_name"]: r for r in rows}
+    assert set(cols) == {
+        "id", "actor_user_id", "action", "target_user_id", "detail", "created_at",
+    }
+    assert cols["action"]["is_nullable"] == "NO"
+    # Nullable FKs: audit history outlives a deleted actor/target account.
+    assert cols["actor_user_id"]["is_nullable"] == "YES"
+    assert cols["target_user_id"]["is_nullable"] == "YES"
+    assert cols["created_at"]["data_type"] == "timestamp with time zone"
 
 
 def test_meals_user_id_is_not_null(client):
@@ -249,4 +269,7 @@ def test_required_indexes_exist(client):
         "ix_foods_description_trgm",
         "ix_foods_category_trgm",
         "ix_foods_scientific_name_trgm",
+        "ix_admin_audit_log_actor",
+        "ix_admin_audit_log_target",
+        "ix_admin_audit_log_created",
     } <= names

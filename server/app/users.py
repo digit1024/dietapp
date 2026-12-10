@@ -1,0 +1,509 @@
+"""Users domain — accounts, credential checks, admin transitions, audit log.
+
+Pure business logic like aggregate.py and foods.py: async functions that take
+an open connection plus plain values and return plain dicts / dataclasses.
+Nothing here imports FastAPI; domain failures are raised as ``UserError``
+subclasses and translated into the standard error envelope by
+``routers/errors.py``.
+
+Security invariants enforced in this module (docs/STACK.md §5):
+
+* **The admin-never-sees-user-data invariant starts here.** No function in
+  this module ever selects from ``meals`` (except a bare ``COUNT(*)`` for the
+  admin user list) or from ``user_settings``. ``account_dict`` is the only
+  serialiser for user rows and whitelists its fields, so ``password_hash``
+  can never ride along onto the wire.
+* Passwords are verified with ``security.verify_password`` (PBKDF2, constant
+  time). An unknown username still burns one full PBKDF2 verification against
+  a dummy hash, so login timing does not reveal whether an account exists.
+* Authorisation never trusts JWT claims: ``deps.current_user`` reloads the
+  user through ``load_for_auth`` on EVERY request, which is what makes a
+  suspension or demotion take effect immediately.
+"""
+
+import secrets
+from dataclasses import dataclass
+from datetime import datetime
+
+from psycopg import errors as pg_errors
+
+# Reused rather than duplicated: iso() is the project's single temporal wire
+# format and clamp/pagination meta keep every collection endpoint identical.
+from .aggregate import clamp_pagination, iso, offset_pagination_meta
+from .security import hash_password, verify_password
+
+ROLES = ("user", "admin")
+STATUSES = ("pending", "active", "suspended")
+
+# Minimum length for every password the service accepts (creation, change,
+# admin reset, CLI). One constant, one place — never re-derive it per call
+# site, and never store anything but the PBKDF2 hash from security.py.
+MIN_PASSWORD_LENGTH = 8
+WEAK_PASSWORD_MESSAGE = f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+
+# Every account-changing admin action writes one admin_audit_log row with one
+# of these action tokens. The audit-read endpoint and the tests treat this
+# tuple as the authoritative vocabulary.
+AUDIT_ACTIONS = (
+    "user.create",
+    "user.approve",
+    "user.suspend",
+    "user.reactivate",
+    "user.set_role",
+    "user.set_quota",
+    "user.reset_password",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class User:
+    """The authenticated principal, reloaded from the DB on every request.
+
+    `role` and `status` here are the CURRENT database values — never token
+    claims — so require_admin and the active-status gate cannot go stale.
+    """
+
+    id: int
+    username: str
+    email: str | None
+    role: str
+    status: str
+
+
+class UserError(Exception):
+    """Base class for user-domain failures. Routers translate; never raised
+    straight to a client."""
+
+
+class UserNotFound(UserError):
+    pass
+
+
+class InvalidCredentials(UserError):
+    """Unknown username or wrong password — deliberately indistinguishable."""
+
+
+class AccountNotActive(UserError):
+    def __init__(self, status: str):
+        super().__init__(f"account is {status}")
+        self.status = status
+
+
+class WeakPassword(UserError):
+    pass
+
+
+class BadCurrentPassword(UserError):
+    pass
+
+
+class DuplicateField(UserError):
+    def __init__(self, field: str):
+        super().__init__(f"{field} already exists")
+        self.field = field
+
+
+class InvalidUserState(UserError):
+    """The transition is not legal from the account's current status."""
+
+
+class SelfOperation(UserError):
+    """An admin may not suspend or demote their own account."""
+
+
+class CaptchaRejected(UserError):
+    pass
+
+
+_dummy_hash_cache: str | None = None
+
+
+def _dummy_hash() -> str:
+    """A real PBKDF2 hash verified against when the username is unknown, so
+    the not-found path costs the same time as the wrong-password path."""
+    global _dummy_hash_cache
+    if _dummy_hash_cache is None:
+        _dummy_hash_cache = hash_password(secrets.token_hex(16))
+    return _dummy_hash_cache
+
+
+def check_password_strength(password: str) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise WeakPassword(WEAK_PASSWORD_MESSAGE)
+
+
+async def get_by_username(conn, username: str) -> dict | None:
+    cur = await conn.execute("SELECT * FROM users WHERE username = %s", (username,))
+    return await cur.fetchone()
+
+
+async def get_by_id(conn, user_id: int) -> dict | None:
+    cur = await conn.execute("SELECT * FROM users WHERE id = %s", (user_id,))
+    return await cur.fetchone()
+
+
+async def _require_user(conn, user_id: int) -> dict:
+    row = await get_by_id(conn, user_id)
+    if row is None:
+        raise UserNotFound(f"no user with id {user_id}")
+    return row
+
+
+async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User | None:
+    """The per-request authorisation load used by ``deps.current_user``.
+
+    One indexed lookup per request: the primary key when the token carries
+    `uid` (every token this server issues does), or the unique username index
+    as a fallback for tokens minted before B2 added the claim. Returns None
+    when the account no longer exists. Deliberately NOT cached — a cache is
+    exactly where the stale-role/stale-status bug this design avoids would
+    creep back in, and a PK read on a pooled connection costs nothing worth
+    trading correctness for.
+    """
+    row = None
+    if uid is not None:
+        row = await get_by_id(conn, int(uid))
+    if row is None and username:
+        row = await get_by_username(conn, username)
+    if row is None:
+        return None
+    return User(
+        id=row["id"],
+        username=row["username"],
+        email=row["email"],
+        role=row["role"],
+        status=row["status"],
+    )
+
+
+async def authenticate(conn, username: str, password: str) -> dict:
+    """Verify credentials against the users table and return the row.
+
+    Raises InvalidCredentials for BOTH an unknown username and a wrong
+    password (same exception, same message, same PBKDF2 cost), so login is
+    not a username-enumeration oracle. AccountNotActive is raised only after
+    the password checked out — see the enumeration note in routers/auth.py.
+    """
+    row = await get_by_username(conn, username)
+    if row is None:
+        verify_password(password, _dummy_hash())  # timing equaliser
+        raise InvalidCredentials("invalid credentials")
+    if not verify_password(password, row["password_hash"]):
+        raise InvalidCredentials("invalid credentials")
+    if row["status"] != "active":
+        raise AccountNotActive(row["status"])
+    return row
+
+
+def account_dict(row, meal_count: int | None = None) -> dict:
+    """The ONLY wire shape for a user row: account metadata, whitelisted.
+
+    `password_hash`, `suspension_reason` internals and anything from `meals`
+    or `user_settings` are structurally excluded — the admin-never-sees-user-
+    data invariant is enforced by what this function can express. The
+    optional `meal_count` is a bare COUNT (non-content aggregate) so admins
+    can see account activity without seeing any meal.
+    """
+
+    def ts(key: str):
+        value = row.get(key)
+        return iso(value) if isinstance(value, datetime) else value
+
+    account = {
+        "id": row["id"],
+        "username": row["username"],
+        "email": row.get("email"),
+        "role": row["role"],
+        "status": row["status"],
+        "created_at": ts("created_at"),
+        "approved_at": ts("approved_at"),
+        "suspended_at": ts("suspended_at"),
+        "max_private_recipes": row.get("max_private_recipes"),
+    }
+    if meal_count is not None:
+        account["meal_count"] = meal_count
+    return account
+
+
+def _duplicate_field(exc: pg_errors.UniqueViolation) -> str:
+    constraint = getattr(getattr(exc, "diag", None), "constraint_name", "") or ""
+    if "email" in constraint:
+        return "email"
+    return "username"
+
+
+async def record_audit(conn, actor_id: int | None, action: str, target_user_id: int,
+                       detail: str | None = None) -> None:
+    """Append one admin_audit_log row. `actor_id` is NULL for operations that
+    did not come from an API admin session (e.g. scripts/manage_users.py).
+    `detail` must never contain a password, hash, or token."""
+    await conn.execute(
+        "INSERT INTO admin_audit_log (actor_user_id, action, target_user_id, detail)"
+        " VALUES (%s, %s, %s, %s)",
+        (actor_id, action, target_user_id, detail),
+    )
+
+
+async def create_user(conn, *, username: str, password: str, email: str | None = None,
+                      role: str = "user", status: str = "active",
+                      actor_id: int | None = None) -> dict:
+    """Create an account plus its (empty) user_settings row in one transaction.
+
+    Admin-created accounts (`actor_id` set) start active and are recorded as
+    approved by the actor; self-registration passes status="pending" and no
+    actor, and cannot log in until an admin approves it.
+    """
+    if role not in ROLES:
+        raise InvalidUserState(f"role must be one of {', '.join(ROLES)}")
+    if status not in STATUSES:
+        raise InvalidUserState(f"status must be one of {', '.join(STATUSES)}")
+    check_password_strength(password)
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(
+                "INSERT INTO users (username, email, password_hash, role, status,"
+                " approved_at, approved_by)"
+                " VALUES (%s, %s, %s, %s, %s, CASE WHEN %s::text = 'active' THEN now() END, %s)"
+                " RETURNING *",
+                (username, email, hash_password(password), role, status, status, actor_id),
+            )
+            row = await cur.fetchone()
+            # Every account owns a settings row from birth; B3 endpoints
+            # read/update it and must never have to create it lazily under
+            # concurrent requests.
+            await conn.execute(
+                "INSERT INTO user_settings (user_id) VALUES (%s)"
+                " ON CONFLICT (user_id) DO NOTHING",
+                (row["id"],),
+            )
+            if actor_id is not None:
+                await record_audit(
+                    conn, actor_id, "user.create", row["id"],
+                    f"username={username} role={role} status={status}",
+                )
+        return row
+    except pg_errors.UniqueViolation as exc:
+        raise DuplicateField(_duplicate_field(exc)) from exc
+
+
+async def set_password(conn, user_id: int, password: str) -> None:
+    check_password_strength(password)
+    await conn.execute(
+        "UPDATE users SET password_hash = %s, updated_at = now() WHERE id = %s",
+        (hash_password(password), user_id),
+    )
+
+
+async def change_password(conn, user_id: int, current_password: str,
+                          new_password: str) -> None:
+    """Self-service change: proves knowledge of the current password first."""
+    row = await _require_user(conn, user_id)
+    if not verify_password(current_password, row["password_hash"]):
+        raise BadCurrentPassword("current password is incorrect")
+    await set_password(conn, user_id, new_password)
+
+
+async def approve_user(conn, actor_id: int | None, user_id: int) -> dict:
+    row = await _require_user(conn, user_id)
+    if row["status"] != "pending":
+        raise InvalidUserState(f"only a pending user can be approved (status: {row['status']})")
+    async with conn.transaction():
+        cur = await conn.execute(
+            "UPDATE users SET status = 'active', approved_at = now(), approved_by = %s,"
+            " updated_at = now() WHERE id = %s RETURNING *",
+            (actor_id, user_id),
+        )
+        updated = await cur.fetchone()
+        await record_audit(conn, actor_id, "user.approve", user_id)
+    return updated
+
+
+async def suspend_user(conn, actor_id: int | None, user_id: int, reason: str) -> dict:
+    row = await _require_user(conn, user_id)
+    if actor_id is not None and actor_id == user_id:
+        raise SelfOperation("an admin cannot suspend their own account")
+    if row["status"] == "suspended":
+        raise InvalidUserState("user is already suspended")
+    async with conn.transaction():
+        cur = await conn.execute(
+            "UPDATE users SET status = 'suspended', suspended_at = now(),"
+            " suspension_reason = %s, updated_at = now() WHERE id = %s RETURNING *",
+            (reason, user_id),
+        )
+        updated = await cur.fetchone()
+        await record_audit(conn, actor_id, "user.suspend", user_id, reason)
+    return updated
+
+
+async def reactivate_user(conn, actor_id: int | None, user_id: int) -> dict:
+    row = await _require_user(conn, user_id)
+    if row["status"] != "suspended":
+        raise InvalidUserState(f"only a suspended user can be reactivated (status: {row['status']})")
+    async with conn.transaction():
+        cur = await conn.execute(
+            "UPDATE users SET status = 'active', suspended_at = NULL, suspension_reason = NULL,"
+            " updated_at = now() WHERE id = %s RETURNING *",
+            (user_id,),
+        )
+        updated = await cur.fetchone()
+        await record_audit(conn, actor_id, "user.reactivate", user_id)
+    return updated
+
+
+async def set_role(conn, actor_id: int | None, user_id: int, role: str) -> dict:
+    row = await _require_user(conn, user_id)
+    if role not in ROLES:
+        raise InvalidUserState(f"role must be one of {', '.join(ROLES)}")
+    if actor_id is not None and actor_id == user_id:
+        # Locks the admin panel against self-inflicted lockout: the last
+        # admin must not be able to demote itself through the API.
+        raise SelfOperation("an admin cannot change their own role")
+    async with conn.transaction():
+        cur = await conn.execute(
+            "UPDATE users SET role = %s, updated_at = now() WHERE id = %s RETURNING *",
+            (role, user_id),
+        )
+        updated = await cur.fetchone()
+        await record_audit(
+            conn, actor_id, "user.set_role", user_id, f"role {row['role']} -> {role}"
+        )
+    return updated
+
+
+async def set_quota(conn, actor_id: int | None, user_id: int,
+                    max_private_recipes: int | None) -> dict:
+    await _require_user(conn, user_id)
+    async with conn.transaction():
+        cur = await conn.execute(
+            "UPDATE users SET max_private_recipes = %s, updated_at = now()"
+            " WHERE id = %s RETURNING *",
+            (max_private_recipes, user_id),
+        )
+        updated = await cur.fetchone()
+        await record_audit(
+            conn, actor_id, "user.set_quota", user_id,
+            f"max_private_recipes={max_private_recipes}",
+        )
+    return updated
+
+
+async def reset_password(conn, actor_id: int | None, user_id: int, password: str) -> dict:
+    """Admin password reset. NOTE: stateless JWTs issued before the reset stay
+    cryptographically valid until they expire — suspension, not a reset, is
+    the immediate kill switch (docs/STACK.md §5). The audit detail never
+    records the password or its hash."""
+    row = await _require_user(conn, user_id)
+    async with conn.transaction():
+        check_password_strength(password)
+        await conn.execute(
+            "UPDATE users SET password_hash = %s, updated_at = now() WHERE id = %s",
+            (hash_password(password), user_id),
+        )
+        await record_audit(conn, actor_id, "user.reset_password", user_id)
+    return await get_by_id(conn, user_id) or row
+
+
+def verify_captcha(token: str | None, settings) -> bool:
+    """EXTENSION POINT — captcha verification. DO NOT SHIP REGISTRATION
+    PUBLIC WITHOUT IMPLEMENTING THIS (docs/REGISTRATION.md §3).
+
+    Registration is flag-gated (REGISTRATION_ENABLED=false by default) and
+    no captcha provider is wired up yet. When one is chosen (Cloudflare
+    Turnstile, hCaptcha, or a self-hosted challenge), implement it HERE:
+    verify `token` server-side against the provider's siteverify endpoint
+    (secret from Settings, never from the client) and return False on any
+    failure, timeout, or replay. The router already forwards the client's
+    `captcha_token` into this function — the plug-in point is the body below.
+    The stub accepts everything so the pending->approved state machine is
+    fully testable today.
+    """
+    return True
+
+
+def queue_email_confirmation(row: dict) -> None:
+    """EXTENSION POINT — email confirmation. Deliberately a no-op today: no
+    mail transport is configured (docs/REGISTRATION.md §4).
+
+    The intended flow stores a single-use, expiring confirmation token hash
+    against the pending account and mails the link; the account only becomes
+    visible for admin approval once the address is confirmed. When
+    implemented this must QUEUE the mail (never send inline in the request
+    path) and must never raise for a successfully created user.
+    """
+    return None
+
+
+async def register(conn, *, username: str, password: str, email: str | None = None,
+                   captcha_token: str | None = None, settings=None) -> dict:
+    """Public self-registration: creates a `pending` account that cannot log
+    in until an admin approves it. Only reachable when REGISTRATION_ENABLED
+    is true (checked by the router); see docs/REGISTRATION.md for the full
+    intended flow and what is stubbed."""
+    if not verify_captcha(captcha_token, settings):
+        raise CaptchaRejected("captcha verification failed")
+    row = await create_user(conn, username=username, password=password, email=email,
+                            status="pending")
+    queue_email_confirmation(row)
+    return row
+
+
+async def list_users(conn, page: int = 1, limit: int = 20) -> dict:
+    """Admin account list: metadata + a bare meal COUNT per user.
+
+    The invariant lives in this query: it selects from `users` only, and the
+    single meals reference is COUNT(*) — no meal name, date, note, or setting
+    can reach an admin through it.
+    """
+    page, limit = clamp_pagination(page, limit)
+    cur = await conn.execute("SELECT COUNT(*) AS c FROM users")
+    total = (await cur.fetchone())["c"]
+    cur = await conn.execute(
+        "SELECT u.id, u.username, u.email, u.role, u.status, u.created_at, u.approved_at,"
+        " u.suspended_at, u.max_private_recipes,"
+        " (SELECT COUNT(*) FROM meals m WHERE m.user_id = u.id) AS meal_count"
+        " FROM users u ORDER BY u.id LIMIT %s OFFSET %s",
+        (limit, (page - 1) * limit),
+    )
+    rows = await cur.fetchall()
+    return {
+        "total": total,
+        "items": [account_dict(r, meal_count=r["meal_count"]) for r in rows],
+        "pagination": offset_pagination_meta(page, limit, total),
+    }
+
+
+async def list_audit(conn, page: int = 1, limit: int = 20) -> dict:
+    """Admin audit feed: audit rows joined to USERNAMES only. Still no user
+    data — the join resolves actor/target ids to account metadata."""
+    page, limit = clamp_pagination(page, limit)
+    cur = await conn.execute("SELECT COUNT(*) AS c FROM admin_audit_log")
+    total = (await cur.fetchone())["c"]
+    cur = await conn.execute(
+        "SELECT a.id, a.actor_user_id, au.username AS actor_username, a.action,"
+        " a.target_user_id, tu.username AS target_username, a.detail, a.created_at"
+        " FROM admin_audit_log a"
+        " LEFT JOIN users au ON au.id = a.actor_user_id"
+        " LEFT JOIN users tu ON tu.id = a.target_user_id"
+        " ORDER BY a.id DESC LIMIT %s OFFSET %s",
+        (limit, (page - 1) * limit),
+    )
+    rows = await cur.fetchall()
+    items = [
+        {
+            "id": r["id"],
+            "actor_user_id": r["actor_user_id"],
+            "actor_username": r["actor_username"],
+            "action": r["action"],
+            "target_user_id": r["target_user_id"],
+            "target_username": r["target_username"],
+            "detail": r["detail"],
+            "created_at": iso(r["created_at"]) if isinstance(r["created_at"], datetime)
+            else r["created_at"],
+        }
+        for r in rows
+    ]
+    return {
+        "total": total,
+        "items": items,
+        "pagination": offset_pagination_meta(page, limit, total),
+    }

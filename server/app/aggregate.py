@@ -103,8 +103,8 @@ def meal_type_for_time(time_str: str | None) -> str:
 
 def _meal_dict(row) -> dict:
     """Row -> wire dict. `user_id` stays internal (not part of the API
-    contract; B2 decides if/when it is exposed), `meal_type` is derived, and
-    temporal values are serialised exactly as the sqlite TEXT contract did."""
+    contract), `meal_type` is derived, and temporal values are serialised
+    exactly as the sqlite TEXT contract did."""
     meal = dict(row)
     meal.pop("user_id", None)
     if isinstance(meal.get("date"), date_type):
@@ -121,25 +121,18 @@ def _round(value) -> float:
     return round(value or 0.0, 2)
 
 
-async def resolve_user_id(conn, settings) -> int:
-    """Owner id for new meals.
-
-    B1: every meal belongs to the seeded admin user — auth is still env-based
-    and there is exactly one account. B2 replaces this with the authenticated
-    request user; the `meals.user_id` column and index already exist.
-    """
-    cur = await conn.execute("SELECT id FROM users WHERE username = %s", (settings.admin_user,))
-    row = await cur.fetchone()
-    if row is None:
-        raise RuntimeError(
-            f"no user named {settings.admin_user!r} — startup seeding did not run"
-        )
-    return row["id"]
+# TENANCY RULE (B2): every function below takes the authenticated requester's
+# `user_id` and EVERY query filters by it — reads, writes, and deletes. A meal
+# belonging to another user is indistinguishable from a nonexistent one: the
+# function returns None/empty and the router answers 404 (never 403, which
+# would leak the record's existence). `user_id` sits directly after `conn` in
+# every signature so a missing scope argument is a loud TypeError, not a
+# silent cross-tenant leak. There is no "any user" variant, and admins get no
+# privileged path: an admin calling these sees exactly their own meals.
 
 
-async def create_meal(conn, data: dict, settings, now=None) -> dict:
+async def create_meal(conn, user_id: int, data: dict, now=None) -> dict:
     now = now or now_utc()
-    user_id = await resolve_user_id(conn, settings)
     values = [_coerce(col, data.get(col)) for col in MEAL_COLUMNS]
     cur = await conn.execute(
         "INSERT INTO meals (user_id, date, time, meal_name, quantity, unit, calories, protein,"
@@ -150,27 +143,31 @@ async def create_meal(conn, data: dict, settings, now=None) -> dict:
     return _meal_dict(await cur.fetchone())
 
 
-async def get_meal(conn, meal_id: int) -> dict | None:
-    cur = await conn.execute("SELECT * FROM meals WHERE id = %s", (meal_id,))
+async def get_meal(conn, user_id: int, meal_id: int) -> dict | None:
+    cur = await conn.execute(
+        "SELECT * FROM meals WHERE id = %s AND user_id = %s", (meal_id, user_id)
+    )
     row = await cur.fetchone()
     return _meal_dict(row) if row else None
 
 
-async def update_meal(conn, meal_id: int, data: dict) -> dict | None:
-    if await get_meal(conn, meal_id) is None:
+async def update_meal(conn, user_id: int, meal_id: int, data: dict) -> dict | None:
+    if await get_meal(conn, user_id, meal_id) is None:
         return None
     fields = [col for col in MEAL_COLUMNS if col in data]
     if fields:
         assignments = ", ".join(f"{col} = %s" for col in fields)
         await conn.execute(
-            f"UPDATE meals SET {assignments} WHERE id = %s",
-            [_coerce(col, data[col]) for col in fields] + [meal_id],
+            f"UPDATE meals SET {assignments} WHERE id = %s AND user_id = %s",
+            [_coerce(col, data[col]) for col in fields] + [meal_id, user_id],
         )
-    return await get_meal(conn, meal_id)
+    return await get_meal(conn, user_id, meal_id)
 
 
-async def delete_meal(conn, meal_id: int) -> bool:
-    cur = await conn.execute("DELETE FROM meals WHERE id = %s", (meal_id,))
+async def delete_meal(conn, user_id: int, meal_id: int) -> bool:
+    cur = await conn.execute(
+        "DELETE FROM meals WHERE id = %s AND user_id = %s", (meal_id, user_id)
+    )
     return cur.rowcount > 0
 
 
@@ -192,18 +189,20 @@ def offset_pagination_meta(page: int, limit: int, total: int) -> dict:
     }
 
 
-async def list_meals(conn, date: str | None = None, page: int = 1, limit: int = DEFAULT_LIMIT,
-                     after: int | None = None) -> dict:
-    """Paged meal list, newest date first and chronological within a date.
+async def list_meals(conn, user_id: int, date: str | None = None, page: int = 1,
+                     limit: int = DEFAULT_LIMIT, after: int | None = None) -> dict:
+    """Paged meal list for ONE user, newest date first and chronological
+    within a date.
 
     `after` is a cursor (id > after) layered on top of offset paging. `total`
-    reflects the date filter only, not the cursor — matching the Express
-    backend, which counted the whole filtered set.
+    reflects the user + date filter only, not the cursor — matching the
+    Express backend, which counted the whole filtered set.
     """
     page, limit = clamp_pagination(page, limit)
 
-    where = []
-    params = []
+    # The tenancy filter is unconditional and always the first predicate.
+    where = ["user_id = %s"]
+    params: list = [user_id]
     if date:
         # An unparseable filter matched nothing when the column was TEXT; a
         # NULL bind parameter reproduces that instead of raising a cast error.
@@ -215,7 +214,7 @@ async def list_meals(conn, date: str | None = None, page: int = 1, limit: int = 
     if after is not None:
         where.append("id > %s")
         params.append(after)
-    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    clause = "WHERE " + " AND ".join(where)
 
     cur = await conn.execute(f"SELECT COUNT(*) AS c FROM meals {clause}", params)
     total = (await cur.fetchone())["c"]
@@ -244,15 +243,17 @@ def _sums_from_row(row) -> dict:
     return {f"total_{col}": _round(row[f"total_{col}"]) for col in SUM_COLUMNS}
 
 
-async def get_daily_summary(conn, date: str) -> dict:
+async def get_daily_summary(conn, user_id: int, date: str) -> dict:
     d = parse_date(date)
     cur = await conn.execute(
-        f"SELECT COUNT(*) AS meal_count, {_sums_select()} FROM meals WHERE date = %s",
-        (d,),
+        f"SELECT COUNT(*) AS meal_count, {_sums_select()} FROM meals"
+        " WHERE user_id = %s AND date = %s",
+        (user_id, d),
     )
     totals = await cur.fetchone()
     cur = await conn.execute(
-        "SELECT * FROM meals WHERE date = %s ORDER BY time ASC", (d,)
+        "SELECT * FROM meals WHERE user_id = %s AND date = %s ORDER BY time ASC",
+        (user_id, d),
     )
     meals = await cur.fetchall()
     return {
@@ -263,8 +264,9 @@ async def get_daily_summary(conn, date: str) -> dict:
     }
 
 
-async def get_weekly_summary(conn, end_date: str, days: int = 7) -> dict:
-    """Daily totals for the `days` ending on `end_date` (inclusive).
+async def get_weekly_summary(conn, user_id: int, end_date: str, days: int = 7) -> dict:
+    """Daily totals for the `days` ending on `end_date` (inclusive), for ONE
+    user.
 
     One grouped query over the whole range instead of the Express backend's
     one query per day (N+1); days with no meals are filled with zeros.
@@ -277,8 +279,8 @@ async def get_weekly_summary(conn, end_date: str, days: int = 7) -> dict:
 
     cur = await conn.execute(
         f"SELECT date, COUNT(*) AS meal_count, {_sums_select()} FROM meals"
-        " WHERE date BETWEEN %s AND %s GROUP BY date",
-        (start, end),
+        " WHERE user_id = %s AND date BETWEEN %s AND %s GROUP BY date",
+        (user_id, start, end),
     )
     rows = await cur.fetchall()
     by_date = {r["date"]: r for r in rows}  # keyed by datetime.date

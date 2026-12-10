@@ -306,7 +306,9 @@ def test_get_unparseable_json_column_is_null(client, auth):
 def test_get_missing_is_404(client, auth, foods):
     r = client.get("/api/v1/foods/99999", headers=auth)
     assert r.status_code == 404
-    assert r.json()["error"] == {"code": "not_found", "message": "Food not found"}
+    assert r.json()["error"] == {
+        "code": "not_found", "message": "Food not found", "details": {},
+    }
 
 
 def test_get_non_integer_id_is_4xx(client, auth, foods):

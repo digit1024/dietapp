@@ -3,16 +3,26 @@ import time
 from collections import deque
 
 import jwt
-from fastapi import Header, HTTPException
+from fastapi import Depends, Header, HTTPException
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 
+from . import users
 from .config import get_settings
 from .db import get_pool
 from .security import decode_token
+from .users import User
 
 API_PREFIX = "/api/v1"
 LOGIN_PATH = "/api/v1/login"
+REGISTER_PATH = "/api/v1/register"
+
+
+def _unauthorized(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=401,
+        detail={"code": "unauthorized", "message": message, "details": {}},
+    )
 
 
 async def db_conn():
@@ -22,22 +32,65 @@ async def db_conn():
         yield conn
 
 
-def current_user(authorization: str = Header(default="")) -> str:
+async def current_user(
+    conn=Depends(db_conn), authorization: str = Header(default="")
+) -> User:
+    """Resolve the bearer AND re-verify the account against the database.
+
+    The token's `uid`/`role` claims are identity hints, never authorisation:
+    JWTs are stateless and live up to 7 days, so trusting the claims would let
+    a suspended or demoted user keep working access until expiry. Instead
+    every request performs one indexed lookup (PK when `uid` is present) via
+    users.load_for_auth and enforces the CURRENT status and role from the DB.
+    Suspension therefore kills already-issued tokens immediately, and demotion
+    strips admin powers immediately. The lookup is deliberately not cached —
+    any cache TTL would reintroduce exactly the staleness bug this design
+    avoids, and a PK read on the request's own pooled connection is cheap.
+    """
     settings = get_settings()
     if not authorization.lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=401,
-            detail={"code": "unauthorized", "message": "Missing bearer token"},
-        )
+        raise _unauthorized("Missing bearer token")
     token = authorization.split(" ", 1)[1].strip()
     try:
         payload = decode_token(token, settings)
     except jwt.PyJWTError:
+        raise _unauthorized("Invalid or expired token")
+    user = await users.load_for_auth(
+        conn, uid=payload.get("uid"), username=payload.get("sub")
+    )
+    if user is None:
+        # Account deleted since the token was minted — same generic 401 as a
+        # bad signature; do not reveal which.
+        raise _unauthorized("Invalid or expired token")
+    if user.status != "active":
+        # Distinct codes (account_suspended / account_pending) so a client can
+        # explain the forced sign-out. Only a holder of a validly signed token
+        # for THIS account ever sees them, so they leak nothing to attackers.
+        code = "account_suspended" if user.status == "suspended" else "account_pending"
+        message = "Account suspended" if user.status == "suspended" else (
+            "Account pending approval"
+        )
         raise HTTPException(
             status_code=401,
-            detail={"code": "unauthorized", "message": "Invalid or expired token"},
+            detail={"code": code, "message": message, "details": {}},
         )
-    return payload["sub"]
+    return user
+
+
+def require_admin(user: User = Depends(current_user)) -> User:
+    """403 gate for admin-only routes. `user.role` is the value
+    current_user just read from the database — never the token claim — so a
+    demoted admin loses access on their very next request."""
+    if user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "forbidden",
+                "message": "Admin access required",
+                "details": {},
+            },
+        )
+    return user
 
 
 class SlidingWindowLimiter:
@@ -65,6 +118,34 @@ class SlidingWindowLimiter:
             hits.append(stamp)
             return True
 
+    def blocked(self, key: str, limit: int, window: float, now: float | None = None) -> bool:
+        """Report whether the key has already used its budget, WITHOUT
+        recording a hit. Paired with record() for failure-counting limiters
+        (only failures should consume the budget)."""
+        stamp = time.monotonic() if now is None else now
+        cutoff = stamp - window
+        with self._lock:
+            hits = self._hits.get(key)
+            if not hits:
+                return False
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            return len(hits) >= limit
+
+    def record(self, key: str, window: float, now: float | None = None) -> None:
+        """Record one hit unconditionally (the failure half of blocked())."""
+        stamp = time.monotonic() if now is None else now
+        cutoff = stamp - window
+        with self._lock:
+            hits = self._hits.setdefault(key, deque())
+            while hits and hits[0] <= cutoff:
+                hits.popleft()
+            hits.append(stamp)
+
+    def clear_key(self, key: str) -> None:
+        with self._lock:
+            self._hits.pop(key, None)
+
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
@@ -72,12 +153,44 @@ class SlidingWindowLimiter:
 
 GLOBAL_LIMITER = SlidingWindowLimiter()
 LOGIN_LIMITER = SlidingWindowLimiter()
+# Per-USERNAME failed-login budget (in addition to LOGIN_LIMITER's per-IP
+# budget), so one account cannot be brute-forced from many IPs. Counts
+# failures only; a successful login clears the user's counter, so an honest
+# user is never locked out by someone else's attack for longer than the
+# sliding window. In-process like the other limiters (see class docstring).
+LOGIN_FAIL_LIMITER = SlidingWindowLimiter()
 
 
 def reset_rate_limits() -> None:
     """Drop all accumulated counters. Used by the test harness between tests."""
     GLOBAL_LIMITER.reset()
     LOGIN_LIMITER.reset()
+    LOGIN_FAIL_LIMITER.reset()
+
+
+def _login_fail_key(username: str) -> str:
+    # Case-folded: rotating the case of a known username must not give an
+    # attacker a fresh budget (DB lookups stay exact-match).
+    return "login-fail:" + username.casefold()
+
+
+def login_throttle_blocked(username: str) -> bool:
+    settings = get_settings()
+    return LOGIN_FAIL_LIMITER.blocked(
+        _login_fail_key(username),
+        settings.login_fail_throttle_max,
+        settings.rate_limit_window_seconds,
+    )
+
+
+def record_login_failure(username: str) -> None:
+    LOGIN_FAIL_LIMITER.record(
+        _login_fail_key(username), get_settings().rate_limit_window_seconds
+    )
+
+
+def clear_login_failures(username: str) -> None:
+    LOGIN_FAIL_LIMITER.clear_key(_login_fail_key(username))
 
 
 def _client_ip(scope) -> str:
@@ -125,6 +238,12 @@ class RateLimitMiddleware:
 
         if scope.get("method") == "POST" and path == LOGIN_PATH:
             if not LOGIN_LIMITER.allow(key, settings.login_rate_limit_max, window):
+                await _too_many_requests()(scope, receive, send)
+                return
+        # Public registration (when the flag enables it) is an account-factory
+        # abuse target, so it shares the login budget under its own key space.
+        if scope.get("method") == "POST" and path == REGISTER_PATH:
+            if not LOGIN_LIMITER.allow(f"register:{key}", settings.login_rate_limit_max, window):
                 await _too_many_requests()(scope, receive, send)
                 return
 

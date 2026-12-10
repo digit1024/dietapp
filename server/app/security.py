@@ -28,9 +28,22 @@ def effective_admin_hash(settings) -> str:
     return hash_password(settings.admin_password)
 
 
-def create_token(subject: str, settings) -> str:
+def create_token(username: str, settings, *, uid: int | None = None,
+                 role: str | None = None) -> str:
+    """HS256 access token for `username`.
+
+    `uid`/`role` ride along as convenience claims (clients, log correlation),
+    but authorisation NEVER trusts them: tokens live up to 7 days, so
+    deps.current_user reloads the account from the database on every request
+    and enforces the CURRENT role/status (docs/STACK.md §5). A token without
+    `uid` (pre-B2 mint) is still resolvable via `sub`.
+    """
     now = int(time.time())
-    payload = {"sub": subject, "iat": now, "exp": now + settings.jwt_ttl_seconds}
+    payload = {"sub": username, "iat": now, "exp": now + settings.jwt_ttl_seconds}
+    if uid is not None:
+        payload["uid"] = uid
+    if role is not None:
+        payload["role"] = role
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_alg)
 
 

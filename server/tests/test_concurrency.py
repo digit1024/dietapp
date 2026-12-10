@@ -19,7 +19,7 @@ import asyncio
 
 import httpx
 import pytest
-from conftest import ADMIN_PASSWORD, ADMIN_USER, reset_db, sample_meal
+from conftest import ADMIN_PASSWORD, ADMIN_USER, create_user, reset_db, sample_meal, sync_conn
 
 from app import aggregate as agg
 from app.deps import reset_rate_limits
@@ -41,10 +41,9 @@ async def aclient():
             yield c
 
 
-async def _auth_headers(aclient) -> dict:
-    r = await aclient.post(
-        "/api/v1/login", json={"username": ADMIN_USER, "password": ADMIN_PASSWORD}
-    )
+async def _auth_headers(aclient, username: str = ADMIN_USER,
+                        password: str = ADMIN_PASSWORD) -> dict:
+    r = await aclient.post("/api/v1/login", json={"username": username, "password": password})
     assert r.status_code == 200, r.text
     return {"Authorization": "Bearer " + r.json()["access_token"]}
 
@@ -102,3 +101,43 @@ async def test_concurrent_mixed_endpoints_share_the_pool_safely(aclient):
     await asyncio.gather(*(touch(i) for i in ids))
     body = (await aclient.get("/api/v1/meals", headers=headers)).json()
     assert body["total"] == 0
+
+
+@pytest.mark.anyio
+async def test_two_users_concurrently_never_see_each_others_data(aclient):
+    # The pool AND the per-request user scoping under true concurrency: two
+    # authenticated users hammer writes/reads/summaries in parallel; neither
+    # may ever observe a single meal of the other (no crossed connections,
+    # no leaked user_id between requests sharing the event loop).
+    alice_id = create_user("alice", "alice-pass-123")
+    bob_id = create_user("bob", "bob-pass-1234")
+    alice = await _auth_headers(aclient, "alice", "alice-pass-123")
+    bob = await _auth_headers(aclient, "bob", "bob-pass-1234")
+
+    async def workload(headers: dict, tag: str) -> None:
+        for i in range(6):
+            r = await aclient.post(
+                "/api/v1/meals", headers=headers,
+                json=sample_meal(date=agg.today(), meal_name=f"{tag}-{i}", calories=100 + i),
+            )
+            assert r.status_code == 201, r.text
+            assert "user_id" not in r.json()
+        listing = (await aclient.get("/api/v1/meals?limit=100", headers=headers)).json()
+        assert listing["total"] == 6
+        assert all(m["meal_name"].startswith(tag + "-") for m in listing["items"])
+        summary = (
+            await aclient.get(f"/api/v1/meals/summary/{agg.today()}", headers=headers)
+        ).json()
+        assert summary["meal_count"] == 6
+        # 100+101+…+105 = 615 — bob's identical-shaped totals must not bleed in.
+        assert summary["total_calories"] == 615
+
+    await asyncio.gather(workload(alice, "alice"), workload(bob, "bob"))
+
+    with sync_conn() as conn:
+        for user_id, tag in ((alice_id, "alice"), (bob_id, "bob")):
+            rows = conn.execute(
+                "SELECT meal_name FROM meals WHERE user_id = %s", (user_id,)
+            ).fetchall()
+            assert len(rows) == 6
+            assert all(r["meal_name"].startswith(tag + "-") for r in rows)

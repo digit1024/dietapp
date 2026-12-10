@@ -15,7 +15,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import RateLimitMiddleware, SecurityHeadersMiddleware
-from .routers import auth, foods, meals
+from .routers import admin, auth, foods, meals
 
 
 def _cache_control(path: str) -> str | None:
@@ -93,6 +93,8 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
     app.include_router(meals.router, prefix="/api/v1", tags=["meals"])
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])
+    # The admin surface is accounts-only by design — see routers/admin.py.
+    app.include_router(admin.router, prefix="/api/v1", tags=["admin"])
 
     @app.get("/healthz")
     async def healthz():
@@ -100,11 +102,18 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exc(_, exc: StarletteHTTPException):
+        # One envelope everywhere, `details` always present (docs/STACK.md §4).
         detail = exc.detail
-        body = {"error": detail} if isinstance(detail, dict) else {
-            "error": {"code": str(exc.status_code), "message": str(detail)}
-        }
-        return JSONResponse(status_code=exc.status_code, content=body)
+        if isinstance(detail, dict):
+            envelope = dict(detail)
+            envelope.setdefault("details", {})
+        else:
+            envelope = {
+                "code": str(exc.status_code),
+                "message": str(detail),
+                "details": {},
+            }
+        return JSONResponse(status_code=exc.status_code, content={"error": envelope})
 
     @app.exception_handler(RequestValidationError)
     async def validation_exc(_, exc: RequestValidationError):

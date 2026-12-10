@@ -1,3 +1,3 @@
-from . import auth, foods, meals
+from . import admin, auth, foods, meals
 
-__all__ = ["auth", "meals", "foods"]
+__all__ = ["admin", "auth", "meals", "foods"]

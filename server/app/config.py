@@ -54,6 +54,19 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = 900
     login_rate_limit_max: int = 10
 
+    # FAILED-login budget per username over the same window, in addition to
+    # the per-IP budget above: a targeted brute force against one account is
+    # slowed even when the attacker rotates source IPs. Counts failures only;
+    # a successful login clears the counter (see deps.LOGIN_FAIL_LIMITER).
+    login_fail_throttle_max: int = 10
+
+    # Self-service registration (POST /api/v1/register) is scaffolded but
+    # DISABLED by default: while false the route answers 404 like any unknown
+    # path. See docs/REGISTRATION.md for the intended end-state flow and the
+    # captcha / email-confirmation extension points that must be implemented
+    # before this is ever turned on for a public deployment.
+    registration_enabled: bool = False
+
     # Comma-separated list of allowed cross-origin hosts, e.g.
     # "http://localhost:5173". Empty (the default) allows no cross-origin
     # requests at all — the web client is served same-origin from static_dir.

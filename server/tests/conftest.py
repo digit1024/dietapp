@@ -65,6 +65,13 @@ os.environ.setdefault("ADMIN_PASSWORD_HASH", "")
 os.environ["RATE_LIMIT_MAX"] = "100000"
 os.environ["RATE_LIMIT_WINDOW_SECONDS"] = "900"
 os.environ["LOGIN_RATE_LIMIT_MAX"] = "5"
+# Equal to the per-IP login budget so the inherited per-IP tests keep tripping
+# the IP limiter first; the per-username throttle is tested explicitly with
+# multiple client addresses (see test_auth.py).
+os.environ["LOGIN_FAIL_THROTTLE_MAX"] = "5"
+# Registration is flag-gated and OFF by default; test_registration.py flips a
+# settings copy on to exercise the enabled path.
+os.environ["REGISTRATION_ENABLED"] = "false"
 os.environ["CORS_ORIGINS"] = ""
 # Small pool: proves request queuing works in the concurrency tests.
 os.environ["DB_POOL_MIN_SIZE"] = "1"
@@ -155,13 +162,67 @@ def sync_conn() -> psycopg.Connection:
 
 def reset_db() -> None:
     with sync_conn() as conn:
-        conn.execute("TRUNCATE users, meals, foods, user_settings RESTART IDENTITY CASCADE")
+        conn.execute(
+            "TRUNCATE users, meals, foods, user_settings, admin_audit_log"
+            " RESTART IDENTITY CASCADE"
+        )
 
 
 def admin_id(conn) -> int:
     row = conn.execute("SELECT id FROM users WHERE username = %s", (ADMIN_USER,)).fetchone()
     assert row is not None, "admin user missing — use the `client` fixture first"
     return row["id"]
+
+
+def user_id_of(conn, username: str) -> int:
+    row = conn.execute("SELECT id FROM users WHERE username = %s", (username,)).fetchone()
+    assert row is not None, f"no user named {username!r}"
+    return row["id"]
+
+
+DEFAULT_USER_PASSWORD = "user-pass-123"
+
+
+def create_user(username: str, password: str = DEFAULT_USER_PASSWORD, *,
+                role: str = "user", status: str = "active", email: str | None = None) -> int:
+    """Insert an account (+ its settings row) directly and return its id.
+
+    Bypasses the API on purpose: tenancy/isolation tests must be able to set
+    up ANY account state (pending, suspended, second admin) without depending
+    on the endpoints under test. Passwords are hashed with the app's own
+    security module — never a second scheme.
+    """
+    from app.security import hash_password
+
+    with sync_conn() as conn:
+        row = conn.execute(
+            "INSERT INTO users (username, email, password_hash, role, status)"
+            " VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (username, email, hash_password(password), role, status),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO user_settings (user_id) VALUES (%s) ON CONFLICT (user_id) DO NOTHING",
+            (row["id"],),
+        )
+        return row["id"]
+
+
+def set_user_field(username: str, **fields) -> None:
+    """Direct SQL mutation of account state (suspension, demotion, …) for
+    tests that need to change the DB behind a live token's back."""
+    assignments = ", ".join(f"{col} = %s" for col in fields)
+    with sync_conn() as conn:
+        conn.execute(
+            f"UPDATE users SET {assignments} WHERE username = %s",
+            [*fields.values(), username],
+        )
+
+
+def login_headers(client, username: str, password: str) -> dict:
+    """Log in through the real endpoint and return the Authorization header."""
+    r = client.post("/api/v1/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": "Bearer " + r.json()["access_token"]}
 
 
 @pytest.fixture
@@ -200,13 +261,14 @@ def sample_meal(**overrides):
     return meal
 
 
-def seed_meals(meals):
-    """Insert meals straight into Postgres. Returns wire-shaped dicts
-    (serialised through the domain layer's own row mapper)."""
+def seed_meals(meals, owner_id: int | None = None):
+    """Insert meals straight into Postgres, owned by `owner_id` (default: the
+    seeded admin). Returns wire-shaped dicts (serialised through the domain
+    layer's own row mapper)."""
     from app import aggregate
 
     with sync_conn() as conn:
-        user_id = admin_id(conn)
+        user_id = owner_id if owner_id is not None else admin_id(conn)
         created = []
         for meal in meals:
             values = [user_id] + [meal.get(col) for col in aggregate.MEAL_COLUMNS]

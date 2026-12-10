@@ -162,21 +162,43 @@ def run_migrations(settings: Settings | None = None) -> None:
 
 
 async def ensure_admin_user(conn: psycopg.AsyncConnection, settings: Settings) -> None:
-    """Seed the single admin row B2 will authenticate against.
+    """Seed the bootstrap admin — the FIRST admin only.
+
+    Since B2, login authenticates against the users table; ADMIN_USER /
+    ADMIN_PASSWORD* are read here and nowhere else. They exist so a fresh
+    deployment has one working admin account; operators should change that
+    password after first login (POST /api/v1/me/password or
+    scripts/manage_users.py reset-password).
 
     Idempotent (ON CONFLICT DO NOTHING) and deliberately does not rotate the
-    stored hash when ADMIN_PASSWORD* changes — password management is B2's
-    job. The fast SELECT first keeps the PBKDF2 cost off the common path.
+    stored hash when ADMIN_PASSWORD* changes — a redeploy must not silently
+    resurrect a password the admin has since changed. The fast SELECT first
+    keeps the PBKDF2 cost off the common path.
     """
     from .security import effective_admin_hash
 
     cur = await conn.execute("SELECT id FROM users WHERE username = %s", (settings.admin_user,))
-    if await cur.fetchone():
-        return
+    row = await cur.fetchone()
+    if row:
+        user_id = row["id"]
+    else:
+        cur = await conn.execute(
+            "INSERT INTO users (username, password_hash, role, status, approved_at)"
+            " VALUES (%s, %s, 'admin', 'active', now())"
+            " ON CONFLICT (username) DO NOTHING RETURNING id",
+            (settings.admin_user, effective_admin_hash(settings)),
+        )
+        inserted = await cur.fetchone()
+        if inserted is None:  # lost a race with another starting instance
+            cur = await conn.execute(
+                "SELECT id FROM users WHERE username = %s", (settings.admin_user,)
+            )
+            inserted = await cur.fetchone()
+        user_id = inserted["id"]
+        log.info("seeded bootstrap admin user %r", settings.admin_user)
+    # Every account owns a settings row from birth (see users.create_user);
+    # the bootstrap admin is no exception.
     await conn.execute(
-        "INSERT INTO users (username, password_hash, role, status)"
-        " VALUES (%s, %s, 'admin', 'active')"
-        " ON CONFLICT (username) DO NOTHING",
-        (settings.admin_user, effective_admin_hash(settings)),
+        "INSERT INTO user_settings (user_id) VALUES (%s) ON CONFLICT (user_id) DO NOTHING",
+        (user_id,),
     )
-    log.info("seeded admin user %r", settings.admin_user)

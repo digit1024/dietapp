@@ -1,6 +1,6 @@
 import re
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import (
     AliasChoices,
@@ -13,6 +13,11 @@ from pydantic import (
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^([01]?\d|2[0-3]):[0-5]\d$")
+# 3-32 chars, starting alphanumeric; dots/underscores/hyphens allowed inside.
+USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$")
+# Deliberately permissive: uniqueness and deliverability matter more than
+# shape, and a strict RFC regex rejects real addresses.
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Columns that are genuinely nullable, so an explicit null on update is legal.
 NULLABLE_FIELDS = {"protein", "carbs", "fat", "fiber", "sugar", "notes"}
@@ -60,6 +65,55 @@ def _check_non_negative(value: Optional[float]) -> Optional[float]:
 class LoginIn(BaseModel):
     username: str
     password: str
+
+
+class PasswordChangeIn(BaseModel):
+    """POST /api/v1/me/password. Length of `new_password` is enforced by the
+    users domain (MIN_PASSWORD_LENGTH), not here, so every entry point — API,
+    admin reset, CLI — shares one rule."""
+
+    current_password: str
+    new_password: str
+
+
+class RegisterIn(BaseModel):
+    """POST /api/v1/register — only served when REGISTRATION_ENABLED is true
+    (docs/REGISTRATION.md). `captcha_token` is the client half of the captcha
+    EXTENSION POINT; users.verify_captcha currently accepts everything."""
+
+    username: str = Field(pattern=USERNAME_RE.pattern)
+    password: str = Field(min_length=1)
+    email: Optional[str] = Field(default=None, max_length=254, pattern=EMAIL_RE.pattern)
+    captcha_token: Optional[str] = None
+
+
+class AdminUserCreateIn(BaseModel):
+    username: str = Field(pattern=USERNAME_RE.pattern)
+    password: str = Field(min_length=1)
+    email: Optional[str] = Field(default=None, max_length=254, pattern=EMAIL_RE.pattern)
+    role: Literal["user", "admin"] = "user"
+
+
+class SuspendIn(BaseModel):
+    # The reason is mandatory: it lands in the audit log, and "admin hold"
+    # with no explanation is not accountable power.
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class RoleIn(BaseModel):
+    role: Literal["user", "admin"]
+
+
+class QuotaIn(BaseModel):
+    """`max_private_recipes` override for the B4 recipe quota. The field is
+    REQUIRED and may be explicitly null — null resets to the instance
+    default, so "omitted" and "clear the override" cannot be confused."""
+
+    max_private_recipes: Optional[int] = Field(ge=0)
+
+
+class AdminPasswordResetIn(BaseModel):
+    password: str = Field(min_length=1)
 
 
 class MealCreate(BaseModel):
