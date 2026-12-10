@@ -2,10 +2,6 @@
 # Diet Tracker - Root .gitignore
 # ====================================
 
-# Dependencies
-node_modules/
-# Lockfiles are tracked: required for npm ci in CI and Dependabot updates
-
 # Environment Variables
 .env
 .env.local
@@ -16,21 +12,13 @@ node_modules/
 # Logs
 logs/
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
-pnpm-debug.log*
 
 # Testing
 coverage/
 *.lcov
-.nyc_output
 
 # Build outputs
-dist/
 build/
-dist-ssr/
 
 # OS Files
 .DS_Store
@@ -64,31 +52,6 @@ desktop.ini
 *.tmp
 *.temp
 .cache/
-.parcel-cache/
-
-# Debug
-npm-debug.log*
-.npm
-
-# Optional npm cache directory
-.npm
-
-# Optional eslint cache
-.eslintcache
-
-# Optional REPL history
-.node_repl_history
-
-# Output of 'npm pack'
-*.tgz
-
-# Yarn
-.yarn-integrity
-.yarn/cache
-.yarn/unplugged
-.yarn/build-state.yml
-.yarn/install-state.gz
-.pnp.*
 
 # Local environment
 .local
