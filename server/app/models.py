@@ -48,6 +48,16 @@ NAME_ALIAS = AliasChoices("meal_name", "mealName")
 # every integer to the width of the column it lands in.
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 
+# Finite is not enough for a meal field: two finite-but-huge rows (e.g.
+# `calories = 1e308`) overflow Postgres `sum(double precision)` and would brick
+# every later daily/weekly summary for their owner with a 500. Bound each value
+# to a magnitude no legitimate single meal can reach, well below where a sum
+# over a realistic number of rows could overflow. 1e6 is ~500x a large 2000 kcal
+# meal and orders of magnitude above any macro/quantity a person logs, so it is
+# a storage-sanity ceiling, not diet advice.
+MEAL_NUMERIC_MAX = 1_000_000.0
+MealNumeric = Annotated[float, Field(allow_inf_nan=False, le=MEAL_NUMERIC_MAX)]
+
 INT32_MAX = 2**31 - 1
 NonNegativeInt32 = Annotated[int, Field(ge=0, le=INT32_MAX)]
 
@@ -258,14 +268,14 @@ class MealCreate(BaseModel):
     date: str = Field(validation_alias="date")
     time: str = Field(validation_alias="time")
     meal_name: str = Field(validation_alias=NAME_ALIAS)
-    quantity: FiniteFloat
+    quantity: MealNumeric
     unit: str
-    calories: FiniteFloat
-    protein: Optional[FiniteFloat] = None
-    carbs: Optional[FiniteFloat] = None
-    fat: Optional[FiniteFloat] = None
-    fiber: Optional[FiniteFloat] = None
-    sugar: Optional[FiniteFloat] = None
+    calories: MealNumeric
+    protein: Optional[MealNumeric] = None
+    carbs: Optional[MealNumeric] = None
+    fat: Optional[MealNumeric] = None
+    fiber: Optional[MealNumeric] = None
+    sugar: Optional[MealNumeric] = None
     notes: Optional[str] = None
 
     @field_validator("date")
@@ -303,14 +313,14 @@ class MealUpdate(BaseModel):
     date: Optional[str] = Field(default=None, validation_alias="date")
     time: Optional[str] = Field(default=None, validation_alias="time")
     meal_name: Optional[str] = Field(default=None, validation_alias=NAME_ALIAS)
-    quantity: Optional[FiniteFloat] = None
+    quantity: Optional[MealNumeric] = None
     unit: Optional[str] = None
-    calories: Optional[FiniteFloat] = None
-    protein: Optional[FiniteFloat] = None
-    carbs: Optional[FiniteFloat] = None
-    fat: Optional[FiniteFloat] = None
-    fiber: Optional[FiniteFloat] = None
-    sugar: Optional[FiniteFloat] = None
+    calories: Optional[MealNumeric] = None
+    protein: Optional[MealNumeric] = None
+    carbs: Optional[MealNumeric] = None
+    fat: Optional[MealNumeric] = None
+    fiber: Optional[MealNumeric] = None
+    sugar: Optional[MealNumeric] = None
     notes: Optional[str] = None
 
     @field_validator("date")

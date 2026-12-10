@@ -265,6 +265,24 @@ def test_every_float_field_rejects_non_finite_values(model):
             assert field in _rejected_locs(excinfo), (model.__name__, field, value)
 
 
+@pytest.mark.parametrize(
+    "field", ["quantity", "calories", "protein", "carbs", "fat", "fiber", "sugar"]
+)
+def test_meal_numeric_fields_reject_absurd_magnitudes(field):
+    """A finite-but-huge value overflows Postgres SUM(double precision), which
+    would brick every later summary with a 500. The ceiling is far above any
+    real meal, so it rejects absurdity without rejecting legitimate input."""
+    at_cap = MealCreate(**sample_meal(**{field: models.MEAL_NUMERIC_MAX}))
+    assert getattr(at_cap, field) == models.MEAL_NUMERIC_MAX
+    with pytest.raises(ValidationError) as excinfo:
+        MealCreate(**sample_meal(**{field: models.MEAL_NUMERIC_MAX * 10}))
+    assert field in _rejected_locs(excinfo)
+    # The same bound guards a partial update.
+    with pytest.raises(ValidationError) as excinfo:
+        MealUpdate(**{field: models.MEAL_NUMERIC_MAX * 10})
+    assert field in _rejected_locs(excinfo)
+
+
 @pytest.mark.parametrize("model", NUMERIC_REQUEST_MODELS)
 def test_every_integer_field_is_bounded(model):
     # Far outside both int32 and int64, in both directions: an unbounded field
@@ -281,7 +299,11 @@ def test_legitimate_extremes_still_pass_while_non_finite_ones_do_not(value):
     # The guard must reject NaN/Infinity, not merely tighten the bounds: the
     # documented extremes still have to be accepted.
     assert MealCreate(**sample_meal(calories=0)).calories == 0
-    assert MealCreate(**sample_meal(calories=1e10)).calories == 1e10
+    # The documented ceiling, not an unbounded float: 1e6 is already absurd for
+    # one meal but accepted, so legitimate data is never rejected.
+    assert MealCreate(**sample_meal(calories=models.MEAL_NUMERIC_MAX)).calories == (
+        models.MEAL_NUMERIC_MAX
+    )
     assert GoalsIn(calorie_goal=500).calorie_goal == 500
     assert GoalsIn(calorie_goal=10000).calorie_goal == 10000
     with pytest.raises(ValidationError):

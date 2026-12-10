@@ -1,5 +1,7 @@
+import math
+
 import pytest
-from conftest import sample_meal, seed_meals
+from conftest import sample_meal, seed_meals, strict_json
 
 from app import aggregate as agg
 
@@ -195,6 +197,42 @@ def test_daily_summary_for_empty_day(client, auth):
     assert body["total_calories"] == 0
     assert body["meal_count"] == 0
     assert body["meals"] == []
+
+
+def test_summaries_never_500_on_extreme_stored_data(client, auth):
+    """Rows stored before the input bounds existed (1e308 is finite, so the old
+    FiniteFloat accepted it) would overflow SUM(double precision) and turn every
+    later summary into a 500. The SQL clamp must keep the response 200 and its
+    body strictly finite JSON."""
+    seed_meals([
+        sample_meal(meal_name="a", calories=1e308, protein=1e308, time="08:00"),
+        sample_meal(meal_name="b", calories=1e308, protein=1e308, time="12:30"),
+    ])
+    daily = client.get(f"/api/v1/meals/summary/{DATE}", headers=auth)
+    assert daily.status_code == 200, daily.text[:300]
+    body = strict_json(daily.text)  # rejects bare Infinity/NaN tokens
+    assert math.isfinite(body["total_calories"])
+    assert body["total_calories"] == 2 * agg.SUM_CAP  # clamped per row
+
+    weekly = client.get(
+        f"/api/v1/meals/summary/weekly?end={DATE}&days=7", headers=auth
+    )
+    assert weekly.status_code == 200, weekly.text[:300]
+    wbody = strict_json(weekly.text)
+    assert math.isfinite(wbody["averages"]["calories"])
+    # One day at the clamped total, averaged over the 7-day window.
+    assert wbody["averages"]["calories"] == pytest.approx(2 * agg.SUM_CAP / 7)
+
+
+def test_round_never_returns_a_non_finite_number():
+    # Last line of defence independent of the SQL clamp: a single inf/nan here
+    # would 500 every summary via JSONResponse(allow_nan=False).
+    assert agg._round(float("inf")) == agg.SUM_CAP
+    assert agg._round(float("-inf")) == 0.0
+    assert agg._round(float("nan")) == 0.0
+    assert agg._round(None) == 0.0
+    assert agg._round(object()) == 0.0  # not float()-convertible
+    assert agg._round(12.345) == 12.35
 
 
 def test_daily_summary_rejects_bad_date(client, auth):

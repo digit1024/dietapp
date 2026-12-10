@@ -59,6 +59,16 @@ MEAL_COLUMNS = (
 
 SUM_COLUMNS = ("calories", "protein", "carbs", "fat", "fiber", "sugar")
 
+# Per-row ceiling applied INSIDE the SQL aggregate. Input bounds (models) keep
+# new meals small, but pre-existing rows may hold a finite-but-huge value (or a
+# NaN/Infinity predating FiniteFloat) that overflows `sum(double precision)` and
+# turns every later summary into a 500. Clamping each term here keeps the sum
+# finite even then; the cap is far above any real daily/weekly aggregate yet
+# tiny relative to float max, so no realistic row count can overflow the total.
+# Postgres orders NaN above every number and Infinity above that, so both hit
+# the `> cap` arm; NULL falls through to 0.
+SUM_CAP = 1e15
+
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
@@ -127,7 +137,20 @@ def _meal_dict(row) -> dict:
 
 
 def _round(value) -> float:
-    return round(value or 0.0, 2)
+    """Round an aggregate to 2dp, never emitting a non-finite number.
+
+    ``SUM_CAP`` already keeps the SQL total finite, but this is the last line of
+    defence: ``JSONResponse`` renders with ``allow_nan=False``, so one inf/nan
+    reaching here would 500 every summary for that user. A non-finite value
+    degrades to a finite endpoint instead.
+    """
+    try:
+        number = float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(number):
+        return SUM_CAP if number > 0 else 0.0
+    return round(number, 2)
 
 
 # TENANCY RULE (B2): every function below takes the authenticated requester's
@@ -241,9 +264,15 @@ async def list_meals(conn, user_id: int, date: str | None = None, page: int = 1,
 
 
 def _sums_select(prefix: str = "") -> str:
-    return ", ".join(
-        f"COALESCE(SUM({prefix}{col}), 0) AS total_{col}" for col in SUM_COLUMNS
-    )
+    def guarded(col: str) -> str:
+        expr = f"{prefix}{col}"
+        return (
+            f"COALESCE(SUM(CASE WHEN {expr} > {SUM_CAP} THEN {SUM_CAP}"
+            f" WHEN {expr} < 0 THEN 0 ELSE COALESCE({expr}, 0) END), 0)"
+            f" AS total_{col}"
+        )
+
+    return ", ".join(guarded(col) for col in SUM_COLUMNS)
 
 
 def _sums_from_row(row) -> dict:
