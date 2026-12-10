@@ -36,6 +36,8 @@ class LoginController extends Notifier<LoginState> {
       return false;
     }
 
+    // A new attempt supersedes any "why you were signed out" notice.
+    ref.read(sessionNoticeProvider.notifier).clear();
     state = const LoginState(busy: true);
     final baseUrl = ref.read(authStateProvider).baseUrl;
     try {
@@ -48,10 +50,14 @@ class LoginController extends Notifier<LoginState> {
             baseUrl: baseUrl,
             token: session.accessToken,
             username: session.username,
+            role: session.role,
           );
       state = const LoginState();
       return true;
     } on ApiException catch (e) {
+      // 401 = bad credentials; 403 account_pending/account_suspended carry a
+      // server message meant for the user ("Account pending approval"), so
+      // only the 401 is replaced with the generic wording.
       state = LoginState(
         error: e.isUnauthorized ? 'Invalid username or password' : e.message,
       );

@@ -85,6 +85,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final auth = ref.watch(authStateProvider);
     final username =
         ref.watch(currentUsernameProvider).asData?.value ?? auth.username;
+    // Role from the session when the login response carried it; otherwise
+    // from the refetched account. Display-only (B5 builds the admin panel).
+    final account = ref.watch(currentAccountProvider).asData?.value;
+    final role = auth.role.isNotEmpty ? auth.role : (account?.role ?? '');
     final serverLabel = kIsWeb
         ? 'Same origin (served by the API)'
         : auth.baseUrl.isEmpty
@@ -113,7 +117,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: AppText.ui(size: 15, weight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    'Bearer token stored on this device',
+                    role == 'admin'
+                        ? 'Administrator · Bearer token stored on this device'
+                        : 'Bearer token stored on this device',
+                    key: TestKeys.settingsRole,
                     style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
                   ),
                 ),

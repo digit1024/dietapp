@@ -133,7 +133,7 @@ void main() {
     tester,
   ) async {
     await api.cleanupTestMeals();
-    await api.createMeal(
+    final id = await api.createMeal(
       date: ApiTestHelper.isoDate(),
       mealName: '${ApiTestHelper.mealPrefix}EditMe',
       calories: 200,
@@ -154,7 +154,16 @@ void main() {
     await settle(tester, maxSeconds: 15);
 
     expect(find.text('${ApiTestHelper.mealPrefix}Edited'), findsOneWidget);
-    expect(find.textContaining('555 kcal'), findsOneWidget);
+    // Scoped to the edited meal's tile: when the day holds only this meal the
+    // group header total ALSO renders "555 kcal", so an unscoped
+    // textContaining finder is ambiguous (same fix as the host e2e suite).
+    expect(
+      find.descendant(
+        of: find.byKey(TestKeys.mealTile(id)),
+        matching: find.text('555 kcal'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('logs a meal by hand', (tester) async {

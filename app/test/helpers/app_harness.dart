@@ -53,14 +53,18 @@ Widget wrapWithProviders(
   Goals? goals,
   DateTime? selectedDate,
   DateTime? weekEnd,
+  String? sessionNotice,
 }) {
-  // A non-empty username keeps `currentUsernameProvider` off the network.
+  // A non-empty username AND role keep `currentUsernameProvider` and
+  // `currentAccountProvider` off the network (both short-circuit when the
+  // session already carries them).
   final session =
       authState ??
       const AuthState(
         baseUrl: 'http://test.local',
         token: 'jwt-token',
         username: 'admin',
+        role: 'admin',
       );
   final overrides = [
     authStorageProvider.overrideWithValue(
@@ -68,6 +72,8 @@ Widget wrapWithProviders(
           MemoryAuthStorage(baseUrl: session.baseUrl, token: session.token),
     ),
     authStateProvider.overrideWith(() => AuthNotifier(session)),
+    if (sessionNotice != null)
+      sessionNoticeProvider.overrideWith(() => SessionNotice(sessionNotice)),
     if (meals != null) mealRepositoryProvider.overrideWithValue(meals),
     if (foods != null) foodRepositoryProvider.overrideWithValue(foods),
     if (auth != null) authRepositoryProvider.overrideWithValue(auth),
@@ -95,6 +101,7 @@ Future<void> pumpScreen(
   Goals? goals,
   DateTime? selectedDate,
   DateTime? weekEnd,
+  String? sessionNotice,
   Size surface = const Size(460, 1200),
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -129,6 +136,7 @@ Future<void> pumpScreen(
       goals: goals,
       selectedDate: selectedDate,
       weekEnd: weekEnd,
+      sessionNotice: sessionNotice,
     ),
   );
   await tester.pumpAndSettle();

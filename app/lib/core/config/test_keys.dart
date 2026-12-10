@@ -18,6 +18,9 @@ abstract final class TestKeys {
   static const loginPassword = Key('login_password');
   static const loginSubmit = Key('login_submit');
   static const loginError = Key('login_error');
+
+  /// "Why the server ended your session" banner (e.g. account suspended).
+  static const loginNotice = Key('login_notice');
   static const loginServer = Key('login_server');
   static const loginTestConnection = Key('login_test_connection');
 
@@ -80,6 +83,7 @@ abstract final class TestKeys {
   static const settingsTestConnection = Key('settings_test_connection');
   static const settingsGoals = Key('settings_goals');
   static const settingsUsername = Key('settings_username');
+  static const settingsRole = Key('settings_role');
   static const settingsLogout = Key('settings_logout');
   static const goalsCalories = Key('goals_calories');
   static const goalsProtein = Key('goals_protein');

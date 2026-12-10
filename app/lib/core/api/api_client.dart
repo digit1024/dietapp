@@ -8,7 +8,11 @@ import 'api_exception.dart';
 ///
 /// Responses are bare snake_case objects (no `{success, data}` envelope), so
 /// no unwrapping happens here — only auth injection and error translation.
-Dio buildDio(String baseUrl, {String? token, void Function()? onUnauthorized}) {
+Dio buildDio(
+  String baseUrl, {
+  String? token,
+  void Function(String? message)? onUnauthorized,
+}) {
   final dio = Dio(
     BaseOptions(
       baseUrl: baseUrl.replaceAll(RegExp(r'/+$'), ''),
@@ -27,9 +31,16 @@ Dio buildDio(String baseUrl, {String? token, void Function()? onUnauthorized}) {
         handler.next(options);
       },
       onError: (error, handler) {
-        // The token is missing, expired or revoked: drop the session so the
-        // router redirect lands back on /login.
-        if (error.response?.statusCode == 401) onUnauthorized?.call();
+        // The token is missing, expired, or the account was suspended after
+        // the token was issued (the server verifies status per request):
+        // drop the session so the router redirect lands back on /login, and
+        // carry the envelope's message so the login screen can explain the
+        // sign-out instead of the user seeing a silent bounce.
+        if (error.response?.statusCode == 401) {
+          onUnauthorized?.call(
+            parseErrorEnvelope(error.response?.data)?.message,
+          );
+        }
         handler.next(error);
       },
     ),
@@ -98,7 +109,12 @@ final dioProvider = Provider<Dio>((ref) {
   return buildDio(
     auth.baseUrl,
     token: auth.token,
-    onUnauthorized: () => ref.read(authStateProvider.notifier).signOut(),
+    onUnauthorized: (message) {
+      if (message != null && message.isNotEmpty) {
+        ref.read(sessionNoticeProvider.notifier).show(message);
+      }
+      ref.read(authStateProvider.notifier).signOut();
+    },
   );
 });
 

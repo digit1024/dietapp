@@ -2,6 +2,7 @@ import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/domain/models/user_account.dart';
 import 'package:dietapp/features/settings/settings_screen.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:flutter/foundation.dart';
@@ -31,6 +32,7 @@ void main() {
       baseUrl: 'http://test.local',
       token: 'jwt-token',
       username: 'admin',
+      role: 'admin',
     ),
     authStorage: storage,
     goals: goals,
@@ -49,6 +51,41 @@ void main() {
     );
     expect(find.text('2200 kcal · P 150g · C 200g · F 65g'), findsOneWidget);
     expect(find.text('GET /healthz'), findsOneWidget);
+  });
+
+  testWidgets('surfaces the admin role from the session', (tester) async {
+    await pumpSettings(tester);
+    expect(find.byKey(TestKeys.settingsRole), findsOneWidget);
+    expect(
+      find.text('Administrator · Bearer token stored on this device'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('refetches the role from /me when the session lacks it', (
+    tester,
+  ) async {
+    // A session with a token but no username/role (post-restart): the account
+    // is fetched from GET /api/v1/me.
+    when(
+      () => auth.me(),
+    ).thenAnswer((_) async => const UserAccount(username: 'bob', role: 'user'));
+    await pumpScreen(
+      tester,
+      const SettingsScreen(),
+      auth: auth,
+      authState: const AuthState(
+        baseUrl: 'http://test.local',
+        token: 'jwt-token',
+      ),
+      authStorage: storage,
+    );
+    await tester.pumpAndSettle();
+
+    verify(() => auth.me()).called(1);
+    expect(find.text('bob'), findsOneWidget);
+    // A plain user sees no Administrator label.
+    expect(find.text('Bearer token stored on this device'), findsOneWidget);
   });
 
   testWidgets('tests the connection and reports the version', (tester) async {

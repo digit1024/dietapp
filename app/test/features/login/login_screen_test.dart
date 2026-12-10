@@ -48,8 +48,12 @@ void main() {
         password: any(named: 'password'),
       ),
     ).thenAnswer(
-      (_) async =>
-          (accessToken: 'jwt-abc', username: 'admin', expiresIn: 604800),
+      (_) async => (
+        accessToken: 'jwt-abc',
+        username: 'admin',
+        role: 'admin',
+        expiresIn: 604800,
+      ),
     );
     await pumpLogin(tester);
 
@@ -149,5 +153,24 @@ void main() {
       find.text('Server timed out — is it running and reachable?'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('shows why the server ended the previous session', (
+    tester,
+  ) async {
+    // A suspended account's still-valid token gets a 401 account_suspended;
+    // the API client stores the message and signs out, and the login screen
+    // explains the bounce instead of looping silently on 401.
+    await pumpScreen(
+      tester,
+      const LoginScreen(),
+      auth: auth,
+      meals: meals,
+      authState: const AuthState(baseUrl: 'http://test.local'),
+      sessionNotice: 'Account suspended',
+    );
+
+    expect(find.byKey(TestKeys.loginNotice), findsOneWidget);
+    expect(find.text('Account suspended'), findsOneWidget);
   });
 }

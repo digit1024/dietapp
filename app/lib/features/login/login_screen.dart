@@ -21,8 +21,8 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  // The server has exactly one user, from ADMIN_USER; prefilling the name is
-  // the documented default and saves a self-hoster a keystroke.
+  // Prefilled with `admin`, the bootstrap account every server seeds — a
+  // convenience for the self-hosting owner on a fresh install.
   final _username = TextEditingController(text: 'admin');
   final _password = TextEditingController();
   bool _obscure = true;
@@ -57,6 +57,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(loginControllerProvider);
     final auth = ref.watch(authStateProvider);
+    final notice = ref.watch(sessionNoticeProvider);
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -121,6 +122,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                   ),
+                  // Why the SERVER ended the previous session (e.g. the
+                  // account was suspended while a valid token was stored).
+                  // Shown until the next sign-in attempt clears it.
+                  if (notice != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        notice,
+                        key: TestKeys.loginNotice,
+                        textAlign: TextAlign.center,
+                        style: AppText.ui(size: 13, color: scheme.error),
+                      ),
+                    ),
                   if (state.error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),

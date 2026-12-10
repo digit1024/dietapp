@@ -139,7 +139,7 @@ void main() {
     tester,
   ) async {
     await api.cleanupTestMeals();
-    await api.createMeal(
+    final id = await api.createMeal(
       date: ApiTestHelper.isoDate(),
       mealName: '${ApiTestHelper.mealPrefix}EditMe',
       calories: 200,
@@ -159,7 +159,18 @@ void main() {
     await settle(tester);
 
     expect(find.text('${ApiTestHelper.mealPrefix}Edited'), findsOneWidget);
-    expect(find.textContaining('555 kcal'), findsOneWidget);
+    // Scoped to the edited meal's tile. An unscoped
+    // textContaining('555 kcal') is ambiguous on a fresh database: when the
+    // day holds only this meal, the group header total ALSO renders
+    // "555 kcal" — the assertion only ever passed when leftover meals
+    // inflated the group total past 555.
+    expect(
+      find.descendant(
+        of: find.byKey(TestKeys.mealTile(id)),
+        matching: find.text('555 kcal'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('logs a meal by hand', (tester) async {
