@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT / "server"))
 import psycopg  # noqa: E402
 from psycopg import sql as pg_sql  # noqa: E402
 from psycopg.rows import dict_row  # noqa: E402
+from pydantic import ValidationError  # noqa: E402
 
 from app import users  # noqa: E402
 from app.config import Settings, get_settings  # noqa: E402
@@ -212,7 +213,18 @@ def _settings(args) -> Settings:
         overrides["database_url"] = args.database_url
     if args.schema:
         overrides["db_schema"] = args.schema
-    return get_settings().model_copy(update=overrides) if overrides else get_settings()
+    if not overrides:
+        return get_settings()
+    # Construct a real Settings rather than model_copy(update=...): copying
+    # skips validation, which would let a hostile/invalid --schema reach
+    # alembic/env.py's UNQUOTED libpq `options` interpolation and defeat the
+    # SQL_IDENTIFIER_RE guard that protects it.
+    try:
+        return Settings(**overrides)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        field = ".".join(str(p) for p in first["loc"]) or "settings"
+        raise CliError(f"invalid {field}: {first['msg']}") from exc
 
 
 async def run_async(args) -> str:

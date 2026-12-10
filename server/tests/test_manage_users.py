@@ -204,6 +204,18 @@ def test_database_url_override_is_honoured(client, cli, capsys):
     assert ADMIN_USER in capsys.readouterr().out
 
 
+def test_invalid_schema_override_is_rejected_cleanly(cli, capsys):
+    """--schema must go through Settings' SQL_IDENTIFIER_RE validator; a copy
+    that skips it would let a hostile value reach alembic/env.py's unquoted
+    libpq options string. The failure has to be a clean CLI error, never a
+    traceback."""
+    for bad in ("bad-schema", "x; DROP TABLE users", "has space", "1leading"):
+        assert cli.main(["--schema", bad, "list"]) == 1
+        err = capsys.readouterr().err
+        assert "invalid db_schema" in err, (bad, err)
+        assert "Traceback" not in err
+
+
 def test_script_help_runs_standalone_without_a_database():
     # `--help` must work in a bare shell (argparse exits before connecting).
     proc = subprocess.run(
