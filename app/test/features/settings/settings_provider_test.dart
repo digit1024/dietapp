@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:dietapp/config.dart';
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
+import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/data/repositories/settings_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/user_preferences.dart';
@@ -12,6 +16,25 @@ import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/app_harness.dart';
+
+/// A repository whose fetches stay pending until the test completes them, so a
+/// session switch can be forced *while* the first user's sync is in flight.
+class _DeferredSettingsRepository implements SettingsRepository {
+  final List<Completer<UserSettings>> fetches = [];
+
+  @override
+  Future<UserSettings> fetch() {
+    final completer = Completer<UserSettings>();
+    fetches.add(completer);
+    return completer.future;
+  }
+
+  @override
+  Future<UserSettings> save({
+    Goals? goals,
+    Map<String, dynamic>? preferences,
+  }) async => const UserSettings();
+}
 
 /// The sync contract of [SettingsNotifier]: server first, cache as the
 /// offline fallback, staleness flagged, seeds scoped to their session, and a
@@ -29,6 +52,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final container = ProviderContainer(
       overrides: [
+        authStorageProvider.overrideWithValue(MemoryAuthStorage()),
         authStateProvider.overrideWith(
           () => AuthNotifier(authState ?? session),
         ),
@@ -117,6 +141,46 @@ void main() {
     await pumpEventQueue();
     expect(container.read(goalsProvider).calorieGoal, 2000);
   });
+
+  test(
+    'a sync from user A cannot write into user B after a runtime switch',
+    () async {
+      // The provider is NOT recreated when build() re-runs, so an in-flight
+      // fetch started under A survives the switch to B. Its result must be
+      // discarded — neither shown to B nor written to B's cache.
+      final repo = _DeferredSettingsRepository();
+      final container = buildContainer(settings: repo);
+      final sub = container.listen(settingsProvider, (_, _) {});
+      addTearDown(sub.close);
+
+      await pumpEventQueue();
+      expect(repo.fetches, hasLength(1)); // A's fetch is pending
+
+      await container
+          .read(authStateProvider.notifier)
+          .signIn(baseUrl: 'http://test.local', token: 'token-b');
+      await pumpEventQueue();
+      // B's own sync must not be suppressed by A's still-pending guard.
+      expect(repo.fetches, hasLength(2));
+
+      // A's response arrives now. It must not become B's state or cache.
+      repo.fetches[0].complete(
+        const UserSettings(goals: Goals(calorieGoal: 9999)),
+      );
+      await pumpEventQueue();
+      expect(container.read(goalsProvider).calorieGoal, 2000); // B's defaults
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(AppConfig.kGoals), isNull);
+
+      // B's own response is the only one applied and cached.
+      repo.fetches[1].complete(
+        const UserSettings(goals: Goals(calorieGoal: 2100)),
+      );
+      await pumpEventQueue();
+      expect(container.read(goalsProvider).calorieGoal, 2100);
+      expect(prefs.getString(AppConfig.kGoals), contains('2100'));
+    },
+  );
 
   test('signed out: device defaults and no server call', () async {
     final repo = MockSettingsRepository();

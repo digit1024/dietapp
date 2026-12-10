@@ -48,10 +48,16 @@ class EchoSettingsRepository implements SettingsRepository {
   @override
   Future<UserSettings> save({
     Goals? goals,
-    UserPreferences? preferences,
+    Map<String, dynamic>? preferences,
   }) async {
     if (goals != null) _goals = goals;
-    if (preferences != null) _preferences = preferences;
+    if (preferences != null) {
+      // Mirror the server's per-key merge: only the sent keys change.
+      _preferences = UserPreferences.fromJson({
+        ..._preferences.toJson(),
+        ...preferences,
+      });
+    }
     return UserSettings(goals: _goals, preferences: _preferences);
   }
 }

@@ -200,9 +200,11 @@ void main() {
       ),
     ).thenAnswer(
       (invocation) async => UserSettings(
-        preferences:
-            invocation.namedArguments[#preferences] as UserPreferences? ??
-            const UserPreferences(),
+        preferences: UserPreferences.fromJson(
+          Map<String, dynamic>.from(
+            invocation.namedArguments[#preferences] as Map? ?? const {},
+          ),
+        ),
       ),
     );
     await pumpSettings(tester, settings: settings);
@@ -221,7 +223,9 @@ void main() {
         preferences: captureAny(named: 'preferences'),
       ),
     ).captured;
-    expect((captured.single as UserPreferences).themeMode, 'dark');
+    // Only the changed key is sent, so the server's per-key JSONB merge is
+    // exercised and another device's language/units change survives.
+    expect(captured.single, {'theme_mode': 'dark'});
     expect(find.text('Theme updated'), findsOneWidget);
   });
 

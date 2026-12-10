@@ -95,9 +95,24 @@ class SettingsNotifier extends Notifier<SettingsState> {
   final SettingsSeed? _seed;
   bool _syncInFlight = false;
 
+  /// The session the in-flight work belongs to. Riverpod 3 does NOT recreate a
+  /// `Notifier` when `build()` re-runs on invalidation, so these survive a
+  /// sign-in/sign-out; both are advanced on every token change so a response
+  /// from the previous session can be recognised and discarded.
+  String? _sessionToken;
+  int _generation = 0;
+
   @override
   SettingsState build() {
     final session = ref.watch(authStateProvider);
+    if (session.token != _sessionToken) {
+      // Abandon any request started under the previous session: bump the
+      // generation (results compare against it) and clear the guard so the new
+      // session's scheduled sync is not skipped by one that is still pending.
+      _sessionToken = session.token;
+      _generation++;
+      _syncInFlight = false;
+    }
     if (!session.isAuthenticated) {
       // Signed out: device defaults, never the previous user's cache.
       return const SettingsState();
@@ -114,40 +129,60 @@ class SettingsNotifier extends Notifier<SettingsState> {
     );
   }
 
+  /// True only while [generation] still describes the live session. A response
+  /// whose session changed mid-flight must neither update the visible state nor
+  /// write the device cache — otherwise user A's values would land in B's.
+  bool _isCurrent(int generation) =>
+      generation == _generation &&
+      ref.read(authStateProvider).token == _sessionToken;
+
   /// Refreshes from the server. Safe to call repeatedly (re-entrancy guarded)
   /// and on every launch: it is also the "retry" for a previously failed
   /// load. A 401 needs no handling here — the API client already signed the
   /// session out and the resulting rebuild resets this notifier.
   Future<void> sync() async {
+    final generation = _generation;
     if (_syncInFlight || !ref.read(isLoggedInProvider)) return;
     _syncInFlight = true;
     try {
       final fresh = await ref.read(settingsRepositoryProvider).fetch();
+      // The session may have changed while the request was in flight; a result
+      // for a previous session must not reach this one (state or cache).
+      if (!_isCurrent(generation)) return;
       state = SettingsState(goals: fresh.goals, preferences: fresh.preferences);
       unawaited(_writeCache(fresh.goals, fresh.preferences));
     } on ApiException catch (e) {
-      if (e.isUnauthorized) return;
+      if (e.isUnauthorized || !_isCurrent(generation)) return;
       // Keep the cached values on screen; flag staleness only when the server
       // was unreachable (no HTTP status). A server-side 5xx keeps the previous
       // values without claiming the device is offline.
       state = state.copyWith(syncing: false, offline: e.statusCode == null);
     } catch (_) {
+      if (!_isCurrent(generation)) return;
       // Any non-API failure degrades the same way as being unreachable.
       state = state.copyWith(syncing: false, offline: true);
     } finally {
-      _syncInFlight = false;
+      // Only the current session may release the guard: a stale request must
+      // not clear the flag the new session's in-flight sync now owns.
+      if (generation == _generation) _syncInFlight = false;
     }
   }
 
   /// Saves the given sections (server-side merge; omitted sections untouched).
+  /// [preferences] is a PARTIAL patch of only the keys that changed, so the
+  /// server's `jsonb || jsonb` merge is actually exercised: saving the theme
+  /// never overwrites another device's `language`/`units`/`week_start_day`.
   /// Returns true only when the server confirmed the write — on false, the
   /// state carries [SettingsState.error] and the previous values are kept.
-  Future<bool> save({Goals? goals, UserPreferences? preferences}) async {
+  Future<bool> save({Goals? goals, Map<String, dynamic>? preferences}) async {
+    final generation = _generation;
     state = state.copyWith(saving: true, clearError: true);
     try {
       final updated = await ref
           .read(settingsRepositoryProvider)
           .save(goals: goals, preferences: preferences);
+      // Discard a write that belongs to a session the user has already left.
+      if (!_isCurrent(generation)) return false;
       state = SettingsState(
         goals: updated.goals,
         preferences: updated.preferences,
@@ -155,6 +190,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       unawaited(_writeCache(updated.goals, updated.preferences));
       return true;
     } on ApiException catch (e) {
+      if (!_isCurrent(generation)) return false;
       state = state.copyWith(
         saving: false,
         error: e.message,

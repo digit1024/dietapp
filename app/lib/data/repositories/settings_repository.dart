@@ -25,16 +25,20 @@ class SettingsRepository {
       UserSettings.fromJson(await _client.getMap('/api/v1/me/settings'));
 
   /// Merging partial update: omitted sections are untouched server-side, so
-  /// saving goals never wipes preferences and vice versa.
+  /// saving goals never wipes preferences and vice versa. `preferences` is a
+  /// PARTIAL patch of only the changed keys, so the server's per-key
+  /// `jsonb || jsonb` merge (docs/STACK.md §4) is exercised end to end: a
+  /// stale device changing its theme cannot overwrite another device's
+  /// language/units change.
   Future<UserSettings> save({
     Goals? goals,
-    UserPreferences? preferences,
+    Map<String, dynamic>? preferences,
   }) async => UserSettings.fromJson(
     await _client.putMap(
       '/api/v1/me/settings',
       body: {
         if (goals != null) 'goals': goals.toJson(),
-        if (preferences != null) 'preferences': preferences.toJson(),
+        'preferences': ?preferences,
       },
     ),
   );

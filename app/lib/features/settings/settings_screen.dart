@@ -82,12 +82,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// Theme mode is a server-backed preference (B3): the change is written to
   /// `/api/v1/me/settings` and applied from the provider's answer. A failure
   /// is surfaced as an error toast — the selector never pretends it saved.
+  /// Only the changed key is sent (not the full preference set), so the
+  /// server's per-key JSONB merge is exercised and this device cannot clobber
+  /// another device's `language`/`units`/`week_start_day`.
   Future<void> _setThemeMode(String mode) async {
     final saved = await ref
         .read(settingsProvider.notifier)
-        .save(
-          preferences: ref.read(preferencesProvider).copyWith(themeMode: mode),
-        );
+        .save(preferences: {'theme_mode': mode});
     if (!mounted) return;
     if (saved) {
       showAppSnackBar(context, 'Theme updated');
