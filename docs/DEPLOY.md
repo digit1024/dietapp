@@ -5,12 +5,16 @@ the Diet Tracker server against PostgreSQL 17. Two supported topologies, one
 code path: the server only ever reads `DATABASE_URL` / `DB_SCHEMA` and migrates
 itself to head at startup.
 
-> **Phase status (B1).** Multi-user auth (B2), server-side settings endpoints
-> (B3), recipes + private-recipe quota (B4), the admin panel (B5), and the food
-> translation pipeline (B6) are **upcoming** — the schema already has room for
-> them (`users`, `user_settings`, `meals.user_id`, `users.max_private_recipes`,
-> `foods.language`), but no endpoints exist yet. Nothing below documents
-> unimplemented behaviour.
+> **Phase status (B2).** Multi-user auth, per-request tenant isolation, the
+> accounts-only admin surface (`/api/v1/admin/*`), the `admin_audit_log`, a
+> self-service password change, and flag-gated self-registration are
+> **implemented**. Server-side settings endpoints (B3), recipes +
+> private-recipe quota (B4, `max_private_recipes` is settable but not yet
+> enforced), the admin *panel* (B5 — the JSON API exists, no UI), and the food
+> translation pipeline (B6) are **upcoming**. Self-registration is scaffolded
+> but **disabled by default** (`REGISTRATION_ENABLED=false`) and its captcha /
+> email-confirmation steps are stubs — see [REGISTRATION.md](REGISTRATION.md).
+> Nothing below documents unimplemented behaviour.
 
 ---
 
@@ -151,7 +155,61 @@ python3 scripts/migrate_diet_db.py
 Both scripts migrate the schema to head themselves and honour
 `DATABASE_URL`/`--database-url`.
 
-## 6. Upgrading
+## 6. Managing user accounts
+
+Two ways to administer accounts, sharing one code path (`app.users` +
+`security.hash_password`): the admin HTTP API (`/api/v1/admin/*`, needs an
+admin token) and `scripts/manage_users.py` (direct DB access, for bootstrapping
+and operations without the API). Every account change writes an
+`admin_audit_log` row.
+
+### The bootstrap admin
+
+Startup seeds exactly one admin from `ADMIN_USER` + (`ADMIN_PASSWORD_HASH` if
+set, else `ADMIN_PASSWORD`), idempotently, so a fresh deployment has a working
+admin. **This is a bootstrap only** — login authenticates against the `users`
+table, not these env values. **Change the bootstrap password after first
+login:**
+
+```bash
+# Self-service (knows the current password):
+curl -X POST localhost:8000/api/v1/me/password -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"current_password":"<ADMIN_PASSWORD>","new_password":"<new-strong-password>"}'
+# Or operator reset (no current password needed), from the repo root:
+python3 scripts/manage_users.py reset-password admin
+```
+
+Redeploying does **not** rotate the stored hash, so a changed password survives
+restarts.
+
+### The CLI
+
+`scripts/manage_users.py` honours `DATABASE_URL`/`DB_SCHEMA` (or
+`--database-url`/`--schema`), migrates to head first, and prompts for passwords
+with hidden input (never accepts them as flags). `--help` lists everything:
+
+```bash
+python3 scripts/manage_users.py list
+python3 scripts/manage_users.py create alice --email alice@example.com
+python3 scripts/manage_users.py create bob --role admin
+python3 scripts/manage_users.py approve penny            # pending -> active
+python3 scripts/manage_users.py suspend sue --reason spam  # kills sue's live tokens
+python3 scripts/manage_users.py reactivate sue
+python3 scripts/manage_users.py set-role alice admin
+python3 scripts/manage_users.py set-quota alice 25       # max_private_recipes override
+python3 scripts/manage_users.py set-quota alice --default # clear the override
+python3 scripts/manage_users.py reset-password alice
+```
+
+### Suspension and demotion are immediate
+
+Authorisation never trusts a token's claims: every request re-loads the account
+from the database (see STACK.md §5). Suspending a user or demoting an admin
+takes effect on their **next request** — already-issued tokens stop working at
+once, with no cache TTL or token revocation list to wait for.
+
+## 7. Upgrading
 
 ```bash
 git pull && docker compose up -d --build

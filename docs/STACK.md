@@ -24,11 +24,12 @@ dietapp/
 │   │   ├── config.py        # pydantic-settings Settings + lru_cached get_settings()
 │   │   ├── db.py            # psycopg3 async pool, run_migrations(), startup admin seeding
 │   │   ├── security.py      # password hashing + JWT encode/decode (no HTTP knowledge)
-│   │   ├── deps.py          # FastAPI dependencies: db_conn (async), current_user, rate limits
+│   │   ├── deps.py          # FastAPI dependencies: db_conn (async), current_user, require_admin, rate limits
 │   │   ├── models.py        # pydantic request/response schemas
-│   │   ├── aggregate.py     # pure business logic for the meals domain (async)
+│   │   ├── aggregate.py     # pure business logic for the meals domain (async, per-user scoped)
 │   │   ├── foods.py         # pure business logic for the food-search domain (async)
-│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py
+│   │   ├── users.py         # pure business logic for accounts/auth/admin/audit (async)
+│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, admin.py, errors.py
 │   │   └── main.py          # create_app() factory, lifespan (migrate+pool), middleware, SPA
 │   ├── alembic/             # migrations: async env.py + hand-written SQL versions/
 │   ├── alembic.ini
@@ -47,9 +48,9 @@ dietapp/
 │   ├── test/                # unit + widget tests
 │   ├── integration_test/    # tagged `e2e`
 │   └── pubspec.yaml
-├── scripts/                 # operational helpers (food import, env generation, legacy migration)
+├── scripts/                 # operational helpers (food import, env generation, legacy migration, manage_users)
 ├── data/                    # legacy runtime artefacts (gitignored except .gitkeep)
-├── docs/                    # STACK.md (this file), DEPLOY.md and friends
+├── docs/                    # STACK.md (this file), DEPLOY.md, REGISTRATION.md and friends
 ├── docker-compose.yml       # server + postgres:17 `db` service
 ├── .env.example             # documented template — never a real secret
 ├── ruff.toml  .editorconfig  .gitleaks.toml  LICENSE
@@ -64,22 +65,33 @@ Nothing new is added to them.
 ## 2. Server layering (strict)
 
 ```
-routers/*.py  →  aggregate.py / foods.py  →  db.py
-      ↓                     ↓
-   deps.py             security.py
-      ↓                     ↓
-   models.py            config.py
+routers/*.py  →  aggregate.py / foods.py / users.py  →  db.py
+   ↓   ↓                     ↓          ↓
+models.py deps.py         security.py  security.py
+              ↓
+          config.py
 ```
+
+`routers/errors.py` is a thin translation layer (users-domain error →
+the standard envelope); it is part of `routers/` and imports only `users`
+and `fastapi`.
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, `config`, business modules, `fastapi` | Contain SQL. Contain business rules. |
+| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `fastapi` | Contain SQL. Contain business rules. |
 | `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
+| `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. |
 | `db.py` | `config`, `security` (startup seeding only), `psycopg`/`psycopg_pool`/`alembic`, stdlib | Contain business rules. |
 | `security.py` | stdlib, `jwt` | Import `fastapi` or `db`. |
-| `deps.py` | `config`, `db`, `security`, `fastapi` | Contain SQL or business rules. |
-| `models.py` | `pydantic` | Import `fastapi`, `db`, or business modules. |
+| `deps.py` | `config`, `db`, `security`, `users`, `fastapi` | Contain business rules (the per-request account load is delegated to `users.load_for_auth`). |
+| `models.py` | `pydantic`, stdlib `re`/`typing` | Import `fastapi`, `db`, or business modules. |
 | `config.py` | `pydantic_settings` | Import anything from the app except a deferred `__version__`. |
+
+`deps.py` is allowed to import `users` because per-request authorisation
+*is* an infrastructure concern, but it must not re-implement it: the actual
+account load and status/role decision live in `users.load_for_auth`.
+`users.py` importing the shared temporal/pagination helpers from `aggregate`
+is a one-way dependency (aggregate never imports users), so there is no cycle.
 
 Business functions are **pure-ish**: they take `(conn, settings, now=None, ...)`
 and return plain `dict`/`list`/scalars (temporal values serialised to their
@@ -214,27 +226,95 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
 ## 5. Auth
 
 - **JWT bearer, HS256.** `POST /api/v1/login` with `{"username","password"}`
-  returns `{"access_token","token_type":"bearer","expires_in","user"}`.
-  Clients send `Authorization: Bearer <token>` on every protected call.
+  returns `{"access_token","token_type":"bearer","expires_in","user"}`, where
+  `user` is the account object (see below). Clients send `Authorization:
+  Bearer <token>` on every protected call.
 - **Passwords:** PBKDF2-HMAC-SHA256, **240 000 iterations**, 16 random salt
   bytes, stored as `pbkdf2_sha256$<iters>$<salt_hex>$<dk_hex>`. Verification
   splits on `$` and compares with `hmac.compare_digest` — constant time.
-  Never invent a second hashing scheme.
-- **One admin user, from env.** `ADMIN_USER` + (`ADMIN_PASSWORD_HASH` if set,
-  else `ADMIN_PASSWORD`). Login validates against these env values; at startup
-  the same account is also seeded into the `users` table (exactly one row,
-  idempotent) as the schema foundation for multi-user auth. Database-backed
-  login and registration arrive in phase **B2** — until then, do not
-  authenticate against the table.
+  Never invent a second hashing scheme. Minimum length is one constant,
+  `users.MIN_PASSWORD_LENGTH` (8), enforced on every entry point (self-change,
+  admin reset, CLI, registration) — never re-derived per call site.
+- **Multi-user, DB-backed (since B2).** Login authenticates against the
+  `users` table by username — **not** against env settings. `ADMIN_USER` +
+  (`ADMIN_PASSWORD_HASH` else `ADMIN_PASSWORD`) are read **once at startup** to
+  seed exactly one bootstrap admin idempotently (no hash rotation on
+  redeploy); they are the first-admin bootstrap only. Change that password
+  after first login (docs/DEPLOY.md §6). Accounts carry `role`
+  (`user`/`admin`) and `status` (`pending`/`active`/`suspended`).
+- **The account object** (`users.account_dict`, the ONLY wire shape for a user
+  row) is `{id, username, email, role, status, created_at, approved_at,
+  suspended_at, max_private_recipes}` plus `meal_count` on the admin list. It
+  is a whitelist: `password_hash` can never appear. `GET /api/v1/me` and the
+  login `user` field both return it. This is an **additive** change to the
+  pre-B2 `{"username"}` shape — `username` is unchanged and never goes away.
+- **Per-request verification — do not trust token claims.** The JWT carries
+  `sub` (username), `uid`, and `role`, but authorisation NEVER trusts them:
+  tokens live up to 7 days, so a suspension or demotion after login would
+  otherwise keep working until expiry. `deps.current_user` re-loads the
+  account from the DB on **every** request (`users.load_for_auth`, one indexed
+  PK lookup on the request's own pooled connection) and enforces the CURRENT
+  `status`/`role`. Suspension kills already-issued tokens on the next request;
+  demotion strips admin immediately. **Do not cache this** — any TTL would
+  reintroduce the exact staleness bug this avoids.
+- **Non-`active` accounts get no token and no requests.** `pending`/`suspended`
+  fail login with a distinct `403` (`account_pending`/`account_suspended`); a
+  suspended user's in-hand token fails every request with `401`
+  `account_suspended`. The client signs out and shows the server's message
+  (`sessionNoticeProvider`) rather than looping on the 401.
+- **Username-enumeration stance (deliberate).** Unknown-username and
+  wrong-password logins return byte-identical `401`s, and the unknown-user
+  path still runs one full PBKDF2 verification against a dummy hash, so login
+  is neither a message-level nor a timing-level oracle. `pending`/`suspended`
+  get distinct `403` codes — but only *after* the password is verified, i.e.
+  only to someone who already holds valid credentials and needs to know why no
+  token is issued. That residual disclosure is accepted; everything before the
+  password check is uniform.
+- **`require_admin`** (403 for non-admins, role from the DB row) guards the
+  accounts-only admin surface under `/api/v1/admin/*`: list/create users,
+  approve, suspend (with reason), reactivate, change role, set the
+  `max_private_recipes` override, reset a password, and read the audit log.
+- **Admin never sees user data (hard invariant).** An admin may edit accounts,
+  ban, approve, and read the audit log — but must NEVER reach another user's
+  meals, meal contents, or settings. Enforced structurally: `users.py` selects
+  from `users`/`admin_audit_log` only (the single `meals` reference is a bare
+  `COUNT(*)`, a non-content aggregate), admins hit the *same* per-user-scoped
+  `/meals` endpoints as everyone else (seeing only their own), and there is no
+  admin route addressing meal/setting/food content at all. The admin route
+  surface is pinned by an enumeration allowlist test
+  (`tests/test_tenancy.py`) so a careless future addition fails loudly.
+- **Audit log.** Every account-changing admin action writes one
+  `admin_audit_log` row (actor id, action from a fixed vocabulary, target id,
+  timestamp, reason/detail) in the same transaction. The detail never contains
+  a password, hash, or token. CLI operations (`scripts/manage_users.py`) write
+  the same rows with a NULL actor. Readable by admins via
+  `GET /api/v1/admin/audit-log` — audit rows only, still no user data.
+- **Self-service password change:** `POST /api/v1/me/password`
+  (`{current_password, new_password}`) verifies the old password, enforces the
+  minimum length, re-hashes. Required in practice because admins create the
+  initial accounts. Existing tokens stay valid (stateless JWT) — suspension,
+  not a password change, is the immediate kill switch.
+- **Self-registration is scaffolded but DISABLED by default**
+  (`REGISTRATION_ENABLED=false`): while off, `POST /api/v1/register` answers
+  `404` exactly like an unknown route (a disabled feature is indistinguishable
+  from a nonexistent one). When enabled it creates a `pending` account that
+  cannot log in until an admin approves it. The captcha and email-confirmation
+  steps are documented stubs (`users.verify_captcha`,
+  `users.queue_email_confirmation`) — **do not enable publicly until they are
+  implemented.** Full design: docs/REGISTRATION.md.
 - All comparisons that gate access (username, token, password) must be
   constant-time where a secret is involved.
 - **Dropped and must not return:** `dk_`-prefixed API keys, pairing codes, the
   `api_keys` / `pairing_codes` tables, `API_KEY_REQUIRED` open-mode, and the
   `POST /api/v1/auth/pair` endpoint.
 - Rate limiting is mandatory, not optional: a global per-client-IP limit on
-  `/api/v1` and a **stricter** limit on `POST /api/v1/login` for brute-force
-  protection. It is in-process (single container) by design; if the service is
-  ever scaled out, move it to a shared store before adding replicas.
+  `/api/v1`, a **stricter** per-IP limit on `POST /api/v1/login`, and a
+  **per-username failed-login budget** (`LOGIN_FAIL_THROTTLE_MAX`) so a targeted
+  brute force against one account is slowed even from many IPs (failures only;
+  a success clears that username's counter). Registration shares the login
+  budget under its own key space. All in-process (single container) by design;
+  if the service is ever scaled out, move it to a shared store before adding
+  replicas.
 - Security headers on every response (the `helmet` equivalent):
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer`.
@@ -303,13 +383,17 @@ No ORM, no query builder. **Alembic** owns the schema.
   so hostile or odd queries match literally and can never 500. `CREATE
   EXTENSION` needs privileges: the migration tries it and fails loudly with
   DBA instructions when not allowed (docs/DEPLOY.md).
-- **Multi-user readiness — schema only.** B1 creates `users` (one admin
-  seeded at startup; login still env-based), `meals.user_id NOT NULL` (every
-  B1 meal is attributed to the admin), `user_settings` (no endpoints),
-  `users.max_private_recipes`, and `foods.language` + `UNIQUE (fdc_id,
-  language)` for the translation pipeline. The endpoints behind these arrive
-  in phases **B2–B6** — do not document or assume behaviour that does not
-  exist yet.
+- **Multi-user (live since B2).** `users` (bootstrap admin seeded at startup;
+  login authenticates against the table), `meals.user_id NOT NULL` (**every**
+  meal query is scoped to the authenticated user — list, get, summaries,
+  create, update, delete; cross-tenant access returns **404, never 403**, so a
+  foreign id is indistinguishable from a missing one), `user_settings` (row
+  created with the account; endpoints arrive in B3), and
+  `users.max_private_recipes` (settable by admins; enforcement arrives in B4).
+  `admin_audit_log` records every account-changing admin action.
+  `foods.language` + `UNIQUE (fdc_id, language)` are still ahead of their
+  endpoint (the B6 translation pipeline). Do not document or assume behaviour
+  that does not exist yet.
 - Aggregate in SQL (`SUM`, `COUNT`, `GROUP BY`) rather than fetching rows and
   reducing in Python. Never issue one query per item in a range (N+1).
 - **Derived values are not columns.** `meal_type` is computed at read time
