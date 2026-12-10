@@ -16,7 +16,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Pinned so the CLI surface this workflow calls cannot change under us
       # (osv-scanner v2 renamed `scan lockfile`). Bump deliberately.
@@ -64,7 +64,7 @@ jobs:
     name: pip-audit (server production deps)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"

@@ -105,7 +105,7 @@ jobs:
         run: flutter analyze
 
       # The e2e-tagged suite needs a live Postgres-backed server WITH seeded
-      # food data (see app/dart_test.yaml and scripts/run_e2e.sh); that
+      # food data (see app/dart_test.yaml and app/scripts/run_e2e.sh); that
       # environment does not exist in CI, so those tests stay excluded and are
       # run manually per docs/DEPLOY.md. --exclude-tags e2e makes that explicit.
       - name: Test (unit + widget)
