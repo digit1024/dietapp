@@ -97,6 +97,8 @@ separate front-end host and the API is same-origin.
   Administration panel), plus the
   [`scripts/manage_users.py`](scripts/manage_users.py) CLI
 - Every account change is written to `admin_audit_log`
+- Personal API tokens under **Settings → API tokens**: create (with password
+  re-auth, plaintext shown once), revoke one or all
 - Health probe at `GET /healthz`; interactive OpenAPI docs at `/docs`
   (and the raw spec at `/openapi.json`)
 

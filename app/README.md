@@ -72,7 +72,7 @@ checking a self-hosted origin before signing in.
 | Today | `/today` | Calorie ring, macro totals, meals grouped by type, swipe to delete, tap to edit |
 | Log | `/log` | Food search (debounced, portion + quantity) **or** manual entry |
 | Week | `/week` | 7-day calorie chart against the goal, averages, tap a bar to open that day |
-| Settings | `/settings` | Account, server URL, test connection, goals, about |
+| Settings | `/settings` | Account, server URL, test connection, goals, API tokens, about |
 
 `/today?date=YYYY-MM-DD` opens a specific day (used by the Week drill-down) and
 `/goals` is the targets editor.
