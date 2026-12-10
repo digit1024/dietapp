@@ -84,6 +84,11 @@ async def create_my_token(
         )
 
     if not await users.verify_current_password(conn, user.id, body.current_password):
+        # Locked client contract: the wrong-current-password code on MINT is
+        # `bad_current_password` with 403 (the token create form keys off it).
+        # The other password flows (self-change, admin reset) use
+        # `invalid_password`/400; this one deliberately differs and must not be
+        # "normalised" without updating the client contract in docs/STACK.md.
         # 403 (not 401): the session itself is valid; only the re-auth failed,
         # so the client should not sign the user out over it.
         raise HTTPException(
