@@ -539,3 +539,16 @@ def test_text_and_numeric_guards_raise_directly():
         models._check_finite(float("nan"))
     with pytest.raises(ValueError):
         models._check_non_negative(-1)
+
+
+def test_cache_control_covers_every_response_class():
+    from app.main import _cache_control
+
+    assert _cache_control("/api/v1/meals") == "no-store"
+    assert _cache_control("/healthz") == "no-store"
+    assert _cache_control("/") == "no-store"
+    assert _cache_control("/index.html") == "no-store"
+    assert _cache_control("/main.dart.js") == "no-cache, must-revalidate"
+    assert _cache_control("/assets/foo.png") == "public, max-age=3600"
+    assert _cache_control("/canvaskit/canvaskit.wasm") == "public, max-age=3600"
+    assert _cache_control("/favicon.ico") is None

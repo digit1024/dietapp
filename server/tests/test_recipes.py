@@ -1086,3 +1086,28 @@ async def test_domain_guards_for_direct_callers(aconn, client, people, food_ids)
         )
     with pytest.raises(ValueError):
         await domain._record_recipe_audit(aconn, 1, "not.a.recipe.action", 1, "x")
+
+
+def test_unknown_domain_errors_fall_back_to_a_generic_500():
+    from app import users
+    from app.routers.errors import translate_recipe_error, translate_user_error
+
+    for http_exc in (
+        translate_recipe_error(domain.RecipeError("boom")),
+        translate_user_error(users.UserError("boom")),
+    ):
+        assert http_exc.status_code == 500
+        assert http_exc.detail == {
+            "code": "internal_error",
+            "message": "Internal server error",
+            "details": {},
+        }
+
+
+@pytest.mark.anyio
+async def test_empty_food_search_short_circuits(aconn):
+    from app import foods as foods_domain
+
+    assert await foods_domain.search_foods(aconn, "") == []
+    assert await foods_domain.count_search(aconn, "") == 0
+    assert await foods_domain._fetch_by_ids(aconn, [], False) == []
