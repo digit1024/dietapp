@@ -5,6 +5,11 @@ import time
 
 import jwt
 
+# Claims every token this server issues, and therefore every token it accepts,
+# must carry. decode_token() passes these to PyJWT's `require` option so a
+# hand-rolled token missing one is rejected rather than treated as immortal.
+REQUIRED_CLAIMS = ("exp", "iat", "sub")
+
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -37,6 +42,10 @@ def create_token(username: str, settings, *, uid: int | None = None,
     deps.current_user reloads the account from the database on every request
     and enforces the CURRENT role/status (docs/STACK.md §5). A token without
     `uid` (pre-B2 mint) is still resolvable via `sub`.
+
+    The three claims below are exactly security.REQUIRED_CLAIMS — a test pins
+    the two together, so dropping one from the payload cannot silently make
+    every issued token undecodable.
     """
     now = int(time.time())
     payload = {"sub": username, "iat": now, "exp": now + settings.jwt_ttl_seconds}
@@ -48,4 +57,17 @@ def create_token(username: str, settings, *, uid: int | None = None,
 
 
 def decode_token(token: str, settings) -> dict:
-    return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_alg])
+    """Verify signature AND require the claims create_token always issues.
+
+    Without `require`, PyJWT happily decodes a token that carries no `exp` at
+    all — an immortal credential, which contradicts the documented "tokens
+    live up to 7 days" (docs/STACK.md §5). `uid` and `role` are deliberately
+    NOT required: pre-B2 tokens lack them, and authorisation never trusts them
+    anyway (users.load_for_auth reloads the account from the database).
+    """
+    return jwt.decode(
+        token,
+        settings.jwt_secret,
+        algorithms=[settings.jwt_alg],
+        options={"require": list(REQUIRED_CLAIMS)},
+    )

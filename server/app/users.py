@@ -159,10 +159,31 @@ async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User 
     exactly where the stale-role/stale-status bug this design avoids would
     creep back in, and a PK read on a pooled connection costs nothing worth
     trading correctness for.
+
+    When BOTH identity claims are present they must AGREE: `uid` resolves the
+    row and its `username` is then required to equal `sub`. A token whose
+    claims disagree is rejected outright rather than resolved by whichever
+    claim happens to be checked first — otherwise a caller holding the signing
+    key could mint `{"sub": "alice", "uid": <admin id>}` and be served the
+    admin's identity, which is precisely what docs/STACK.md §5 says must never
+    happen. A `uid` that is present but not an integer is rejected for the
+    same reason: it is not a claim this server mints. The comparison is a plain
+    one — both sides come from a validly-signed token, so there is no secret
+    whose timing could leak.
     """
     row = None
     if uid is not None:
-        row = await get_by_id(conn, int(uid))
+        try:
+            row = await get_by_id(conn, int(uid))
+        except (TypeError, ValueError):
+            # A PRESENT `uid` that is not an integer is not a claim this server
+            # minted (create_token always writes the row's int id), so the token
+            # as a whole is untrustworthy: fail closed rather than fall back to
+            # `sub`. An ABSENT uid is the documented pre-B2 case and still
+            # resolves by username below.
+            return None
+        if row is not None and username is not None and row["username"] != username:
+            return None
     if row is None and username:
         row = await get_by_username(conn, username)
     if row is None:

@@ -1,17 +1,23 @@
+import time
 from types import SimpleNamespace
 
+import jwt
+import pytest
 from conftest import (
     ADMIN_PASSWORD,
     ADMIN_USER,
+    admin_id,
     create_user,
     login_headers,
     set_user_field,
+    sync_conn,
 )
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.main import app
 from app.security import (
+    REQUIRED_CLAIMS,
     create_token,
     decode_token,
     effective_admin_hash,
@@ -156,6 +162,134 @@ def test_token_role_claim_is_not_trusted(client):
     r = client.get("/api/v1/admin/users", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 403
     assert r.json()["error"]["code"] == "forbidden"
+
+
+# ---------------------------------------------------------------------------
+# Token claim hygiene.
+#
+# Authorisation never trusts `uid`/`role` (see the tests above), but `uid` IS
+# what picks the row to re-verify — so the two identity claims in a token must
+# AGREE, and the claims the server always issues must be REQUIRED. Both need
+# the signing key, so neither is remotely exploitable today; both contradict
+# the documented contract (docs/STACK.md §5) if left open, and both become
+# exploitable the moment a key leaks.
+# ---------------------------------------------------------------------------
+
+ALICE_PASS = "alice-pass-123"
+
+
+def _mint(claims: dict) -> str:
+    """A token carrying EXACTLY these claims, signed with the real key."""
+    settings = get_settings()
+    return jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_alg)
+
+
+def _valid_claims(username: str, uid) -> dict:
+    now = int(time.time())
+    return {"sub": username, "uid": uid, "role": "user", "iat": now, "exp": now + 600}
+
+
+def test_uid_claim_cannot_impersonate_a_different_sub(client):
+    with sync_conn() as conn:
+        admin_uid = admin_id(conn)
+    alice_uid = create_user("alice", ALICE_PASS)
+
+    for claims, label in (
+        ({**_valid_claims("alice", admin_uid), "role": "admin"}, "sub=user, uid=admin"),
+        ({**_valid_claims(ADMIN_USER, alice_uid), "role": "user"}, "sub=admin, uid=user"),
+    ):
+        headers = {"Authorization": f"Bearer {_mint(claims)}"}
+        r = client.get("/api/v1/me", headers=headers)
+        assert r.status_code == 401, (label, r.status_code, r.text[:200])
+        # Same generic message as a bad signature — no hint about why.
+        assert r.json()["error"]["message"] == "Invalid or expired token"
+        assert client.get("/api/v1/admin/users", headers=headers).status_code == 401
+        assert client.get("/api/v1/meals", headers=headers).status_code == 401
+
+
+def test_agreeing_identity_claims_still_work(client):
+    # The cross-check must not break the normal token this server issues.
+    alice_uid = create_user("alice", ALICE_PASS)
+    headers = {"Authorization": f"Bearer {_mint(_valid_claims('alice', alice_uid))}"}
+    r = client.get("/api/v1/me", headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["username"] == "alice"
+    assert r.json()["id"] == alice_uid
+
+
+@pytest.mark.parametrize("bad", ["not-an-int", "", [1], {"id": 1}, True])
+def test_a_malformed_uid_claim_fails_closed(client, bad):
+    """An ABSENT uid is the documented pre-B2 case (pinned above); a PRESENT
+    one that is not this server's integer is not a claim it ever minted."""
+    alice_uid = create_user("alice", ALICE_PASS)
+    claims = {**_valid_claims("alice", alice_uid), "uid": bad}
+    r = client.get("/api/v1/me", headers={"Authorization": f"Bearer {_mint(claims)}"})
+    # `True` int-converts to 1, which is a DIFFERENT account than `sub` says:
+    # either path (unusable uid, or uid/sub disagreement) must end in a 401.
+    assert r.status_code == 401, (bad, r.text[:200])
+    assert r.json()["error"]["message"] == "Invalid or expired token"
+
+
+@pytest.mark.parametrize("missing", list(REQUIRED_CLAIMS))
+def test_a_token_missing_a_required_claim_is_rejected(client, missing):
+    """Without `require`, a token with no `exp` is immortal — which directly
+    contradicts "tokens live up to 7 days" and leaves no way to age a leaked
+    credential out."""
+    with sync_conn() as conn:
+        admin_uid = admin_id(conn)
+    claims = _valid_claims(ADMIN_USER, admin_uid)
+    claims["role"] = "admin"
+    del claims[missing]
+    headers = {"Authorization": f"Bearer {_mint(claims)}"}
+    r = client.get("/api/v1/me", headers=headers)
+    assert r.status_code == 401, (missing, r.text[:200])
+    assert r.json()["error"]["message"] == "Invalid or expired token"
+    assert client.get("/api/v1/admin/users", headers=headers).status_code == 401
+
+
+def test_decode_token_requires_exactly_the_claims_create_token_issues():
+    """Pin the two halves of security.py together: REQUIRED_CLAIMS must be a
+    subset of what create_token writes, or every issued token would be
+    undecodable by its own server."""
+    settings = get_settings()
+    payload = decode_token(create_token("admin", settings, uid=1, role="admin"), settings)
+    assert set(REQUIRED_CLAIMS) <= set(payload)
+    assert set(payload) == set(REQUIRED_CLAIMS) | {"uid", "role"}
+
+    for claim in REQUIRED_CLAIMS:
+        stripped = {k: v for k, v in payload.items() if k != claim}
+        token = jwt.encode(stripped, settings.jwt_secret, algorithm=settings.jwt_alg)
+        with pytest.raises(jwt.MissingRequiredClaimError):
+            decode_token(token, settings)
+
+
+def test_signature_and_algorithm_verification_survive_the_required_claims():
+    """Adding `options={"require": ...}` must not loosen anything else: the
+    algorithm is still pinned to the configured one, and the signature is
+    still verified."""
+    settings = get_settings()
+    claims = _valid_claims(ADMIN_USER, 1)
+    good = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_alg)
+    assert decode_token(good, settings)["sub"] == ADMIN_USER
+
+    # alg=none (unsigned) must not be accepted just because the claims are right.
+    unsigned = jwt.encode(claims, key="", algorithm="none")
+    with pytest.raises(jwt.PyJWTError):
+        decode_token(unsigned, settings)
+
+    # A different secret, and a tampered signature, both fail.
+    with pytest.raises(jwt.PyJWTError):
+        decode_token(jwt.encode(claims, "another-secret-0123456789abcdef-0",
+                                algorithm=settings.jwt_alg), settings)
+    with pytest.raises(jwt.PyJWTError):
+        decode_token(good[:-3] + "aaa", settings)
+
+    # An expired token fails on `exp`, not merely on its absence.
+    expired = _valid_claims(ADMIN_USER, 1)
+    expired["exp"] = int(time.time()) - 60
+    with pytest.raises(jwt.ExpiredSignatureError):
+        decode_token(jwt.encode(expired, settings.jwt_secret, algorithm=settings.jwt_alg),
+                     settings)
 
 
 def test_protected_requires_token(client):

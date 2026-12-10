@@ -309,8 +309,21 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   account from the DB on **every** request (`users.load_for_auth`, one indexed
   PK lookup on the request's own pooled connection) and enforces the CURRENT
   `status`/`role`. Suspension kills already-issued tokens on the next request;
-  demotion strips admin immediately. **Do not cache this** — any TTL would
+  demotion   strips admin immediately. **Do not cache this** — any TTL would
   reintroduce the exact staleness bug this avoids.
+- **Identity claims are checked, not merely ignored.** `uid` is what selects
+  the row to re-verify, so "never trusts the claims" cannot mean "never looks
+  at them": when a token carries BOTH `uid` and `sub`, `users.load_for_auth`
+  requires the resolved row's `username` to equal `sub`, and a disagreement —
+  or a `uid` that is not an integer this server would ever have written — is a
+  `401`, never a silent fallback to whichever claim was read first. Otherwise
+  a holder of the signing key could mint `{"sub": "alice", "uid": <admin id>}`
+  and be served the admin's identity. `decode_token` additionally passes
+  `options={"require": security.REQUIRED_CLAIMS}` (`exp`, `iat`, `sub`), so a
+  token with no expiry is rejected instead of being immortal. `uid`/`role` are
+  deliberately NOT required: pre-B2 tokens lack them, and nothing trusts them.
+  A test pins `REQUIRED_CLAIMS` to what `create_token` actually issues.
+
 - **Non-`active` accounts get no token and no requests.** `pending`/`suspended`
   fail login with a distinct `403` (`account_pending`/`account_suspended`); a
   suspended user's in-hand token fails every request with `401`
