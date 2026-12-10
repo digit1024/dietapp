@@ -22,6 +22,12 @@ const destinations = [
     TestKeys.navLog,
   ),
   NavDestination(
+    'Recipes',
+    Icons.menu_book_outlined,
+    Icons.menu_book,
+    TestKeys.navRecipes,
+  ),
+  NavDestination(
     'Week',
     Icons.show_chart_outlined,
     Icons.show_chart,

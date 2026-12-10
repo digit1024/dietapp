@@ -9,6 +9,7 @@ abstract final class TestKeys {
   // Shell navigation
   static const navToday = Key('nav_today');
   static const navLog = Key('nav_log');
+  static const navRecipes = Key('nav_recipes');
   static const navWeek = Key('nav_week');
   static const navSettings = Key('nav_settings');
 
@@ -68,6 +69,47 @@ abstract final class TestKeys {
 
   /// Meal-type choice chip, shared by the manual form and the edit sheet.
   static Key mealType(String type) => Key('meal_type_$type');
+
+  // Recipes (list)
+  static const recipesScreen = Key('recipes_screen');
+  static const recipesScope = Key('recipes_scope');
+  static const recipesSearch = Key('recipes_search');
+  static const recipesRefresh = Key('recipes_refresh');
+  static const recipesAdd = Key('recipes_add');
+  static const recipesEmpty = Key('recipes_empty');
+
+  static Key recipeCard(int id) => Key('recipe_card_$id');
+  static Key recipeSharedBadge(int id) => Key('recipe_shared_badge_$id');
+
+  // Recipe editor / detail
+  static const recipeEditor = Key('recipe_editor');
+  static const recipeName = Key('recipe_name');
+  static const recipeDescription = Key('recipe_description');
+  static const recipeServings = Key('recipe_servings');
+  static const recipeAddIngredient = Key('recipe_add_ingredient');
+  static const recipeTotalsPreview = Key('recipe_totals_preview');
+  static const recipeSave = Key('recipe_save');
+  static const recipeDelete = Key('recipe_delete');
+  static const recipeLog = Key('recipe_log');
+  static const recipeError = Key('recipe_error');
+  static const recipeReadOnly = Key('recipe_read_only');
+
+  static Key recipeIngredient(int index) => Key('recipe_ingredient_$index');
+  static Key recipeIngredientRemove(int index) =>
+      Key('recipe_ingredient_remove_$index');
+
+  // Ingredient food picker sheet + grams dialog
+  static const recipeFoodSearch = Key('recipe_food_search');
+  static const recipeGrams = Key('recipe_grams');
+  static const recipeGramsSave = Key('recipe_grams_save');
+
+  static Key recipeFoodResult(int index) => Key('recipe_food_result_$index');
+
+  // Log-recipe dialog
+  static const recipeLogDate = Key('recipe_log_date');
+  static const recipeLogTime = Key('recipe_log_time');
+  static const recipeLogServings = Key('recipe_log_servings');
+  static const recipeLogConfirm = Key('recipe_log_confirm');
 
   // Week / trends
   static const weekScreen = Key('week_screen');

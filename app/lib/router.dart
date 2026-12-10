@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'core/auth/auth_provider.dart';
 import 'features/log_meal/log_meal_screen.dart';
 import 'features/login/login_screen.dart';
+import 'features/recipes/recipe_editor_screen.dart';
+import 'features/recipes/recipes_screen.dart';
 import 'features/settings/goals_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
@@ -58,6 +60,26 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(path: '/log', builder: (_, _) => const LogMealScreen()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/recipes',
+                builder: (_, _) => const RecipesScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'new',
+                    builder: (_, _) => const RecipeEditorScreen(),
+                  ),
+                  GoRoute(
+                    path: ':id',
+                    builder: (_, state) => RecipeEditorScreen(
+                      recipeId: int.tryParse(state.pathParameters['id'] ?? ''),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
           StatefulShellBranch(
