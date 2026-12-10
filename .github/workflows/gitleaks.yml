@@ -36,6 +36,6 @@ jobs:
 
       # --redact keeps the value out of logs; --exit-code 1 fails the job.
       # The allowlist in .gitleaks.toml covers .env.example, docs, and the
-      # documented dev-insecure defaults only.
+      # documented development-only defaults only.
       - name: gitleaks detect
         run: gitleaks detect --config .gitleaks.toml --redact --exit-code 1

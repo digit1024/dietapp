@@ -10,7 +10,12 @@ description = "placeholder tokens in example files"
 regex = '''(?i)(change-me|same-value-as|your-|<your|dev-insecure)'''
 secretGroup = 0
 [[rules.allowlists]]
-paths = ['''\.env\.example''']
+paths = [
+  '''\.env\.example''',
+  # The history of this workflow file documented the development-only
+  # placeholder literal that this rule matches; only this one path is exempt.
+  '''\.github/workflows/gitleaks\.yml''',
+]
 
 [allowlist]
 description = "example, docs, source defaults, and verified fake test fixtures"
