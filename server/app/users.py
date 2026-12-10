@@ -167,9 +167,13 @@ async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User 
     key could mint `{"sub": "alice", "uid": <admin id>}` and be served the
     admin's identity, which is precisely what docs/STACK.md §5 says must never
     happen. A `uid` that is present but not an integer is rejected for the
-    same reason: it is not a claim this server mints. The comparison is a plain
-    one — both sides come from a validly-signed token, so there is no secret
-    whose timing could leak.
+    same reason: it is not a claim this server mints. A `uid` that IS an
+    integer but resolves to no row is rejected too, without falling back to
+    `sub` — otherwise a token minted for a since-deleted username would
+    authenticate against a later account re-created under the same name. The
+    username fallback is for an ABSENT uid only (pre-B2 tokens). The
+    comparison is a plain one — both sides come from a validly-signed token,
+    so there is no secret whose timing could leak.
     """
     row = None
     if uid is not None:
@@ -182,9 +186,16 @@ async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User 
             # `sub`. An ABSENT uid is the documented pre-B2 case and still
             # resolves by username below.
             return None
-        if row is not None and username is not None and row["username"] != username:
+        # A PRESENT `uid` that resolves to no row is equally one this server
+        # would never have written (it always mints a live account's id). Fail
+        # closed: falling back to `sub` would let a token for a since-deleted
+        # username re-authenticate against a later account re-created under the
+        # same name.
+        if row is None:
             return None
-    if row is None and username:
+        if username is not None and row["username"] != username:
+            return None
+    elif username:
         row = await get_by_username(conn, username)
     if row is None:
         return None

@@ -189,6 +189,21 @@ def _valid_claims(username: str, uid) -> dict:
     return {"sub": username, "uid": uid, "role": "user", "iat": now, "exp": now + 600}
 
 
+def test_a_present_uid_that_resolves_to_no_row_fails_closed(client):
+    """A `uid` this server would never have written must not fall back to
+    `sub`: that fallback would let a token minted for a since-deleted username
+    re-authenticate against a later account re-created under the same name."""
+    create_user("recycled", ALICE_PASS)
+    claims = _valid_claims("recycled", 999_999)
+    headers = {"Authorization": f"Bearer {_mint(claims)}"}
+    r = client.get("/api/v1/me", headers=headers)
+    assert r.status_code == 401, r.text[:200]
+    assert r.json()["error"]["message"] == "Invalid or expired token"
+    # The admin surface and meals reject it identically — no silent fallback.
+    assert client.get("/api/v1/admin/users", headers=headers).status_code == 401
+    assert client.get("/api/v1/meals", headers=headers).status_code == 401
+
+
 def test_uid_claim_cannot_impersonate_a_different_sub(client):
     with sync_conn() as conn:
         admin_uid = admin_id(conn)
