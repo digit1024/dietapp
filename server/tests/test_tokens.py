@@ -614,6 +614,38 @@ def test_expired_row_lists_as_inactive_while_auth_already_rejects(client, alice)
     assert item["active"] is False
 
 
+def test_prefix_collision_compares_every_candidate_and_wrong_hash_is_401(client, alice):
+    """A display prefix is not unique: ``authenticate_pat`` must compare every
+    candidate's hash in constant time. Insert a decoy with the SAME prefix and
+    a different hash, then prove the real token still authenticates and a
+    non-matching token with that prefix is a generic 401."""
+    created = mint(client, alice, ALICE_PASS, name="real")
+    uid = user_id_of(sync_conn(), "alice")
+    decoy_token = "pat_" + "Z" * 43
+    decoy_hash = hashlib.sha256(decoy_token.encode()).hexdigest()
+    with sync_conn() as conn:
+        conn.execute(
+            "INSERT INTO personal_access_tokens"
+            " (user_id, name, token_prefix, token_hash, scopes)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            (uid, "decoy", created["token_prefix"], decoy_hash, '["*"]'),
+        )
+    rows = token_rows("alice")
+    assert len(rows) == 2
+    assert len({row["token_prefix"] for row in rows}) == 1
+    assert len({row["token_hash"] for row in rows}) == 2
+
+    # The real token still matches its own row despite the prefix collision.
+    assert client.get("/api/v1/me", headers=pat_headers(created)).status_code == 200
+
+    # Same prefix, no matching hash anywhere → the same generic 401.
+    collision = created["token"][:-1] + ("A" if created["token"][-1] != "A" else "B")
+    wrong = client.get(
+        "/api/v1/me", headers={"Authorization": "Bearer " + collision}
+    )
+    _assert_error(wrong, 401, "unauthorized")
+
+
 def test_jwt_and_pat_are_disambiguated_by_prefix_not_treated_as_each_other(
     client, alice
 ):
