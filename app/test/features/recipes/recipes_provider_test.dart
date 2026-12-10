@@ -34,17 +34,52 @@ void main() {
     final container = buildContainer(recipes);
 
     final mine = await container.read(
-      recipesListProvider((scope: 'private', query: '')).future,
+      recipesListProvider((scope: 'private', query: '', page: 1)).future,
     );
     expect(recipes.lastScope, 'private');
     expect(mine.items.map((r) => r.id), [1]);
 
     final shared = await container.read(
-      recipesListProvider((scope: 'global', query: 'oat')).future,
+      recipesListProvider((scope: 'global', query: 'oat', page: 1)).future,
     );
     expect(recipes.lastScope, 'global');
     expect(recipes.lastQ, 'oat');
     expect(shared.items.single.isGlobal, isTrue);
+  });
+
+  test('pages are forwarded and a filter change resets to page 1', () async {
+    final recipes = FakeRecipesRepository(
+      privateRecipes: [
+        for (var i = 1; i <= 25; i++) sampleRecipe(id: i, name: 'Recipe $i'),
+      ],
+    );
+    final container = buildContainer(recipes);
+    final sub = container.listen(recipeFilterProvider, (_, _) {});
+    addTearDown(sub.close);
+
+    final pageTwo = await container.read(
+      recipesListProvider((scope: 'private', query: '', page: 2)).future,
+    );
+    expect(recipes.lastPage, 2);
+    expect(recipes.lastLimit, recipesPageSize);
+    expect(pageTwo.items, hasLength(5));
+    expect(pageTwo.total, 25);
+
+    // Advancing then changing the scope returns to the first page.
+    container.read(recipeFilterProvider.notifier).setPage(2);
+    expect(container.read(recipeFilterProvider).page, 2);
+    container.read(recipeFilterProvider.notifier).setScope('global');
+    expect(container.read(recipeFilterProvider).page, 1);
+
+    // Typing applies after the debounce and also resets the page.
+    container.read(recipeFilterProvider.notifier).setPage(3);
+    container.read(recipeFilterProvider.notifier).queryChanged('recipe');
+    await Future<void>.delayed(
+      RecipeFilterController.debounceDuration +
+          const Duration(milliseconds: 20),
+    );
+    expect(container.read(recipeFilterProvider).page, 1);
+    expect(container.read(recipeFilterProvider).query, 'recipe');
   });
 
   test(
@@ -57,6 +92,7 @@ void main() {
       expect(container.read(recipeFilterProvider), (
         scope: 'private',
         query: '',
+        page: 1,
       ));
 
       container.read(recipeFilterProvider.notifier).queryChanged('oats');
@@ -71,6 +107,7 @@ void main() {
       expect(container.read(recipeFilterProvider), (
         scope: 'global',
         query: 'oats',
+        page: 1,
       ));
     },
   );
@@ -78,7 +115,7 @@ void main() {
   test('create invalidates the recipe list so it refetches', () async {
     final recipes = FakeRecipesRepository(privateRecipes: [sampleRecipe()]);
     final container = buildContainer(recipes);
-    final query = (scope: 'private', query: '');
+    final query = (scope: 'private', query: '', page: 1);
     final sub = container.listen(
       recipesListProvider(query),
       (_, _) {},

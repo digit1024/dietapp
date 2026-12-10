@@ -77,6 +77,8 @@ abstract final class TestKeys {
   static const recipesRefresh = Key('recipes_refresh');
   static const recipesAdd = Key('recipes_add');
   static const recipesEmpty = Key('recipes_empty');
+  static const recipesPagePrev = Key('recipes_page_prev');
+  static const recipesPageNext = Key('recipes_page_next');
 
   static Key recipeCard(int id) => Key('recipe_card_$id');
   static Key recipeSharedBadge(int id) => Key('recipe_shared_badge_$id');

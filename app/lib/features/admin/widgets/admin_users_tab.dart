@@ -5,9 +5,9 @@ import '../../../core/config/test_keys.dart';
 import '../../../domain/models/admin_user.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
+import '../../../widgets/pager.dart';
 import '../admin_providers.dart';
 import 'admin_error_view.dart';
-import 'admin_pager.dart';
 import 'user_dialogs.dart';
 
 /// The Users tab: paged account metadata plus every account action.
@@ -158,7 +158,7 @@ class _AdminUsersTabState extends ConsumerState<AdminUsersTab> {
           ),
         ),
         if (usersAsync.hasValue)
-          AdminPager(
+          Pager(
             page: _page,
             total: usersAsync.value!.total,
             limit: _limit,

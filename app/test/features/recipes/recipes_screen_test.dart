@@ -139,4 +139,71 @@ void main() {
     await tapFinder(tester, find.byKey(TestKeys.recipesAdd));
     expect(find.text('stub:/recipes/new'), findsOneWidget);
   });
+
+  testWidgets('pages past the first 20 and reflects the total', (tester) async {
+    final recipes = FakeRecipesRepository(
+      privateRecipes: [
+        for (var i = 1; i <= 25; i++) sampleRecipe(id: i, name: 'Recipe $i'),
+      ],
+    );
+    await pumpRecipes(tester, recipes);
+
+    // Page 1: the first twenty only, with the full total shown.
+    expect(find.byKey(TestKeys.recipeCard(1)), findsOneWidget);
+    expect(find.byKey(TestKeys.recipeCard(21)), findsNothing);
+    expect(find.text('Page 1 · 25 total'), findsOneWidget);
+
+    await tapFinder(tester, find.byKey(TestKeys.recipesPageNext));
+
+    expect(recipes.lastPage, 2);
+    expect(find.byKey(TestKeys.recipeCard(21)), findsOneWidget);
+    expect(find.byKey(TestKeys.recipeCard(1)), findsNothing);
+    expect(find.text('Page 2 · 25 total'), findsOneWidget);
+  });
+
+  testWidgets('a filtered search spanning more than one page is reachable', (
+    tester,
+  ) async {
+    final recipes = FakeRecipesRepository(
+      privateRecipes: [
+        for (var i = 1; i <= 23; i++) sampleRecipe(id: i, name: 'Bowl $i'),
+        for (var i = 24; i <= 26; i++) sampleRecipe(id: i, name: 'Other $i'),
+      ],
+    );
+    await pumpRecipes(tester, recipes);
+
+    await tester.enterText(find.byKey(TestKeys.recipesSearch), 'bowl');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+
+    // 23 matches, but only the first 20 fit on page 1.
+    expect(find.text('Page 1 · 23 total'), findsOneWidget);
+    expect(find.byKey(TestKeys.recipeCard(21)), findsNothing);
+
+    await tapFinder(tester, find.byKey(TestKeys.recipesPageNext));
+
+    expect(recipes.lastQ, 'bowl');
+    expect(recipes.lastPage, 2);
+    expect(find.text('Page 2 · 23 total'), findsOneWidget);
+    expect(find.byKey(TestKeys.recipeCard(21)), findsOneWidget);
+  });
+
+  testWidgets('switching the scope returns to page 1', (tester) async {
+    final recipes = FakeRecipesRepository(
+      privateRecipes: [
+        for (var i = 1; i <= 25; i++) sampleRecipe(id: i, name: 'Recipe $i'),
+      ],
+      globalRecipes: [sampleRecipe(id: 99, isGlobal: true, name: 'Shared')],
+    );
+    await pumpRecipes(tester, recipes);
+
+    await tapFinder(tester, find.byKey(TestKeys.recipesPageNext));
+    expect(find.text('Page 2 · 25 total'), findsOneWidget);
+
+    await tapFinder(tester, find.text('Shared'));
+
+    expect(recipes.lastScope, 'global');
+    expect(recipes.lastPage, 1);
+    expect(find.text('Page 1 · 1 total'), findsOneWidget);
+  });
 }

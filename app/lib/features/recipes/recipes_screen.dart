@@ -7,6 +7,7 @@ import '../../core/config/test_keys.dart';
 import '../../domain/models/recipe.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/pager.dart';
 import 'recipes_provider.dart';
 
 /// The recipes tab: a My / Shared segment, a debounced name search and the
@@ -125,6 +126,21 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
               ),
             ),
           ),
+          if (recipesAsync.hasValue)
+            // Keep the pager clear of the floating "New recipe" button, which
+            // occupies the bottom-right corner.
+            Padding(
+              padding: const EdgeInsets.only(bottom: 72),
+              child: Pager(
+                page: query.page,
+                total: recipesAsync.value!.total,
+                limit: recipesPageSize,
+                prevKey: TestKeys.recipesPagePrev,
+                nextKey: TestKeys.recipesPageNext,
+                onPageChanged: (page) =>
+                    ref.read(recipeFilterProvider.notifier).setPage(page),
+              ),
+            ),
         ],
       ),
     );

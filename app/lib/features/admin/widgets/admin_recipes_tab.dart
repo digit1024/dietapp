@@ -6,9 +6,9 @@ import '../../../core/config/test_keys.dart';
 import '../../../domain/models/recipe.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
+import '../../../widgets/pager.dart';
 import '../admin_providers.dart';
 import 'admin_error_view.dart';
-import 'admin_pager.dart';
 
 /// The Shared recipes tab: the global (owner-less) library. Create/edit/delete
 /// happen in the reused [RecipeEditorScreen] in admin mode, which talks to the
@@ -87,7 +87,7 @@ class _AdminRecipesTabState extends ConsumerState<AdminRecipesTab> {
           ),
         ),
         if (recipesAsync.hasValue)
-          AdminPager(
+          Pager(
             page: _page,
             total: recipesAsync.value!.total,
             limit: _limit,

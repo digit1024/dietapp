@@ -5,9 +5,9 @@ import '../../../core/config/test_keys.dart';
 import '../../../domain/models/audit_entry.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
+import '../../../widgets/pager.dart';
 import '../admin_providers.dart';
 import 'admin_error_view.dart';
-import 'admin_pager.dart';
 
 /// The Audit log tab: a read-only feed of account and global-recipe actions.
 class AdminAuditTab extends ConsumerStatefulWidget {
@@ -75,7 +75,7 @@ class _AdminAuditTabState extends ConsumerState<AdminAuditTab> {
           ),
         ),
         if (auditAsync.hasValue)
-          AdminPager(
+          Pager(
             page: _page,
             total: auditAsync.value!.total,
             limit: _limit,

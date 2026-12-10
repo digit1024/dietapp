@@ -111,7 +111,16 @@ class FakeRecipesRepository implements RecipesRepository {
     final filtered = query.isEmpty
         ? source
         : source.where((r) => r.name.toLowerCase().contains(query)).toList();
-    return (total: filtered.length, items: filtered);
+    // Mirror the server's offset pagination so a test can prove page 2 is
+    // reachable rather than always receiving the whole list.
+    final start = (page - 1) * limit;
+    final end = start + limit > filtered.length
+        ? filtered.length
+        : start + limit;
+    final items = start >= filtered.length
+        ? <Recipe>[]
+        : filtered.sublist(start, end);
+    return (total: filtered.length, items: items);
   }
 
   @override
