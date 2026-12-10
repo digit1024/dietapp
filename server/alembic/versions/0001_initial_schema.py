@@ -33,6 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.config import get_settings
+from app.db import MigrationPrivilegeError
 
 revision = "0001"
 down_revision = None
@@ -51,31 +52,64 @@ def _schema() -> str:
     return op.get_context().opts.get("db_schema") or get_settings().db_schema
 
 
+_connect_identity: tuple[str, str] | None = None
+
+
+def _connecting_as() -> tuple[str, str]:
+    """(current_user, current_database), read ONCE and cached.
+
+    Fetched before any statement that might fail: after an error the migration
+    transaction is aborted and cannot be queried, and the message an operator
+    gets is only actionable if it names the role and database to grant.
+    """
+    global _connect_identity
+    if _connect_identity is None:
+        row = op.get_bind().execute(
+            text("SELECT current_user, current_database()")
+        ).one()
+        _connect_identity = (row[0], row[1])
+    return _connect_identity
+
+
 def _ensure_extension(name: str) -> str:
     """CREATE EXTENSION IF NOT EXISTS, returning the schema it lives in.
 
-    DEPLOYMENT CAVEAT: CREATE EXTENSION needs elevated privileges. On the
-    compose-managed database the app role owns the DB and this just works. On
-    a shared external instance the role may not be allowed to install
-    extensions — we then fail loudly with instructions instead of letting
-    search break later with a confusing "function unaccent does not exist".
+    DEPLOYMENT CAVEAT: CREATE EXTENSION needs CREATE ON DATABASE even for a
+    TRUSTED extension (pg_trgm and unaccent both are trusted in PG 17), so on
+    a locked-down shared instance the app role may not be allowed to install
+    them. That is an operator problem with a one-line DBA fix, and it is
+    reported as one: MigrationPrivilegeError makes alembic/env.py print the
+    instructions and exit, instead of letting a "function unaccent does not
+    exist" surface later at query time or a SQLAlchemy traceback surface now.
     If a DBA already installed the extension (typically into public), the
-    IF NOT EXISTS path skips it and the runtime search_path
-    (<schema>, public) still resolves it.
+    IF NOT EXISTS path skips it without any privilege check and the runtime
+    search_path (<schema>, public) still resolves it.
     """
     S = _schema()
+    role, database = _connecting_as()
     try:
         op.execute(f'CREATE EXTENSION IF NOT EXISTS {name} SCHEMA "{S}"')
     except DBAPIError as exc:
         orig = getattr(exc, "orig", None)
         if isinstance(orig, pg_errors.InsufficientPrivilege):
-            raise RuntimeError(
-                f"Cannot install the Postgres extension '{name}': the database role "
-                f"lacks the privilege. Ask a DBA to run this ONCE on the application "
-                f"database, then start the server again:\n"
+            raise MigrationPrivilegeError(
+                f"Database privilege missing — the server cannot start.\n"
+                f"\n"
+                f"Food search needs the Postgres extension \"{name}\", and the\n"
+                f"role \"{role}\" may not install it into the database\n"
+                f"\"{database}\". Even a trusted extension needs CREATE ON\n"
+                f"DATABASE.\n"
+                f"\n"
+                f"Ask a DBA to run this ONCE on that database, then start the\n"
+                f"server again:\n"
+                f"\n"
                 f"    CREATE EXTENSION IF NOT EXISTS {name};\n"
-                f"(optionally add SCHEMA \"{S}\"). Do not hand-edit this migration."
-            ) from exc
+                f"\n"
+                f"(optionally add SCHEMA \"{S}\" to install it into the app\n"
+                f"schema instead of public — either works, the runtime\n"
+                f"search_path is \"{S}, public\"). Do not hand-edit this\n"
+                f"migration. See docs/DEPLOY.md §2."
+            ) from None
         raise
     row = op.get_bind().execute(
         text(

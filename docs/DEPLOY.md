@@ -71,24 +71,60 @@ on compose; it only needs the environment.)
 
 ### Role privileges (one-time, ask the DBA)
 
-The app role needs, on the target database:
+The **recommended production shape is least-privilege**: the DBA pre-creates
+the app schema and pre-installs the two extensions, and the app role then needs
+*no* database-level `CREATE` at all.
 
-- `CONNECT`, and `CREATE` on the database (to create its own schema) — or have
-  the DBA pre-create the schema and grant `CREATE, USAGE ON SCHEMA <schema>`.
-- **Extensions:** food search requires `pg_trgm` and `unaccent`. The startup
-  migration tries `CREATE EXTENSION IF NOT EXISTS … SCHEMA <schema>` itself.
-  On a locked-down shared instance that needs elevated privileges; the
-  migration then **fails loudly** with this instruction rather than limping on
-  to a confusing runtime error. The DBA runs, once:
+```sql
+-- as a DBA, on the target database, once:
+CREATE SCHEMA dietapp AUTHORIZATION dietapp;      -- or owned by the DBA:
+--   CREATE SCHEMA dietapp;
+--   GRANT USAGE, CREATE ON SCHEMA dietapp TO dietapp;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+GRANT CONNECT ON DATABASE dietapp TO dietapp;
+```
+
+Why each piece is needed:
+
+- **The schema.** `alembic/env.py` checks `pg_namespace` and only runs
+  `CREATE SCHEMA` when the schema is *absent*. That check matters:
+  `CREATE SCHEMA IF NOT EXISTS` still demands `CREATE ON DATABASE` even when
+  there is nothing to create, so a pre-provisioned schema is what lets the app
+  start without that grant.
+- **The extensions.** Food search needs `pg_trgm` and `unaccent`. In PG 17 both
+  are *trusted*, so `CREATE EXTENSION` no longer needs a superuser — but it
+  still needs `CREATE ON DATABASE`, which the locked-down shape above does not
+  grant. Pre-installing them (into `public` is fine: the runtime `search_path`
+  is `<schema>, public`, and already-installed extensions are detected and
+  reused wherever they live) is therefore part of the DBA step.
+- If you would rather let the app do both itself — the bundled-`db` topology
+  works this way — grant it instead:
 
   ```sql
-  CREATE EXTENSION IF NOT EXISTS pg_trgm;
-  CREATE EXTENSION IF NOT EXISTS unaccent;
+  GRANT CREATE ON DATABASE dietapp TO dietapp;
   ```
 
-  (Installing into `public` is fine: the runtime `search_path` is
-  `<schema>, public`, and already-installed extensions are detected and reused
-  wherever they live.)
+### What a privilege failure looks like
+
+Startup **fails loudly and exits with code 2** (`app.db.EXIT_PRIVILEGES`) after
+printing the exact SQL to run, the role to run it for, and the database to run
+it on — for example:
+
+```
+Database privilege missing — the server cannot start.
+
+Food search needs the Postgres extension "unaccent", and the
+role "dietapp" may not install it into the database "dietapp". …
+
+    CREATE EXTENSION IF NOT EXISTS unaccent;
+```
+
+There is no stack trace, no driver internals and no local file paths in that
+output, and the server never limps on to a confusing runtime
+`function unaccent(text) does not exist`. Both entry points behave the same:
+the app lifespan (`docker logs dietapp-server`) and a manual
+`cd server && alembic upgrade head`.
 
 ### Isolation guarantees
 

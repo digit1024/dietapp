@@ -96,6 +96,13 @@ account load and status/role decision live in `users.load_for_auth`.
 `users.py` importing the shared temporal/pagination helpers from `aggregate`
 is a one-way dependency (aggregate never imports users), so there is no cycle.
 
+`alembic/env.py` and the version scripts sit outside this table (they are
+migration tooling, not request-path code) and import `app.config` plus
+`app.db` — the latter only for `MigrationPrivilegeError` / `EXIT_PRIVILEGES`,
+so a missing database privilege can be reported the same way whichever entry
+point ran the migration. `app.db` imports alembic lazily *inside*
+`run_migrations()`, so there is still no import cycle.
+
 Business functions are **pure-ish**: they take `(conn, settings, now=None, ...)`
 and return plain `dict`/`list`/scalars (temporal values serialised to their
 wire strings inside the business layer — no `datetime` objects escape). They
@@ -458,9 +465,20 @@ No ORM, no query builder. **Alembic** owns the schema.
   expression indexes (description, food_category, scientific_name) and the
   query itself. Relevance = `GREATEST(similarity(…))` over those fields,
   `id` as deterministic tiebreak. LIKE wildcards in user input are escaped,
-  so hostile or odd queries match literally and can never 500. `CREATE
-  EXTENSION` needs privileges: the migration tries it and fails loudly with
-  DBA instructions when not allowed (docs/DEPLOY.md).
+  so hostile or odd queries match literally and can never 500.
+- **Privileges.** The production target is a locked-down shared instance, so
+  the least-privilege shape must work: a DBA pre-creates `DB_SCHEMA` and
+  pre-installs `pg_trgm`/`unaccent`, grants only `USAGE, CREATE ON SCHEMA`,
+  and the app then needs **no** `CREATE ON DATABASE`. `alembic/env.py` probes
+  `pg_namespace` and runs `CREATE SCHEMA` only when the schema is absent —
+  `CREATE SCHEMA IF NOT EXISTS` would still demand the database-level grant
+  even with nothing to create. When a privilege genuinely IS missing (both
+  extensions are *trusted* in PG 17, but still need `CREATE ON DATABASE`),
+  migration raises `db.MigrationPrivilegeError`, `env.py` prints the exact SQL
+  a DBA should run plus the role and database to run it for, and exits with
+  `db.EXIT_PRIVILEGES` (2) — never a SQLAlchemy traceback with local file
+  paths, never a silent limp to a runtime `function unaccent does not exist`.
+  Full contract: docs/DEPLOY.md §2.
 - **Multi-user (live since B2).** `users` (bootstrap admin seeded at startup;
   login authenticates against the table), `meals.user_id NOT NULL` (**every**
   meal query is scoped to the authenticated user — list, get, summaries,

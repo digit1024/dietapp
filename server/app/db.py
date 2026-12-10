@@ -35,7 +35,22 @@ ALEMBIC_DIR = SERVER_ROOT / "alembic"
 # containers briefly overlapping during a redeploy) on the same database.
 MIGRATION_LOCK_KEY = 7_240_001
 
+# Distinct exit code for "a DBA has to grant something", so an orchestrator can
+# tell it apart from a migration that is actually broken.
+EXIT_PRIVILEGES = 2
+
 _pool: AsyncConnectionPool | None = None
+
+
+class MigrationPrivilegeError(RuntimeError):
+    """A migration needs a database privilege the connecting role does not have.
+
+    The message is written for the OPERATOR, not for a debugger: the exact SQL
+    a DBA should run once, the role and database it should be run for, and
+    nothing else. alembic/env.py prints it and exits with EXIT_PRIVILEGES
+    instead of letting a ~100-line SQLAlchemy traceback (full of local file
+    paths) be the only thing in `docker logs`.
+    """
 
 
 def get_pool() -> AsyncConnectionPool:

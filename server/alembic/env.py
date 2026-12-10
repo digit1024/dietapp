@@ -8,23 +8,40 @@ Two things make this env.py special:
    Settings object via ``cfg.attributes["settings"]`` to target another
    database (the test suite uses this).
 2. Every migration connection is pinned to ``search_path = <db_schema>,
-   public`` through libpq options, and the app schema is created up front, so
-   unqualified DDL in version scripts lands in the app schema and never in
-   public. Version scripts still schema-qualify explicitly for clarity.
+   public`` through libpq options, and the app schema is created up front *if
+   it is missing*, so unqualified DDL in version scripts lands in the app
+   schema and never in public. Version scripts still schema-qualify
+   explicitly for clarity. The existence check matters: ``CREATE SCHEMA IF NOT
+   EXISTS`` still demands CREATE ON DATABASE even when the schema is already
+   there, which would make the documented least-privilege deployment (a DBA
+   pre-creates the schema and grants only schema-level privileges) unstartable.
+
+3. A missing database privilege is reported as an operator-actionable message
+   plus exit code ``app.db.EXIT_PRIVILEGES`` — never as a SQLAlchemy traceback.
+   See ``_ensure_schema`` here and ``_ensure_extension`` in
+   ``versions/0001_initial_schema.py``.
 
 Migrations are hand-written SQL (op.execute) — there is no ORM metadata to
 autogenerate from; the app queries through raw psycopg (docs/STACK.md §6).
 """
 
 import asyncio
+import sys
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from psycopg import errors as pg_errors
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.config import get_settings
+
+# MigrationPrivilegeError is defined in app.db (which owns migrations); env.py
+# importing it is the reverse of the usual direction but there is no cycle —
+# app.db imports alembic lazily, inside run_migrations().
+from app.db import EXIT_PRIVILEGES, MigrationPrivilegeError
 
 config = context.config
 if config.config_file_name is not None:
@@ -42,6 +59,62 @@ if _db_url.startswith("postgresql://"):
 config.set_main_option("sqlalchemy.url", _db_url)
 
 target_metadata = None
+
+
+def _schema_privilege_help(role: str, database: str) -> str:
+    """What a DBA has to run when the role may not create its own schema."""
+    return (
+        f"Database privilege missing — the server cannot start.\n"
+        f"\n"
+        f"The role \"{role}\" may not create the schema \"{SCHEMA}\" in the\n"
+        f"database \"{database}\". Ask a DBA to run ONE of the following on that\n"
+        f"database, then start the server again:\n"
+        f"\n"
+        f"  (a) least privilege — pre-create the schema, grant only it:\n"
+        f"        CREATE SCHEMA \"{SCHEMA}\" AUTHORIZATION \"{role}\";\n"
+        f"      or, if the DBA should stay the owner:\n"
+        f"        CREATE SCHEMA \"{SCHEMA}\";\n"
+        f"        GRANT USAGE, CREATE ON SCHEMA \"{SCHEMA}\" TO \"{role}\";\n"
+        f"\n"
+        f"  (b) or let the application create it itself:\n"
+        f"        GRANT CREATE ON DATABASE \"{database}\" TO \"{role}\";\n"
+        f"\n"
+        f"Production should use (a): with a pre-created schema the app never\n"
+        f"needs CREATE ON DATABASE. Note that food search also needs the\n"
+        f"pg_trgm and unaccent extensions — see docs/DEPLOY.md §2."
+    )
+
+
+async def _ensure_schema(connection: Connection) -> None:
+    """Create the app schema ONLY when it does not already exist.
+
+    `CREATE SCHEMA IF NOT EXISTS` is not privilege-free when the schema is
+    already there: Postgres checks CREATE ON DATABASE before it ever evaluates
+    the IF NOT EXISTS clause. That made the least-privilege shape documented in
+    docs/DEPLOY.md §2 — a DBA pre-creates the schema and grants only
+    USAGE, CREATE ON SCHEMA — impossible to start with, and the failure was a
+    raw `permission denied for database` traceback with no mention of what to
+    grant. Reading pg_namespace first needs no privilege at all, so a
+    pre-provisioned schema now migrates without CREATE ON DATABASE.
+    """
+    exists = (
+        await connection.execute(
+            text("SELECT 1 FROM pg_namespace WHERE nspname = :name"), {"name": SCHEMA}
+        )
+    ).first()
+    if exists is not None:
+        return
+    role, database = (
+        await connection.execute(text("SELECT current_user, current_database()"))
+    ).one()
+    try:
+        await connection.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"')
+    except DBAPIError as exc:
+        if isinstance(getattr(exc, "orig", None), pg_errors.InsufficientPrivilege):
+            raise MigrationPrivilegeError(
+                _schema_privilege_help(role, database)
+            ) from None
+        raise
 
 
 def do_run_migrations(connection: Connection) -> None:
@@ -64,13 +137,16 @@ async def run_async_migrations() -> None:
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
         # Pin search_path for every migration connection. SCHEMA is validated
-        # as a plain SQL identifier by Settings, so interpolation is safe.
+        # as a plain SQL identifier by Settings, so interpolation is safe — and
+        # it is stripped by that same validator, which matters here: a stray
+        # newline would end this `options` token and silently drop `public` off
+        # the migration search_path (config.SQL_IDENTIFIER_RE).
         connect_args={"options": f"-csearch_path={SCHEMA},public"},
     )
 
     async with connectable.connect() as connection:
         # Must exist before alembic looks for <schema>.alembic_version.
-        await connection.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"')
+        await _ensure_schema(connection)
         await connection.commit()
         await connection.run_sync(do_run_migrations)
 
@@ -91,7 +167,17 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    asyncio.run(run_async_migrations())
+    try:
+        asyncio.run(run_async_migrations())
+    except MigrationPrivilegeError as exc:
+        # A missing privilege has a known DBA fix; it is not a bug to debug.
+        # Print the instructions and stop with a distinct exit code rather than
+        # dropping a ~100-line SQLAlchemy traceback — full of local file paths
+        # and no mention of what to grant — on whoever reads `docker logs`.
+        # Both entry points land here: `alembic upgrade head` and the app
+        # lifespan's app.db.run_migrations.
+        print(f"\n{exc}\n", file=sys.stderr)
+        raise SystemExit(EXIT_PRIVILEGES) from None
 
 
 if context.is_offline_mode():

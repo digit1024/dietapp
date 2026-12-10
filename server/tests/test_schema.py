@@ -8,6 +8,7 @@ and the B1 schema decisions (users seeding, meals.user_id, foods.language +
 """
 
 import os
+from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 import pytest
@@ -22,7 +23,14 @@ from conftest import (
 from psycopg import sql as pg_sql
 
 from app.config import Settings, get_settings
-from app.db import _current_revision, _head_revision, close_pool, init_pool, run_migrations
+from app.db import (
+    EXIT_PRIVILEGES,
+    _current_revision,
+    _head_revision,
+    close_pool,
+    init_pool,
+    run_migrations,
+)
 
 EPHEMERAL_DB = f"dietapp_mig_probe_{os.getpid()}"
 EPHEMERAL_SCHEMA = "probe_schema"
@@ -343,3 +351,175 @@ def test_known_gap_a_single_trailing_newline_still_passes_the_identifier_guard()
         "test_db_schema_rejects_anything_that_is_not_a_plain_identifier and "
         "delete this tripwire"
     )
+
+
+# ---------------------------------------------------------------------------
+# The locked-down shared-instance deployment (docs/DEPLOY.md §2): a DBA owns
+# the database, pre-creates the app schema, grants only schema-level
+# privileges, and does NOT grant CREATE ON DATABASE. This is the production
+# target — a shared Postgres that already hosts another project — so it has to
+# work, and a privilege failure on it has to say what to grant.
+#
+# `CREATE SCHEMA IF NOT EXISTS` is NOT privilege-free when the schema already
+# exists: Postgres checks CREATE ON DATABASE first. Before alembic/env.py
+# probed pg_namespace, this exact deployment could not start at all.
+# ---------------------------------------------------------------------------
+
+LOCKDOWN_DB = f"dietapp_lockdown_{os.getpid()}"
+LOCKDOWN_ROLE = f"probe_app_role_{os.getpid()}"
+LOCKDOWN_PASSWORD = "probe-app-pass"
+
+
+def _app_role_url() -> str:
+    parts = urlsplit(_with_dbname(TEST_DATABASE_URL, LOCKDOWN_DB))
+    host = parts.hostname or "localhost"
+    port = f":{parts.port}" if parts.port else ""
+    return urlunsplit(
+        parts._replace(netloc=f"{LOCKDOWN_ROLE}:{LOCKDOWN_PASSWORD}@{host}{port}")
+    )
+
+
+@pytest.fixture
+def lockdown_db():
+    """Yields a factory building the locked-down scenario and returning the
+    app role's DSN. Roles are cluster-wide, so they are named per process and
+    dropped again in the teardown."""
+    db = pg_sql.Identifier(LOCKDOWN_DB)
+    role = pg_sql.Identifier(LOCKDOWN_ROLE)
+    schema = pg_sql.Identifier(DB_SCHEMA)
+
+    def _run(url: str, sqltext: str, **ids) -> None:
+        with psycopg.connect(url, autocommit=True) as conn:
+            conn.execute(pg_sql.SQL(sqltext).format(**ids))
+
+    # Cluster-level statements (CREATE/DROP DATABASE and ROLE) must run against
+    # the maintenance database; everything else against the scenario database.
+    def _cluster(sqltext: str, **ids) -> None:
+        _run(_with_dbname(TEST_DATABASE_URL, "postgres"), sqltext, **ids)
+
+    def _dba(sqltext: str, **ids) -> None:
+        # The suite's own superuser connection is the DBA: it owns the database
+        # the app role is about to be locked down inside.
+        _run(_with_dbname(TEST_DATABASE_URL, LOCKDOWN_DB), sqltext, **ids)
+
+    _cluster("DROP DATABASE IF EXISTS {db} WITH (FORCE)", db=db)
+    _cluster("DROP ROLE IF EXISTS {role}", role=role)
+    _cluster(
+        "CREATE ROLE {role} LOGIN PASSWORD {password}"
+        " NOSUPERUSER NOCREATEDB NOCREATEROLE",
+        role=role, password=pg_sql.Literal(LOCKDOWN_PASSWORD),
+    )
+
+    def build(*, extensions: bool, schema_precreated: bool) -> str:
+        # Fresh database per scenario, owned by the DBA, not by the app role.
+        _cluster("DROP DATABASE IF EXISTS {db} WITH (FORCE)", db=db)
+        _cluster("CREATE DATABASE {db}", db=db)
+        # CREATE ON DATABASE is granted to PUBLIC by default, which is exactly
+        # the privilege a locked-down instance withdraws.
+        _dba("REVOKE CREATE ON DATABASE {db} FROM PUBLIC", db=db)
+        _dba("REVOKE CREATE ON DATABASE {db} FROM {role}", db=db, role=role)
+        if extensions:
+            _dba(
+                "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+                " CREATE EXTENSION IF NOT EXISTS unaccent"
+            )
+        if schema_precreated:
+            _dba("CREATE SCHEMA {schema} AUTHORIZATION CURRENT_USER", schema=schema)
+            _dba(
+                "GRANT USAGE, CREATE ON SCHEMA {schema} TO {role}",
+                schema=schema, role=role,
+            )
+        return _app_role_url()
+
+    try:
+        yield build
+    finally:
+        _cluster("DROP DATABASE IF EXISTS {db} WITH (FORCE)", db=db)
+        _cluster("DROP ROLE IF EXISTS {role}", role=role)
+
+
+def _assert_lockdown_is_real(url: str) -> None:
+    """Prove the scenario under test is the one intended. Without this the
+    tests below would pass just as happily against a role that CAN create
+    things, i.e. while testing nothing."""
+    with psycopg.connect(url, autocommit=True) as conn:
+        creates, connects, is_super = conn.execute(
+            "SELECT has_database_privilege(current_user, current_database(), 'CREATE'),"
+            " has_database_privilege(current_user, current_database(), 'CONNECT'),"
+            " (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)"
+        ).fetchone()
+    assert (creates, connects, is_super) == (False, True, False)
+
+
+def test_preprovisioned_schema_migrates_without_create_on_database(lockdown_db):
+    """The documented least-privilege shape must actually start.
+
+    The DBA pre-created the schema and installed both extensions into public;
+    the app role has CONNECT and schema-level CREATE and nothing else.
+    """
+    url = lockdown_db(extensions=True, schema_precreated=True)
+    _assert_lockdown_is_real(url)
+
+    settings = Settings(database_url=url, db_schema=DB_SCHEMA)
+    assert _current_revision(settings) is None
+    run_migrations(settings)
+    assert _current_revision(settings) == _head_revision(settings)
+
+    tables = _all_tables(url)
+    for name in (*APP_TABLES, "alembic_version"):
+        assert (DB_SCHEMA, name) in tables, name
+    # Still nothing in public — the other project's namespace is untouched.
+    assert not any(schema == "public" for schema, _ in tables)
+
+    # And the trigram search the extensions exist for really works.
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute(pg_sql.SQL("SET search_path TO {}, public").format(
+            pg_sql.Identifier(DB_SCHEMA)))
+        assert conn.execute("SELECT fold('Mięso')").fetchone()[0] == "mieso"
+
+
+def test_missing_extension_privilege_is_an_actionable_message(lockdown_db, capsys):
+    """The handler in 0001_initial_schema._ensure_extension used to be dead
+    code — env.py always failed earlier. With the schema pre-created the
+    migration reaches CREATE EXTENSION, and a trusted extension still needs
+    CREATE ON DATABASE, so this path is genuinely reachable in PG 17."""
+    url = lockdown_db(extensions=False, schema_precreated=True)
+    _assert_lockdown_is_real(url)
+    settings = Settings(database_url=url, db_schema=DB_SCHEMA)
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_migrations(settings)
+    assert excinfo.value.code == EXIT_PRIVILEGES
+
+    err = capsys.readouterr().err
+    assert "CREATE EXTENSION IF NOT EXISTS unaccent" in err
+    assert LOCKDOWN_ROLE in err, "must name the role to grant"
+    assert LOCKDOWN_DB in err, "must name the database to grant on"
+    # An operator message, not a debugger's: no traceback, no local file paths,
+    # no migration SQL, no driver internals.
+    assert "Traceback" not in err
+    assert ".py" not in err
+    assert "sqlalchemy" not in err.lower()
+    assert "psycopg" not in err
+    # Nothing half-applied behind the operator's back.
+    assert _current_revision(settings) is None
+
+
+def test_missing_schema_privilege_is_an_actionable_message(lockdown_db, capsys):
+    """A role that may not create its own schema gets the exact SQL a DBA
+    should run — not a `permission denied for database` traceback."""
+    url = lockdown_db(extensions=True, schema_precreated=False)
+    _assert_lockdown_is_real(url)
+    settings = Settings(database_url=url, db_schema=DB_SCHEMA)
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_migrations(settings)
+    assert excinfo.value.code == EXIT_PRIVILEGES
+
+    err = capsys.readouterr().err
+    assert f'CREATE SCHEMA "{DB_SCHEMA}"' in err
+    assert f'GRANT USAGE, CREATE ON SCHEMA "{DB_SCHEMA}" TO "{LOCKDOWN_ROLE}"' in err
+    assert f'GRANT CREATE ON DATABASE "{LOCKDOWN_DB}" TO "{LOCKDOWN_ROLE}"' in err
+    assert "Traceback" not in err
+    assert ".py" not in err
+    assert _current_revision(settings) is None
