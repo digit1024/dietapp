@@ -225,6 +225,23 @@ def login_headers(client, username: str, password: str) -> dict:
     return {"Authorization": "Bearer " + r.json()["access_token"]}
 
 
+def strict_json(text: str):
+    """json.loads a response body the way a strict JSON client would.
+
+    Plain ``json.loads`` ACCEPTS the bare ``NaN`` / ``Infinity`` /
+    ``-Infinity`` tokens CPython emits, so ``r.json()`` succeeding proves
+    nothing about RFC 8259 compliance — and Starlette's own JSONResponse
+    renders with ``allow_nan=False`` precisely because those tokens are not
+    JSON. ``parse_constant`` is what makes them fatal, so this helper is the
+    only way to assert a body a real client could parse.
+    """
+
+    def reject(constant: str):
+        raise AssertionError(f"body contains the non-JSON constant {constant!r}: {text[:200]}")
+
+    return json.loads(text, parse_constant=reject)
+
+
 @pytest.fixture
 def client():
     reset_rate_limits()

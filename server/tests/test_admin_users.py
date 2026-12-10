@@ -255,6 +255,54 @@ def test_set_quota(client, admin):
     ).status_code == 422
 
 
+@pytest.mark.parametrize("value", [2**31, 2**31 + 1, 2**63, 10**20])
+def test_quota_above_int32_is_a_422_not_a_500(client, admin, value):
+    """`users.max_private_recipes` is a Postgres `integer`: an unbounded int
+    overflows the column as NumericValueOutOfRange and used to escape as a
+    bare 500. The bound belongs at the pydantic boundary, next to every other
+    numeric field (see models.NonNegativeInt32)."""
+    uid = create_user("hoarder", "hoarder-pass-1")
+    r = client.post(
+        f"/api/v1/admin/users/{uid}/quota", headers=admin,
+        json={"max_private_recipes": value},
+    )
+    assert r.status_code == 422, (value, r.text[:200])
+    err = r.json()["error"]
+    assert err["code"] == "validation_error"
+    assert isinstance(err["details"], dict) and err["details"]
+    for forbidden in ("psycopg", "NumericValueOutOfRange", "integer out of range", "Traceback"):
+        assert forbidden not in r.text
+    # Nothing was written and no audit row was invented for a rejected quota.
+    with sync_conn() as conn:
+        assert conn.execute(
+            "SELECT max_private_recipes FROM users WHERE id = %s", (uid,)
+        ).fetchone()["max_private_recipes"] is None
+        assert conn.execute(
+            "SELECT COUNT(*) AS c FROM admin_audit_log WHERE target_user_id = %s", (uid,)
+        ).fetchone()["c"] == 0
+
+
+def test_quota_at_the_int32_boundary_is_accepted(client, admin):
+    # The bound must be the column's width, not something tighter: the largest
+    # value Postgres can store is still a legal quota.
+    from app.models import INT32_MAX
+
+    with sync_conn() as conn:
+        assert conn.execute(
+            "SELECT numeric_precision FROM information_schema.columns"
+            " WHERE table_schema = %s AND table_name = 'users'"
+            "   AND column_name = 'max_private_recipes'", (DB_SCHEMA,)
+        ).fetchone()["numeric_precision"] == 32
+
+    uid = create_user("maximalist", "maximalist-pw1")
+    r = client.post(
+        f"/api/v1/admin/users/{uid}/quota", headers=admin,
+        json={"max_private_recipes": INT32_MAX},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["max_private_recipes"] == INT32_MAX == 2147483647
+
+
 def test_reset_password(client, admin):
     uid = create_user("forgetful", "forgetful-pass1")
     r = client.post(

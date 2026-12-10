@@ -295,6 +295,28 @@ def test_pagination_clamps_limit(client, auth):
     assert body["pagination"]["limit"] == agg.MAX_LIMIT
 
 
+def test_pagination_clamps_page_instead_of_overflowing(client, auth):
+    """OFFSET is computed as (page - 1) * limit, so an unbounded `page`
+    overflowed Postgres' bigint and escaped as a 500. It clamps like `limit`
+    and `days` already do, and the endpoint still answers an empty page."""
+    seed_meals([sample_meal() for _ in range(3)])
+    for page in (agg.MAX_PAGE + 1, 2**31, 2**63, 10**30):
+        r = client.get(f"/api/v1/meals?page={page}", headers=auth)
+        assert r.status_code == 200, (page, r.text[:200])
+        body = r.json()
+        assert body["pagination"]["page"] == agg.MAX_PAGE, page
+        assert body["items"] == []
+        assert body["total"] == 3  # the total still counts the whole filtered set
+        for forbidden in ("psycopg", "bigint out of range", "Traceback"):
+            assert forbidden not in r.text
+
+    # Below the cap nothing changes: a real out-of-range page is still an empty
+    # page echoing the page that was asked for.
+    body = client.get("/api/v1/meals?page=99", headers=auth).json()
+    assert body["pagination"]["page"] == 99
+    assert body["items"] == []
+
+
 def test_cursor_pagination(client, auth):
     created = seed_meals([sample_meal(meal_name=f"M{i}") for i in range(3)])
     first_id = created[0]["id"]
@@ -336,3 +358,16 @@ def test_unparseable_date_filter_matches_nothing_rather_than_failing(client, aut
     # the unparseable value and not from a broken query.
     ok = client.get("/api/v1/meals?date=2024-01-15", headers=auth).json()
     assert ok["total"] == 1
+
+
+def test_clamp_pagination_bounds_both_arguments():
+    """The single funnel every paged endpoint goes through (meals list, foods
+    search, admin user list, audit log) — bounding it here bounds all four."""
+    assert agg.clamp_pagination(0, 0) == (1, agg.DEFAULT_LIMIT)
+    assert agg.clamp_pagination(-5, -1) == (1, 1)
+    assert agg.clamp_pagination(None, None) == (1, agg.DEFAULT_LIMIT)
+    assert agg.clamp_pagination(3, 10) == (3, 10)
+    assert agg.clamp_pagination(10**30, 10**30) == (agg.MAX_PAGE, agg.MAX_LIMIT)
+    # The OFFSET arithmetic every caller performs on the clamped result must
+    # stay inside Postgres' bigint, which is the whole point of MAX_PAGE.
+    assert (agg.MAX_PAGE - 1) * agg.MAX_LIMIT < 2**63

@@ -1,6 +1,7 @@
+import math
 import re
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import (
     AliasChoices,
@@ -27,6 +28,29 @@ NULLABLE_FIELDS = {"protein", "carbs", "fat", "fiber", "sugar", "notes"}
 # New clients must send `meal_name`.
 NAME_ALIAS = AliasChoices("meal_name", "mealName")
 
+# --- Numeric wire types ------------------------------------------------------
+#
+# Every number this API accepts has to survive two more serialisations after it
+# is validated: the JSON body that echoes it back, and the Postgres column it
+# is stored in. Bound BOTH at this boundary — nothing downstream can recover.
+#
+# Floats. Python's json parser happily produces float('nan') / float('inf')
+# for the `NaN`, `Infinity` and `1e400` literals, and NaN defeats every
+# comparison (`nan < 0` is False), so an unvalidated non-finite float sails
+# through the domain validators below, is committed by Postgres, and then
+# makes json.dumps(allow_nan=False) fail on EVERY later read of that row — one
+# request permanently bricks the whole domain for its owner. `allow_inf_nan=
+# False` rejects them here; `_check_finite` is the second gate, so a field that
+# forgets the annotation still cannot store a NaN.
+#
+# Integers. Postgres `integer` is 32-bit: an unbounded Python int that
+# overflows it is a NumericValueOutOfRange 500, not a validation error. Bound
+# every integer to the width of the column it lands in.
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+
+INT32_MAX = 2**31 - 1
+NonNegativeInt32 = Annotated[int, Field(ge=0, le=INT32_MAX)]
+
 
 def _check_date(value: str) -> str:
     if not DATE_RE.match(value):
@@ -50,15 +74,29 @@ def _check_non_blank(value: str) -> str:
     return value
 
 
+def _check_finite(value: float) -> float:
+    """Reject NaN/Infinity before any comparison is attempted.
+
+    Must run FIRST: NaN makes every ordering comparison False, so a `<= 0` or
+    `< 0` guard on its own silently passes it through.
+    """
+    if not math.isfinite(value):
+        raise ValueError("must be a finite number")
+    return value
+
+
 def _check_positive(value: float) -> float:
+    _check_finite(value)
     if value <= 0:
         raise ValueError("quantity must be greater than 0")
     return value
 
 
 def _check_non_negative(value: Optional[float]) -> Optional[float]:
-    if value is not None and value < 0:
-        raise ValueError("must be greater than or equal to 0")
+    if value is not None:
+        _check_finite(value)
+        if value < 0:
+            raise ValueError("must be greater than or equal to 0")
     return value
 
 
@@ -107,9 +145,14 @@ class RoleIn(BaseModel):
 class QuotaIn(BaseModel):
     """`max_private_recipes` override for the B4 recipe quota. The field is
     REQUIRED and may be explicitly null — null resets to the instance
-    default, so "omitted" and "clear the override" cannot be confused."""
+    default, so "omitted" and "clear the override" cannot be confused.
 
-    max_private_recipes: Optional[int] = Field(ge=0)
+    Bounded to the width of the `users.max_private_recipes` column (Postgres
+    `integer`): an unbounded value that overflows it is a NumericValueOutOfRange
+    500 rather than a clean 422.
+    """
+
+    max_private_recipes: Optional[NonNegativeInt32]
 
 
 class AdminPasswordResetIn(BaseModel):
@@ -146,12 +189,12 @@ class GoalsIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    calorie_goal: Optional[float] = Field(default=None, ge=500, le=10000)
-    protein_goal: Optional[float] = Field(default=None, ge=0, le=1000)
-    carbs_goal: Optional[float] = Field(default=None, ge=0, le=1000)
-    fat_goal: Optional[float] = Field(default=None, ge=0, le=1000)
-    fiber_goal: Optional[float] = Field(default=None, ge=0, le=200)
-    sugar_goal: Optional[float] = Field(default=None, ge=0, le=500)
+    calorie_goal: Optional[FiniteFloat] = Field(default=None, ge=500, le=10000)
+    protein_goal: Optional[FiniteFloat] = Field(default=None, ge=0, le=1000)
+    carbs_goal: Optional[FiniteFloat] = Field(default=None, ge=0, le=1000)
+    fat_goal: Optional[FiniteFloat] = Field(default=None, ge=0, le=1000)
+    fiber_goal: Optional[FiniteFloat] = Field(default=None, ge=0, le=200)
+    sugar_goal: Optional[FiniteFloat] = Field(default=None, ge=0, le=500)
 
     @model_validator(mode="after")
     def _reject_explicit_nulls(self):
@@ -205,14 +248,14 @@ class MealCreate(BaseModel):
     date: str = Field(validation_alias="date")
     time: str = Field(validation_alias="time")
     meal_name: str = Field(validation_alias=NAME_ALIAS)
-    quantity: float
+    quantity: FiniteFloat
     unit: str
-    calories: float
-    protein: Optional[float] = None
-    carbs: Optional[float] = None
-    fat: Optional[float] = None
-    fiber: Optional[float] = None
-    sugar: Optional[float] = None
+    calories: FiniteFloat
+    protein: Optional[FiniteFloat] = None
+    carbs: Optional[FiniteFloat] = None
+    fat: Optional[FiniteFloat] = None
+    fiber: Optional[FiniteFloat] = None
+    sugar: Optional[FiniteFloat] = None
     notes: Optional[str] = None
 
     @field_validator("date")
@@ -250,14 +293,14 @@ class MealUpdate(BaseModel):
     date: Optional[str] = Field(default=None, validation_alias="date")
     time: Optional[str] = Field(default=None, validation_alias="time")
     meal_name: Optional[str] = Field(default=None, validation_alias=NAME_ALIAS)
-    quantity: Optional[float] = None
+    quantity: Optional[FiniteFloat] = None
     unit: Optional[str] = None
-    calories: Optional[float] = None
-    protein: Optional[float] = None
-    carbs: Optional[float] = None
-    fat: Optional[float] = None
-    fiber: Optional[float] = None
-    sugar: Optional[float] = None
+    calories: Optional[FiniteFloat] = None
+    protein: Optional[FiniteFloat] = None
+    carbs: Optional[FiniteFloat] = None
+    fat: Optional[FiniteFloat] = None
+    fiber: Optional[FiniteFloat] = None
+    sugar: Optional[FiniteFloat] = None
     notes: Optional[str] = None
 
     @field_validator("date")

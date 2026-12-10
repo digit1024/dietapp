@@ -1,8 +1,10 @@
 import asyncio
+import logging
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,9 +16,45 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
-from .deps import RateLimitMiddleware, SecurityHeadersMiddleware
+from .deps import SECURITY_HEADERS, RateLimitMiddleware, SecurityHeadersMiddleware
 from .routers import admin, auth, foods, meals
 from .routers import settings as settings_router
+
+log = logging.getLogger("dietapp.main")
+
+# A 500 must never leak what actually went wrong. Every failure — expected or
+# not — leaves through one envelope (docs/STACK.md §4), and this is the copy
+# used when nothing more specific applies.
+INTERNAL_ERROR_BODY = {
+    "error": {
+        "code": "internal_error",
+        "message": "Internal server error",
+        "details": {},
+    }
+}
+
+
+def _json_safe(value):
+    """Recursively strip anything a JSON response body cannot carry.
+
+    Starlette's JSONResponse renders with ``json.dumps(allow_nan=False)``, so a
+    422 that echoes the offending input straight back would blow up *inside the
+    handler that is supposed to report it* whenever that input was `NaN`,
+    `Infinity` or `1e400` — turning a correct rejection into a bare 500.
+    Non-finite floats are the only values pydantic can put in ``errors()`` that
+    are serialisable in Python but not in RFC 8259, so they are normalised to
+    their repr (still useful to the caller: `"inf"` says what was rejected);
+    anything unexpected degrades to a repr too rather than escaping as a 500.
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else repr(value)
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    return repr(value)
 
 
 def _cache_control(path: str) -> str | None:
@@ -123,16 +161,43 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_exc(_, exc: RequestValidationError):
-        # 422s use the same envelope as every other failure.
+        # 422s use the same envelope as every other failure. The echoed detail
+        # is sanitised first: it contains the rejected input verbatim, which
+        # may be a value JSON cannot represent (see _json_safe).
         return JSONResponse(
             status_code=422,
             content={
                 "error": {
                     "code": "validation_error",
                     "message": "Request validation failed",
-                    "details": {"errors": jsonable_encoder(exc.errors())},
+                    "details": {"errors": _json_safe(jsonable_encoder(exc.errors()))},
                 }
             },
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exc(request: Request, exc: Exception):
+        """Last-resort envelope, so an unexpected failure still answers in the
+        one shape every other failure uses (docs/STACK.md §4) instead of
+        escaping as a bare `Internal Server Error`.
+
+        Starlette installs this on the OUTERMOST middleware layer, so the
+        response bypasses SecurityHeaders/CacheHeaders on the way out — the
+        headers are set explicitly here to keep §5's "security headers on every
+        response" true. The body says nothing about `exc`: the type, message,
+        traceback, SQL and schema names stay in the server log only.
+        """
+        log.error(
+            "unhandled %s on %s %s",
+            type(exc).__name__,
+            request.method,
+            request.url.path,
+            exc_info=exc,
+        )
+        return JSONResponse(
+            status_code=500,
+            content=INTERNAL_ERROR_BODY,
+            headers={**SECURITY_HEADERS, "Cache-Control": "no-store"},
         )
 
     static = Path(settings.static_dir)

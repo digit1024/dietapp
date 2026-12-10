@@ -10,8 +10,15 @@ router = APIRouter(dependencies=[Depends(current_user)])
 @router.get("/foods/search")
 async def search(
     q: str = Query(min_length=1),
-    min_calories: float | None = Query(default=None, alias="minCalories"),
-    max_calories: float | None = Query(default=None, alias="maxCalories"),
+    # allow_inf_nan=False: the JSON/URL parsers turn `NaN`, `Infinity` and
+    # `1e400` into non-finite floats, which would be bound straight into the
+    # calorie predicate (see models.FiniteFloat for why that must not happen).
+    min_calories: float | None = Query(
+        default=None, alias="minCalories", allow_inf_nan=False
+    ),
+    max_calories: float | None = Query(
+        default=None, alias="maxCalories", allow_inf_nan=False
+    ),
     page: int = 1,
     limit: int = agg.DEFAULT_LIMIT,
     include_nutrients: bool = Query(default=False, alias="includeNutrients"),

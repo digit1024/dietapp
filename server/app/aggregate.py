@@ -28,6 +28,15 @@ MEAL_TYPE_OTHER = "other"  # 21:00-05:59
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
 
+# Upper bound for `page`. Every paged query computes OFFSET as
+# (page - 1) * limit, and an unbounded Python int overflows Postgres' bigint
+# there — a NumericValueOutOfRange 500 instead of an empty page. One million
+# pages of the maximum limit is 100M rows deep, far past any real collection,
+# and clamping (rather than rejecting) matches how `limit` and `days` already
+# behave on this API. clamp_pagination is the single funnel every paged
+# endpoint goes through, so bounding it here bounds all of them.
+MAX_PAGE = 1_000_000
+
 MIN_WEEKLY_DAYS = 1
 MAX_WEEKLY_DAYS = 31
 
@@ -172,7 +181,7 @@ async def delete_meal(conn, user_id: int, meal_id: int) -> bool:
 
 
 def clamp_pagination(page, limit):
-    page = max(1, int(page or 1))
+    page = min(MAX_PAGE, max(1, int(page or 1)))
     limit = min(MAX_LIMIT, max(1, int(limit or DEFAULT_LIMIT)))
     return page, limit
 
