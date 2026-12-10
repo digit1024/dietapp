@@ -14,6 +14,96 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # The current stack (docs/STACK.md): FastAPI server on Postgres 17 + Flutter
+  # client. The legacy backend/frontend jobs below stay until those trees are
+  # removed in the A5 phase — this file must keep gating what exists.
+  # ---------------------------------------------------------------------------
+  server:
+    name: Server lint + tests (Postgres)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    services:
+      # Service containers are reachable from job steps on localhost at the
+      # mapped port. postgres:17-alpine ships pg_trgm + unaccent (both required
+      # by the migrations), and the POSTGRES_USER is a superuser, so the test
+      # harness can CREATE DATABASE <dbname>_test itself (tests/conftest.py).
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: dietapp
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: dietapp
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dietapp -d dietapp"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      # conftest.py derives TEST_DATABASE_URL from this (dietapp_test, created
+      # automatically) and pins JWT/admin/rate-limit settings itself.
+      DATABASE_URL: postgresql://dietapp:secret@localhost:5432/dietapp
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt "ruff==0.17.6"
+
+      - name: Lint (ruff, exact pin per docs/STACK.md §8)
+        run: ruff check app tests alembic
+
+      - name: Test with coverage gate
+        run: python -m pytest -q --cov=app --cov-fail-under=70
+
+  app:
+    name: App format + analyze + tests + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+
+      # Pinned exactly: 3.47.8 is the Flutter this repo develops and verifies
+      # against (docs/STACK.md §8). Deliberately NOT `stable`.
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.8
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Format check
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Analyze
+        run: flutter analyze
+
+      # The e2e-tagged suite needs a live Postgres-backed server WITH seeded
+      # food data (see app/dart_test.yaml and scripts/run_e2e.sh); that
+      # environment does not exist in CI, so those tests stay excluded and are
+      # run manually per docs/DEPLOY.md. --exclude-tags e2e makes that explicit.
+      - name: Test (unit + widget)
+        run: flutter test --exclude-tags e2e
+
+      - name: Build web bundle
+        run: flutter build web --release
+
+  # ---------------------------------------------------------------------------
+  # Legacy stacks — kept green until they are deleted (phase A5). Do not extend.
+  # ---------------------------------------------------------------------------
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
@@ -68,32 +158,3 @@ jobs:
 
       - name: Build
         run: npm run build
-
-  app:
-    name: App analyze + tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.47.8
-          channel: stable
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test --exclude-tags e2e
