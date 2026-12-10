@@ -20,7 +20,20 @@ class AdminScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final account = ref.watch(currentAccountProvider).asData?.value;
+    final accountAsync = ref.watch(currentAccountProvider);
+    final account = accountAsync.asData?.value;
+    // A cold start persists only the token, so the role is refetched from
+    // `/me`. Don't accuse the admin of having no access while that is in
+    // flight — only decide once we have an answer (or a failure).
+    if (accountAsync.isLoading && account == null) {
+      return Scaffold(
+        key: TestKeys.adminScreen,
+        appBar: AppBar(title: const Text('Administration')),
+        body: const Center(
+          child: CircularProgressIndicator(key: TestKeys.loading),
+        ),
+      );
+    }
     if (account == null || !account.isAdmin) {
       return Scaffold(
         key: TestKeys.adminScreen,
