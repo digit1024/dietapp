@@ -41,7 +41,7 @@ const destinations = [
   ),
 ];
 
-/// Responsive scaffold around the four branches.
+/// Responsive scaffold around the five branches.
 ///
 /// A [NavigationRail] from [railBreakpoint] up (web/desktop width), a
 /// [NavigationBar] below it. Content is width-capped so lines of text do not
