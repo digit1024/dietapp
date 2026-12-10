@@ -3,7 +3,7 @@ uvicorn[standard]>=0.54.0
 pydantic>=2.14.4
 pydantic-settings>=2.16.3
 PyJWT>=2.15.1
-psycopg[binary,pool]>=3.2.0
+psycopg[binary,pool]>=3.3.9
 alembic>=1.16.0
 # Pulled in by alembic, but pinned explicitly because server/alembic/env.py uses
 # the asyncio engine (needs greenlet). SQLAlchemy is an Alembic-env-only
