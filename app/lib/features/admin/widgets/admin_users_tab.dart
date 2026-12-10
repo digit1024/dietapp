@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/test_keys.dart';
+import '../../../data/repositories/auth_repository.dart';
 import '../../../domain/models/admin_user.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
@@ -102,6 +103,13 @@ class _AdminUsersTabState extends ConsumerState<AdminUsersTab> {
   @override
   Widget build(BuildContext context) {
     final usersAsync = ref.watch(adminUsersProvider(_page));
+    // The server refuses an admin suspending or demoting itself; hide those
+    // actions on the current account's own row. The id is only known once
+    // `/me` resolves (a restart stores just the token), so fall back to the
+    // unique username when the id is not yet available.
+    final own = ref.watch(currentAccountProvider).asData?.value;
+    final ownId = own?.id ?? 0;
+    final ownUsername = own?.username ?? '';
     return Column(
       children: [
         Padding(
@@ -151,6 +159,10 @@ class _AdminUsersTabState extends ConsumerState<AdminUsersTab> {
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (_, index) => _UserCard(
                         user: page.items[index],
+                        isSelf:
+                            (ownId != 0 && page.items[index].id == ownId) ||
+                            (ownUsername.isNotEmpty &&
+                                page.items[index].username == ownUsername),
                         onAction: _runAction,
                       ),
                     ),
@@ -170,9 +182,14 @@ class _AdminUsersTabState extends ConsumerState<AdminUsersTab> {
 }
 
 class _UserCard extends StatelessWidget {
-  const _UserCard({required this.user, required this.onAction});
+  const _UserCard({
+    required this.user,
+    required this.isSelf,
+    required this.onAction,
+  });
 
   final AdminUser user;
+  final bool isSelf;
   final void Function(String action, AdminUser user) onAction;
 
   @override
@@ -234,7 +251,7 @@ class _UserCard extends StatelessWidget {
                   value: 'approve',
                   child: const Text('Approve'),
                 ),
-              if (!user.isSuspended)
+              if (!user.isSuspended && !isSelf)
                 PopupMenuItem(
                   key: TestKeys.adminUserSuspend(user.id),
                   value: 'suspend',
@@ -246,11 +263,12 @@ class _UserCard extends StatelessWidget {
                   value: 'reactivate',
                   child: const Text('Reactivate'),
                 ),
-              PopupMenuItem(
-                key: TestKeys.adminUserRole(user.id),
-                value: 'role',
-                child: const Text('Change role'),
-              ),
+              if (!isSelf)
+                PopupMenuItem(
+                  key: TestKeys.adminUserRole(user.id),
+                  value: 'role',
+                  child: const Text('Change role'),
+                ),
               PopupMenuItem(
                 key: TestKeys.adminUserQuota(user.id),
                 value: 'quota',

@@ -155,6 +155,44 @@ void main() {
     expect(admin.reactivatedId, 3);
   });
 
+  testWidgets('hides suspend and change role on the admin\'s own row', (
+    tester,
+  ) async {
+    final admin = FakeAdminRepository(
+      users: [
+        adminUser(id: 1, username: 'admin', role: 'admin'),
+        adminUser(id: 2, username: 'alice'),
+      ],
+    );
+    // The default harness session is the `admin` account, so row 1 is self.
+    await pumpAdmin(tester, admin);
+
+    await tapFinder(tester, find.byKey(TestKeys.adminUserMenu(1)));
+
+    // The server refuses these two self-operations, so they are not offered.
+    expect(find.byKey(TestKeys.adminUserSuspend(1)), findsNothing);
+    expect(find.byKey(TestKeys.adminUserRole(1)), findsNothing);
+    // Self-safe actions (quota/password) remain available.
+    expect(find.byKey(TestKeys.adminUserQuota(1)), findsOneWidget);
+  });
+
+  testWidgets('keeps suspend and change role for another account', (
+    tester,
+  ) async {
+    final admin = FakeAdminRepository(
+      users: [
+        adminUser(id: 1, username: 'admin', role: 'admin'),
+        adminUser(id: 2, username: 'alice'),
+      ],
+    );
+    await pumpAdmin(tester, admin);
+
+    await tapFinder(tester, find.byKey(TestKeys.adminUserMenu(2)));
+
+    expect(find.byKey(TestKeys.adminUserSuspend(2)), findsOneWidget);
+    expect(find.byKey(TestKeys.adminUserRole(2)), findsOneWidget);
+  });
+
   testWidgets('changing the role sends the selected role', (tester) async {
     final admin = FakeAdminRepository(
       users: [adminUser(id: 1, username: 'alice', role: 'user')],
