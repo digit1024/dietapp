@@ -37,4 +37,9 @@ paths = [
   # history — narrow exemptions for these exact paths, no broad suppression.
   '''Mobile_app\.md''',
   '''frontend/src/auth/__tests__/crypto\.test\.js''',
+  # B8 PAT tests mint deliberately FAKE `pat_...` tokens to prove the
+  # show-once / never-persisted behaviour. Verified fake; the values live in
+  # history (commit 259d057), so this narrow path exemption is required for the
+  # full-history scan. No broad suppression — just this test file.
+  '''app/test/features/tokens/tokens_screen_test\.dart''',
 ]
