@@ -27,4 +27,16 @@ class AppConfig {
   /// goals blob and the preferences blob (language/theme/units/week start).
   static const kGoals = 'dietapp.goals';
   static const kPreferences = 'dietapp.preferences';
+
+  /// The onboarding gate's cached `{token, status}` pair. Only the gate status
+  /// is cached locally; the profile bundle itself always comes from the server.
+  static const kOnboarding = 'dietapp.onboarding';
+
+  /// Prefix for the resumable onboarding draft, keyed by the session token so
+  /// one account's answers never flash for another.
+  static const kOnboardingDraft = 'dietapp.onboarding.draft';
+
+  /// Prefix for the grandfathered-account "personalize targets" dismissal,
+  /// keyed by the session token.
+  static const kPersonalizeDismissed = 'dietapp.personalize.dismissed';
 }

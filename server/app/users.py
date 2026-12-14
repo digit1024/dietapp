@@ -241,14 +241,31 @@ async def authenticate(conn, username: str, password: str) -> dict:
     return row
 
 
-def account_dict(row, meal_count: int | None = None) -> dict:
+def setup_status(completed_at, version) -> str:
+    """Derive the admin-list setup status from account metadata ONLY.
+
+    ``pending``  — no completion timestamp (new, reset, or interrupted setup)
+    ``done``     — completed v1 or later
+    ``legacy``   — timestamp set, version 0 (grandfathered before v1)
+
+    Lives here because it is derived from ``users`` columns; ``profile``
+    re-exports it for the onboarding domain without importing this module.
+    """
+    if completed_at is None:
+        return "pending"
+    return "done" if int(version or 0) >= 1 else "legacy"
+
+
+def account_dict(row, meal_count: int | None = None, setup: str | None = None) -> dict:
     """The ONLY wire shape for a user row: account metadata, whitelisted.
 
     `password_hash`, `suspension_reason` internals and anything from `meals`
     or `user_settings` are structurally excluded — the admin-never-sees-user-
     data invariant is enforced by what this function can express. The
     optional `meal_count` is a bare COUNT (non-content aggregate) so admins
-    can see account activity without seeing any meal.
+    can see account activity without seeing any meal. `setup` is the derived
+    onboarding status (account metadata) and is added ONLY on the admin list,
+    keeping login/`/me` wire shapes unchanged.
     """
 
     def ts(key: str):
@@ -268,6 +285,8 @@ def account_dict(row, meal_count: int | None = None) -> dict:
     }
     if meal_count is not None:
         account["meal_count"] = meal_count
+    if setup is not None:
+        account["setup"] = setup
     return account
 
 
@@ -506,6 +525,7 @@ async def list_users(conn, page: int = 1, limit: int = 20) -> dict:
     cur = await conn.execute(
         "SELECT u.id, u.username, u.email, u.role, u.status, u.created_at, u.approved_at,"
         " u.suspended_at, u.max_private_recipes,"
+        " u.onboarding_completed_at, u.onboarding_version,"
         " (SELECT COUNT(*) FROM meals m WHERE m.user_id = u.id) AS meal_count"
         " FROM users u ORDER BY u.id LIMIT %s OFFSET %s",
         (limit, (page - 1) * limit),
@@ -513,7 +533,14 @@ async def list_users(conn, page: int = 1, limit: int = 20) -> dict:
     rows = await cur.fetchall()
     return {
         "total": total,
-        "items": [account_dict(r, meal_count=r["meal_count"]) for r in rows],
+        "items": [
+            account_dict(
+                r,
+                meal_count=r["meal_count"],
+                setup=setup_status(r["onboarding_completed_at"], r["onboarding_version"]),
+            )
+            for r in rows
+        ],
         "pagination": offset_pagination_meta(page, limit, total),
     }
 

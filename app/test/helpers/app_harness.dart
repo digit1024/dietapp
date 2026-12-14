@@ -6,16 +6,20 @@ import 'package:dietapp/data/repositories/admin_repository.dart';
 import 'package:dietapp/data/repositories/auth_repository.dart';
 import 'package:dietapp/data/repositories/food_repository.dart';
 import 'package:dietapp/data/repositories/meal_repository.dart';
+import 'package:dietapp/data/repositories/profile_repository.dart';
 import 'package:dietapp/data/repositories/recipes_repository.dart';
 import 'package:dietapp/data/repositories/settings_repository.dart';
 import 'package:dietapp/data/repositories/tokens_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/domain/models/user_preferences.dart';
+import 'package:dietapp/domain/models/user_profile.dart';
 import 'package:dietapp/domain/models/user_settings.dart';
+import 'package:dietapp/features/onboarding/profile_provider.dart';
 import 'package:dietapp/features/settings/settings_provider.dart';
 import 'package:dietapp/features/today/today_provider.dart';
 import 'package:dietapp/features/trends/trends_provider.dart';
+import 'package:dietapp/router.dart';
 import 'package:dietapp/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +27,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'profile_fakes.dart';
 
 class MockMealRepository extends Mock implements MealRepository {}
 
@@ -33,6 +39,8 @@ class MockRecipesRepository extends Mock implements RecipesRepository {}
 class MockAuthRepository extends Mock implements AuthRepository {}
 
 class MockSettingsRepository extends Mock implements SettingsRepository {}
+
+class MockProfileRepository extends Mock implements ProfileRepository {}
 
 /// Settings repository behaving as if the server already holds exactly these
 /// values: fetch echoes them and save adopts the patch and echoes the merge —
@@ -99,6 +107,7 @@ Widget wrapWithProviders(
   AdminRepository? admin,
   AuthRepository? auth,
   SettingsRepository? settings,
+  ProfileRepository? profile,
   TokensRepository? tokens,
   AuthState? authState,
   AuthStorageBase? authStorage,
@@ -107,6 +116,8 @@ Widget wrapWithProviders(
   DateTime? selectedDate,
   DateTime? weekEnd,
   String? sessionNotice,
+  ProfileSeed? profileSeed,
+  String? initialLocation,
 }) {
   // A non-empty username AND role keep `currentUsernameProvider` and
   // `currentAccountProvider` off the network (both short-circuit when the
@@ -124,6 +135,18 @@ Widget wrapWithProviders(
     goals: goals ?? const Goals(),
     preferences: preferences ?? const UserPreferences(),
   );
+  // Existing suites assume the account is past onboarding; the gate tests pass
+  // an explicit pending/unknown seed and a matching repository. When a fake
+  // bundle is supplied without a seed, infer its status so a pending fixture
+  // is not briefly treated as done.
+  final profileRepository = profile ?? FakeProfileRepository();
+  final inferredStatus = profileRepository is FakeProfileRepository
+      ? (profileRepository.bundle.isCompleted
+            ? ProfileGateStatus.done
+            : ProfileGateStatus.pending)
+      : ProfileGateStatus.done;
+  final gateSeed =
+      profileSeed ?? ProfileSeed(token: session.token, status: inferredStatus);
   final overrides = [
     authStorageProvider.overrideWithValue(
       authStorage ??
@@ -143,6 +166,10 @@ Widget wrapWithProviders(
           EchoSettingsRepository(goals: goals, preferences: preferences),
     ),
     settingsProvider.overrideWith(() => SettingsNotifier(seed)),
+    profileRepositoryProvider.overrideWithValue(profileRepository),
+    profileProvider.overrideWith(() => ProfileNotifier(gateSeed)),
+    if (initialLocation != null)
+      routerInitialLocationProvider.overrideWithValue(initialLocation),
     if (selectedDate != null)
       selectedDateProvider.overrideWith(() => SelectedDate(selectedDate)),
     if (weekEnd != null)
@@ -161,6 +188,7 @@ Future<void> pumpScreen(
   AdminRepository? admin,
   AuthRepository? auth,
   SettingsRepository? settings,
+  ProfileRepository? profile,
   TokensRepository? tokens,
   AuthState? authState,
   AuthStorageBase? authStorage,
@@ -169,11 +197,17 @@ Future<void> pumpScreen(
   DateTime? selectedDate,
   DateTime? weekEnd,
   String? sessionNotice,
+  ProfileSeed? profileSeed,
+  ProfileDraft? draft,
   Size surface = const Size(460, 1200),
   bool settle = true,
 }) async {
   SharedPreferences.setMockInitialValues({});
   registerFallbacks();
+  if (draft != null) {
+    final token = authState?.token ?? profileSeed?.token ?? harnessToken;
+    await const OnboardingDraftStore().save(token, draft);
+  }
 
   final router = GoRouter(
     initialLocation: '/',
@@ -184,6 +218,14 @@ Future<void> pumpScreen(
       GoRoute(
         path: '/goals',
         builder: (_, _) => const StubScreen('stub:/goals'),
+      ),
+      GoRoute(
+        path: '/settings',
+        builder: (_, _) => const StubScreen('stub:/settings'),
+      ),
+      GoRoute(
+        path: '/onboarding',
+        builder: (_, _) => const StubScreen('stub:/onboarding'),
       ),
       GoRoute(
         path: '/recipes',
@@ -232,6 +274,7 @@ Future<void> pumpScreen(
       admin: admin,
       auth: auth,
       settings: settings,
+      profile: profile,
       tokens: tokens,
       authState: authState,
       authStorage: authStorage,
@@ -240,6 +283,7 @@ Future<void> pumpScreen(
       selectedDate: selectedDate,
       weekEnd: weekEnd,
       sessionNotice: sessionNotice,
+      profileSeed: profileSeed,
     ),
   );
   if (settle) {
@@ -262,12 +306,16 @@ Future<void> pumpApp(
   AdminRepository? admin,
   AuthRepository? auth,
   SettingsRepository? settings,
+  ProfileRepository? profile,
   AuthState? authState,
   AuthStorageBase? authStorage,
   Goals? goals,
   UserPreferences? preferences,
   DateTime? selectedDate,
+  ProfileSeed? profileSeed,
+  String? initialLocation,
   Size surface = const Size(460, 1200),
+  bool settle = true,
 }) async {
   SharedPreferences.setMockInitialValues({});
   registerFallbacks();
@@ -283,14 +331,21 @@ Future<void> pumpApp(
       admin: admin,
       auth: auth,
       settings: settings,
+      profile: profile,
       authState: authState,
       authStorage: authStorage,
       goals: goals,
       preferences: preferences,
       selectedDate: selectedDate,
+      profileSeed: profileSeed,
+      initialLocation: initialLocation,
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
 }
 
 /// Asserts the app ended up on the stubbed `/today` route.

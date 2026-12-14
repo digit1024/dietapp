@@ -10,7 +10,7 @@ DuplicateField by users.create_user.
 
 from fastapi import HTTPException
 
-from .. import recipes, tokens, users
+from .. import profile, recipes, tokens, users
 
 
 def error_envelope(code: str, message: str, details: dict | None = None) -> dict:
@@ -48,6 +48,34 @@ def translate_user_error(exc: users.UserError) -> HTTPException:
         return HTTPException(400, error_envelope("invalid_operation", str(exc)))
     if isinstance(exc, users.InvalidUserState):
         return HTTPException(409, error_envelope("invalid_state", str(exc)))
+    # Unknown domain error: generic 500 envelope, no internals.
+    return HTTPException(500, error_envelope("internal_error", "Internal server error"))
+
+
+def translate_profile_error(exc: profile.ProfileError) -> HTTPException:
+    """Profile-domain errors → HTTP. Duplicate completion/update are 409s with
+    stable codes; cross-field validation is a clean 422 (the safety/custom-
+    target conflict gets its own machine token)."""
+    if isinstance(exc, profile.AlreadyOnboarded):
+        return HTTPException(
+            409, error_envelope("already_onboarded", "Onboarding is already complete")
+        )
+    if isinstance(exc, profile.NotOnboarded):
+        return HTTPException(
+            409, error_envelope("not_onboarded", "Onboarding has not been completed")
+        )
+    if isinstance(exc, profile.SafetyOverrideCustomTargets):
+        return HTTPException(
+            422,
+            error_envelope(
+                "safety_override_custom_targets",
+                "Custom targets are not available while a safety override applies",
+            ),
+        )
+    if isinstance(exc, profile.InvalidProfile):
+        return HTTPException(
+            422, error_envelope("validation_error", str(exc))
+        )
     # Unknown domain error: generic 500 envelope, no internals.
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))
 

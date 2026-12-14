@@ -351,6 +351,51 @@ class SettingsUpdateIn(BaseModel):
         return self
 
 
+# --- Onboarding (B9) --------------------------------------------------------
+#
+# The request body for POST /me/onboarding, PUT /me/profile and the read-only
+# POST /me/onboarding/preview. Static shape/range/enum validation lives here;
+# the cross-field rules (goal direction, pace presets, BMI floors, safety
+# override, custom-target conflict) live in the profile domain so completion
+# and preview share exactly one implementation.
+ONBOARDING_ACTIVITIES = ("sedentary", "light", "moderate", "active", "very_active")
+ONBOARDING_DIET_STYLES = (
+    "balanced", "high_protein", "lower_carb", "vegetarian", "vegan",
+)
+ONBOARDING_SAFETY_FLAGS = ("pregnancy_breastfeeding", "eating_disorder_history")
+
+
+class OnboardingIn(BaseModel):
+    """Profile + goal input for onboarding completion, update and preview.
+
+    ``age`` is the wizard's input; the server stores ``birth_year`` so the
+    estimate does not go stale as years pass. ``recomp`` is deliberately not a
+    permitted ``goal_type`` in v1 even though the DB constraint reserves it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sex: Literal["female", "male"]
+    age: int = Field(ge=13, le=100)
+    height_cm: FiniteFloat = Field(ge=120, le=230)
+    weight_kg: FiniteFloat = Field(ge=30, le=300)
+    activity_level: Literal[
+        "sedentary", "light", "moderate", "active", "very_active"
+    ]
+    goal_type: Literal["lose", "maintain", "gain"]
+    goal_weight_kg: Optional[FiniteFloat] = Field(default=None, ge=30, le=300)
+    goal_rate_kg_per_week: Optional[FiniteFloat] = Field(default=None, gt=0, le=1)
+    diet_style: Literal[
+        "balanced", "high_protein", "lower_carb", "vegetarian", "vegan"
+    ]
+    safety_flags: list[
+        Literal["pregnancy_breastfeeding", "eating_disorder_history"]
+    ] = Field(default_factory=list)
+    # Optional manual target overrides on the reveal screen. Missing fields
+    # are filled from the calculated plan; the stored source becomes "custom".
+    targets: Optional[GoalsIn] = None
+
+
 class MealCreate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 

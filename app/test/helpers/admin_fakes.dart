@@ -12,6 +12,7 @@ AdminUser adminUser({
   String status = 'active',
   int? maxPrivateRecipes,
   int mealCount = 0,
+  String setup = '',
   String? createdAt = '2026-12-01T09:00:00',
 }) => AdminUser(
   id: id,
@@ -24,6 +25,7 @@ AdminUser adminUser({
   suspendedAt: status == 'suspended' ? createdAt : null,
   maxPrivateRecipes: maxPrivateRecipes,
   mealCount: mealCount,
+  setup: setup,
 );
 
 /// An [AuditEntry] fixture builder.

@@ -95,6 +95,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
   final SettingsSeed? _seed;
   bool _syncInFlight = false;
 
+  /// Bumped when onboarding adopts server-calculated goals. A settings GET that
+  /// started before that adoption must not overwrite the newer targets.
+  int _goalsEpoch = 0;
+
   /// The session the in-flight work belongs to. Riverpod 3 does NOT recreate a
   /// `Notifier` when `build()` re-runs on invalidation, so these survive a
   /// sign-in/sign-out; both are advanced on every token change so a response
@@ -142,6 +146,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   /// session out and the resulting rebuild resets this notifier.
   Future<void> sync() async {
     final generation = _generation;
+    final goalsEpoch = _goalsEpoch;
     if (_syncInFlight || !ref.read(isLoggedInProvider)) return;
     _syncInFlight = true;
     try {
@@ -149,8 +154,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
       // The session may have changed while the request was in flight; a result
       // for a previous session must not reach this one (state or cache).
       if (!_isCurrent(generation)) return;
-      state = SettingsState(goals: fresh.goals, preferences: fresh.preferences);
-      unawaited(_writeCache(fresh.goals, fresh.preferences));
+      // Onboarding may have adopted a newer calculated plan after this GET
+      // started; keep those targets and still take the fresh preferences.
+      final goals = goalsEpoch == _goalsEpoch ? fresh.goals : state.goals;
+      state = SettingsState(goals: goals, preferences: fresh.preferences);
+      unawaited(_writeCache(goals, fresh.preferences));
     } on ApiException catch (e) {
       if (e.isUnauthorized || !_isCurrent(generation)) return;
       // Keep the cached values on screen; flag staleness only when the server
@@ -210,6 +218,26 @@ class SettingsNotifier extends Notifier<SettingsState> {
       await cache.savePreferences(preferences);
     } catch (_) {
       // Deliberately swallowed — see doc comment.
+    }
+  }
+
+  /// Adopt goals the server just calculated for onboarding completion/update
+  /// (or the canonical defaults after a reset). This is a local update only —
+  /// no second PUT — so Today's ring is correct immediately. The cache write is
+  /// best-effort and a failure is never surfaced as a save error.
+  void adoptGoals(Goals goals) {
+    _goalsEpoch++;
+    state = state.copyWith(goals: goals);
+    unawaited(_writeGoalsCache(goals));
+  }
+
+  /// Only the goals blob is touched: adoption must not overwrite a cached
+  /// preference set with defaults before the first settings GET lands.
+  Future<void> _writeGoalsCache(Goals goals) async {
+    try {
+      await ref.read(settingsCacheProvider).saveGoals(goals);
+    } catch (_) {
+      // Best-effort; the server remains authoritative.
     }
   }
 }

@@ -18,6 +18,7 @@ from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import SECURITY_HEADERS, RateLimitMiddleware, SecurityHeadersMiddleware
 from .routers import admin, auth, foods, meals, recipes
+from .routers import profile as profile_router
 from .routers import settings as settings_router
 from .routers import tokens as tokens_router
 
@@ -155,6 +156,9 @@ def create_app() -> FastAPI:
     # (docs/STACK.md §5); aliased import because `settings` is the local name
     # of the app Settings instance in create_app().
     app.include_router(settings_router.router, prefix="/api/v1", tags=["settings"])
+    # The caller's OWN onboarding profile + plan. No admin profile route: an
+    # admin sees only a derived setup status in the account list (users.py).
+    app.include_router(profile_router.router, prefix="/api/v1", tags=["profile"])
     # Personal Access Tokens: the caller's OWN /me/tokens surface only. There
     # is deliberately no admin token route (an admin cannot see or manage
     # another user's credentials) — see routers/tokens.py.

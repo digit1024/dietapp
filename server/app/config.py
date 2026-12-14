@@ -88,6 +88,13 @@ class Settings(BaseSettings):
     # before this is ever turned on for a public deployment.
     registration_enabled: bool = False
 
+    # First-run onboarding (docs/ONBOARDING.md). The gate is a CLIENT redirect
+    # keyed on users.onboarding_completed_at; the server does not block other
+    # endpoints. This flag only tells the client whether to apply the redirect
+    # (GET /me/profile exposes it as onboarding.required), so an operator can
+    # disable the gate if the flow misbehaves without losing any stored data.
+    onboarding_required: bool = True
+
     # B4 private-recipe quota. A user's `users.max_private_recipes` overrides
     # this when non-null; otherwise this instance-wide default applies. It is
     # a storage quota, not a feature gate: 500 reusable personal templates is

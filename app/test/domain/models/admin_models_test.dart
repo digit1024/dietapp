@@ -69,6 +69,16 @@ void main() {
       expect(user.maxPrivateRecipes, isNull);
     });
 
+    test('parses the derived onboarding setup value', () {
+      final user = AdminUser.fromJson({
+        'id': 1,
+        'username': 'alice',
+        'status': 'active',
+        'setup': 'legacy',
+      });
+      expect(user.setup, 'legacy');
+    });
+
     test(
       'status and role stay strings for values the client does not know',
       () {

@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../config.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../domain/models/daily_summary.dart';
 import '../../domain/models/goals.dart';
+import '../../features/onboarding/profile_provider.dart';
 import '../settings/settings_provider.dart';
 import '../../theme.dart';
 import '../../widgets/calorie_ring.dart';
@@ -129,6 +132,7 @@ class _DayView extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 16),
+          const _LegacyPersonalizeCard(),
           AppCard(
             child: Row(
               children: [
@@ -202,6 +206,110 @@ class _DayView extends ConsumerWidget {
               MealGroupCard(type: entry.key, meals: entry.value),
           const SizedBox(height: 72),
         ],
+      ),
+    );
+  }
+}
+
+/// Grandfathered accounts (completed before v1, version 0) see a dismissible
+/// prompt to personalize their targets. Dismissal is stored per token so it
+/// does not nag; opening it runs the prefilled edit flow.
+class _LegacyPersonalizeCard extends ConsumerStatefulWidget {
+  const _LegacyPersonalizeCard();
+
+  @override
+  ConsumerState<_LegacyPersonalizeCard> createState() =>
+      _LegacyPersonalizeCardState();
+}
+
+class _LegacyPersonalizeCardState
+    extends ConsumerState<_LegacyPersonalizeCard> {
+  String? _identity;
+  bool? _dismissed;
+
+  String _key(String identity) =>
+      '${AppConfig.kPersonalizeDismissed}.$identity';
+
+  Future<void> _loadDismissed(String identity) async {
+    bool dismissed;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      dismissed = prefs.getBool(_key(identity)) ?? false;
+    } catch (_) {
+      dismissed = false;
+    }
+    if (!mounted || _identity != identity) return;
+    setState(() => _dismissed = dismissed);
+  }
+
+  Future<void> _dismiss() async {
+    final identity = _identity;
+    if (identity == null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_key(identity), true);
+    } catch (_) {
+      // Local preference is a convenience; dismissing still hides it now.
+    }
+    if (mounted) setState(() => _dismissed = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Key the dismissal by the account's username rather than the session
+    // token, so logging out and back in as the same user keeps it dismissed.
+    final username = ref.watch(currentUsernameProvider).asData?.value ?? '';
+    if (username.isEmpty) return const SizedBox.shrink();
+    if (_identity != username) {
+      _identity = username;
+      _dismissed = null;
+      _loadDismissed(username);
+    }
+    if (_dismissed != false) return const SizedBox.shrink();
+    final bundle = ref.watch(profileBundleProvider);
+    if (bundle?.isLegacy != true) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: AppCard(
+        key: TestKeys.todayPersonalizeCard,
+        child: Row(
+          children: [
+            Icon(Icons.auto_awesome, color: scheme.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Personalize your targets',
+                    style: AppText.ui(size: 14, weight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Answer a few questions to get a plan calculated for you.',
+                    style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () =>
+                          context.push('/onboarding?edit=1&from=/today'),
+                      child: const Text('Personalize'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              key: TestKeys.todayPersonalizeDismiss,
+              tooltip: 'Dismiss',
+              onPressed: _dismiss,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
       ),
     );
   }

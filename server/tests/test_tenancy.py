@@ -261,6 +261,7 @@ def test_admin_user_list_exposes_account_metadata_only(client, tenants):
     allowed_keys = {
         "id", "username", "email", "role", "status", "created_at",
         "approved_at", "suspended_at", "max_private_recipes", "meal_count",
+        "setup",
     }
     for username, item in items.items():
         assert set(item) == allowed_keys, username

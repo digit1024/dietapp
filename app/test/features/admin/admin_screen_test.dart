@@ -137,6 +137,23 @@ void main() {
     expect(find.text('suspended'), findsOneWidget);
   });
 
+  testWidgets('renders the derived onboarding setup chip', (tester) async {
+    final admin = FakeAdminRepository(
+      users: [
+        adminUser(id: 1, username: 'alice', status: 'active', setup: 'done'),
+        adminUser(id: 2, username: 'bob', status: 'active', setup: 'pending'),
+        adminUser(id: 3, username: 'carol', status: 'active', setup: 'legacy'),
+      ],
+    );
+    await pumpAdmin(tester, admin);
+
+    expect(find.byKey(TestKeys.adminUserSetup(1)), findsOneWidget);
+    expect(find.byKey(TestKeys.adminUserSetup(2)), findsOneWidget);
+    expect(find.byKey(TestKeys.adminUserSetup(3)), findsOneWidget);
+    expect(find.text('done'), findsOneWidget);
+    expect(find.text('legacy'), findsOneWidget);
+  });
+
   testWidgets('approve issues the action for a pending user', (tester) async {
     final admin = FakeAdminRepository(
       users: [adminUser(id: 2, username: 'bob', status: 'pending')],

@@ -362,3 +362,20 @@ which rebuilds the schema with the route present.
 If your threat model still disfavours publishing an inventory of endpoints, set
 `DOCS_ENABLED=false`; nothing in the client or in CI depends on the live
 endpoints (the test suite reads the in-process `app.openapi()` directly).
+
+---
+
+## 10. First-run onboarding
+
+`ONBOARDING_REQUIRED` (default `true`) controls the **client-side redirect**
+that sends an account with `users.onboarding_completed_at IS NULL` to the
+first-run setup flow. It is reported by `GET /api/v1/me/profile` as
+`onboarding.required`; the server deliberately does **not** block other API
+endpoints on it, so an operator can set `ONBOARDING_REQUIRED=false` and restart
+to disable the gate if the flow misbehaves. Stored profiles, goals, and the
+completion flag are untouched by the switch.
+
+Migration `0005_onboarding` is one-shot: it grandfathers only the accounts that
+existed when it ran (`onboarding_completed_at = migration time`,
+`onboarding_version = 0`). Accounts created afterwards start at `NULL` / `0`;
+re-running the migration does not re-backfill them.

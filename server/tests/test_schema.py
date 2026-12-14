@@ -36,7 +36,7 @@ EPHEMERAL_DB = f"dietapp_mig_probe_{os.getpid()}"
 EPHEMERAL_SCHEMA = "probe_schema"
 APP_TABLES = (
     "users", "meals", "user_settings", "foods", "admin_audit_log",
-    "recipes", "recipe_ingredients", "personal_access_tokens",
+    "recipes", "recipe_ingredients", "personal_access_tokens", "user_profile",
 )
 
 
@@ -115,6 +115,44 @@ def test_migrations_are_idempotent_and_downgradeable(ephemeral_db):
 
     run_migrations(settings)
     assert _all_tables(ephemeral_db) == before
+
+
+def test_onboarding_backfill_grandfathers_only_pre_existing_rows(ephemeral_db):
+    """0005 backfills rows that exist AT MIGRATION TIME and nothing else."""
+    from alembic import command
+
+    from app.db import _alembic_config
+
+    settings = Settings(database_url=ephemeral_db, db_schema=EPHEMERAL_SCHEMA)
+    command.upgrade(_alembic_config(settings), "0004")
+
+    with psycopg.connect(ephemeral_db, autocommit=True) as conn:
+        conn.execute(pg_sql.SQL("SET search_path TO {}, public").format(
+            pg_sql.Identifier(EPHEMERAL_SCHEMA)))
+        conn.execute(
+            "INSERT INTO users (username, password_hash) VALUES ('olduser', 'x')"
+        )
+
+    command.upgrade(_alembic_config(settings), "head")
+
+    with psycopg.connect(ephemeral_db, autocommit=True) as conn:
+        conn.execute(pg_sql.SQL("SET search_path TO {}, public").format(
+            pg_sql.Identifier(EPHEMERAL_SCHEMA)))
+        old = conn.execute(
+            "SELECT onboarding_completed_at, onboarding_version FROM users"
+            " WHERE username = 'olduser'"
+        ).fetchone()
+        assert old[0] is not None
+        assert old[1] == 0
+        # A row created AFTER the migration starts pending, not grandfathered.
+        conn.execute(
+            "INSERT INTO users (username, password_hash) VALUES ('newuser', 'x')"
+        )
+        new = conn.execute(
+            "SELECT onboarding_completed_at, onboarding_version FROM users"
+            " WHERE username = 'newuser'"
+        ).fetchone()
+        assert new == (None, 0)
 
 
 def test_app_tables_live_in_configured_schema_not_public():
@@ -288,6 +326,7 @@ def test_users_table_carries_the_b2_columns(client):
         "id", "username", "email", "password_hash", "role", "status",
         "max_private_recipes", "created_at", "updated_at",
         "approved_at", "approved_by", "suspended_at", "suspension_reason",
+        "onboarding_completed_at", "onboarding_version",
     } <= cols
 
 
@@ -303,8 +342,76 @@ def test_user_settings_table_exists_for_b3(client):
         }
     assert {
         "user_id", "calorie_goal", "protein_goal", "carbs_goal",
-        "fat_goal", "fiber_goal", "sugar_goal", "preferences",
+        "fat_goal", "fiber_goal", "sugar_goal", "preferences", "goals_source",
     } <= cols
+
+
+def test_user_profile_table_shape(client):
+    cols = _columns("user_profile")
+    assert set(cols) == {
+        "user_id", "sex", "birth_year", "height_cm", "weight_kg",
+        "activity_level", "goal_type", "plan_mode", "goal_weight_kg",
+        "goal_rate_kg_per_week", "diet_style", "safety_flags",
+        "safety_updated_at", "plan_formula_version",
+        "personalize_prompt_dismissed_at", "created_at", "updated_at",
+    }
+    for name in ("user_id", "sex", "birth_year", "height_cm", "weight_kg",
+                 "activity_level", "goal_type", "plan_mode", "diet_style",
+                 "safety_flags", "plan_formula_version", "created_at", "updated_at"):
+        assert cols[name]["is_nullable"] == "NO", name
+    for name in ("goal_weight_kg", "goal_rate_kg_per_week",
+                 "safety_updated_at", "personalize_prompt_dismissed_at"):
+        assert cols[name]["is_nullable"] == "YES", name
+    assert cols["height_cm"]["data_type"] == "double precision"
+    assert cols["safety_flags"]["data_type"] == "ARRAY"
+
+    constraints = _constraints("user_profile")
+    assert constraints["user_profile_user_id_fkey"]["confdeltype"] == "c"
+    for name in (
+        "ck_user_profile_sex", "ck_user_profile_birth_year",
+        "ck_user_profile_height", "ck_user_profile_weight",
+        "ck_user_profile_activity", "ck_user_profile_goal_type",
+        "ck_user_profile_plan_mode", "ck_user_profile_goal_weight",
+        "ck_user_profile_goal_rate", "ck_user_profile_goal_shape",
+        "ck_user_profile_diet_style", "ck_user_profile_safety_flags",
+    ):
+        assert name in constraints, name
+
+
+def test_user_profile_goal_shape_is_enforced_in_the_database(client):
+    """A lose row without both goal fields would make the read-time plan 500."""
+    with sync_conn() as conn:
+        admin = conn.execute(
+            "SELECT id FROM users WHERE username = 'admin'"
+        ).fetchone()
+    with pytest.raises(psycopg.errors.CheckViolation), sync_conn() as conn:
+        conn.execute(
+            "INSERT INTO user_profile (user_id, sex, birth_year, height_cm,"
+            " weight_kg, activity_level, goal_type, plan_mode, diet_style)"
+            " VALUES (%s, 'female', 1994, 168, 72, 'light', 'lose', 'lose',"
+            " 'balanced')",
+            (admin["id"],),
+        )
+
+
+def test_user_profile_allows_reserved_recomp_value(client):
+    """recomp is reserved in the DB vocabulary even though the v1 API rejects it."""
+    with sync_conn() as conn:
+        admin = conn.execute(
+            "SELECT id FROM users WHERE username = 'admin'"
+        ).fetchone()
+        row = conn.execute(
+            "INSERT INTO user_profile (user_id, sex, birth_year, height_cm,"
+            " weight_kg, activity_level, goal_type, plan_mode, diet_style)"
+            " VALUES (%s, 'female', 1994, 168, 72, 'light', 'recomp', 'recomp',"
+            " 'balanced') RETURNING goal_type, plan_mode, goal_weight_kg,"
+            " goal_rate_kg_per_week",
+            (admin["id"],),
+        ).fetchone()
+    assert row["goal_type"] == "recomp"
+    assert row["plan_mode"] == "recomp"
+    assert row["goal_weight_kg"] is None
+    assert row["goal_rate_kg_per_week"] is None
 
 
 def test_food_language_defaults_to_en(client):

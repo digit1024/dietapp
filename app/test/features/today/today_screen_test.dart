@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/app_harness.dart';
+import '../../helpers/profile_fakes.dart';
 
 /// Three meals spread over the day's bands: 1550 kcal in total.
 DailySummary threeMeals() => DailySummary.fromJson({
@@ -192,5 +193,36 @@ void main() {
 
     expect(find.byKey(TestKeys.todayUserBadge), findsOneWidget);
     expect(find.text('admin'), findsOneWidget);
+  });
+
+  testWidgets('a legacy account sees a dismissible personalize prompt', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      const TodayScreen(),
+      meals: meals,
+      selectedDate: selected,
+      profile: FakeProfileRepository(bundle: sampleLegacyBundle()),
+    );
+
+    expect(find.byKey(TestKeys.todayPersonalizeCard), findsOneWidget);
+    expect(find.text('Personalize your targets'), findsOneWidget);
+
+    await tapFinder(tester, find.byKey(TestKeys.todayPersonalizeDismiss));
+
+    expect(find.byKey(TestKeys.todayPersonalizeCard), findsNothing);
+  });
+
+  testWidgets('a completed account sees no personalize prompt', (tester) async {
+    await pumpScreen(
+      tester,
+      const TodayScreen(),
+      meals: meals,
+      selectedDate: selected,
+      profile: FakeProfileRepository(),
+    );
+
+    expect(find.byKey(TestKeys.todayPersonalizeCard), findsNothing);
   });
 }

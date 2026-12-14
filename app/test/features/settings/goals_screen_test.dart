@@ -106,6 +106,33 @@ void main() {
     expect(find.text('root'), findsOneWidget); // popped back
   });
 
+  testWidgets('accepts a decimal comma in macro fields', (tester) async {
+    when(() => settings.fetch()).thenAnswer((_) async => const UserSettings());
+    when(
+      () => settings.save(
+        goals: any(named: 'goals'),
+        preferences: any(named: 'preferences'),
+      ),
+    ).thenAnswer(
+      (invocation) async => UserSettings(
+        goals: invocation.namedArguments[#goals] as Goals? ?? const Goals(),
+      ),
+    );
+    await pumpGoals(tester);
+
+    await enterTextAt(tester, TestKeys.goalsProtein, '72,5');
+    await tapFinder(tester, find.byKey(TestKeys.goalsSave));
+
+    final captured = verify(
+      () => settings.save(
+        goals: captureAny(named: 'goals'),
+        preferences: any(named: 'preferences'),
+      ),
+    ).captured;
+    expect((captured.single as Goals).proteinGoal, 72.5);
+    expect(find.text('Goals saved'), findsOneWidget);
+  });
+
   testWidgets('a failed save surfaces the error and does not pop', (
     tester,
   ) async {

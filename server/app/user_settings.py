@@ -20,7 +20,9 @@ Update merge semantics (mirrored in the PUT handler's OpenAPI description and
 docs/STACK.md §4):
 
 * ``goals`` patch: field-level merge — provided fields replace, omitted
-  fields stay unchanged.
+  fields stay unchanged. Any effective goal change also marks
+  ``goals_source = 'custom'`` in the same UPDATE (manual edits are not
+  calculated provenance and must be distinguishable before recalculation).
 * ``preferences`` patch: shallow merge into the stored JSONB via Postgres
   ``||``, so sending one key never wipes another. Keys cannot be removed,
   only overwritten.
@@ -163,16 +165,25 @@ async def update_settings(conn, user_id: int, *, goals: dict | None = None,
     the pydantic models before they get here.
 
     An empty effective patch issues no UPDATE at all, so a no-op PUT does not
-    bump ``updated_at``.
+    bump ``updated_at``. A non-empty goals patch also records
+    ``goals_source = 'custom'`` in the same statement.
     """
     row = await _ensure_row(conn, user_id)
     assignments: list[str] = []
     params: list = []
+    goals_changed = False
 
     for field in GOAL_FIELDS:
         if goals and goals.get(field) is not None:
             assignments.append(f"{field} = %s")
             params.append(float(goals[field]))
+            goals_changed = True
+
+    if goals_changed:
+        # A manual goals edit is custom provenance: the bundle must be able to
+        # warn before a recalculation silently overwrites it. Same UPDATE, so
+        # the values and their source can never commit apart.
+        assignments.append("goals_source = 'custom'")
 
     if preferences:
         patch = {

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config.dart';
 import 'core/auth/auth_provider.dart';
+import 'features/onboarding/profile_provider.dart';
 import 'features/settings/settings_provider.dart';
 import 'router.dart';
 import 'theme.dart';
@@ -15,6 +16,12 @@ class DietApp extends ConsumerWidget {
     // Nudge the router when the session changes; the redirect does the rest.
     ref.listen(
       isLoggedInProvider,
+      (_, _) => ref.read(routerRefreshProvider).value++,
+    );
+    // The onboarding gate (unknown → pending/done/unavailable) also changes
+    // where the user is allowed to be.
+    ref.listen(
+      profileProvider,
       (_, _) => ref.read(routerRefreshProvider).value++,
     );
 

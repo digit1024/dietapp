@@ -25,8 +25,81 @@ abstract final class TestKeys {
   static const loginServer = Key('login_server');
   static const loginTestConnection = Key('login_test_connection');
 
+  // Onboarding gate
+  static const gateScreen = Key('gate_screen');
+  static const gateSplash = Key('gate_splash');
+  static const gateError = Key('gate_error');
+  static const gateRetry = Key('gate_retry');
+
+  // Onboarding wizard
+  static const onboardingScreen = Key('onboarding_screen');
+  static const onboardingProgress = Key('onboarding_progress');
+  static const onboardingNext = Key('onboarding_next');
+  static const onboardingBack = Key('onboarding_back');
+  static const onboardingError = Key('onboarding_error');
+  static const onboardingUnitsMetric = Key('onboarding_units_metric');
+  static const onboardingUnitsImperial = Key('onboarding_units_imperial');
+  static const onboardingGoalLose = Key('onboarding_goal_lose');
+  static const onboardingGoalMaintain = Key('onboarding_goal_maintain');
+  static const onboardingGoalGain = Key('onboarding_goal_gain');
+  static const onboardingSexFemale = Key('onboarding_sex_female');
+  static const onboardingSexMale = Key('onboarding_sex_male');
+  static const onboardingAge = Key('onboarding_age');
+  static const onboardingSafetyPregnancy = Key('onboarding_safety_pregnancy');
+  static const onboardingSafetyEatingDisorder = Key(
+    'onboarding_safety_eating_disorder',
+  );
+  static const onboardingSafetyNone = Key('onboarding_safety_none');
+  static const onboardingSafetyOverrideNote = Key(
+    'onboarding_safety_override_note',
+  );
+  static const onboardingHeight = Key('onboarding_height');
+  static const onboardingHeightFeet = Key('onboarding_height_feet');
+  static const onboardingHeightInches = Key('onboarding_height_inches');
+  static const onboardingWeight = Key('onboarding_weight');
+  static const onboardingWeightSlider = Key('onboarding_weight_slider');
+  static const onboardingGoalWeight = Key('onboarding_goal_weight');
+  static const onboardingGoalWeightSlider = Key(
+    'onboarding_goal_weight_slider',
+  );
+  static const onboardingHealthyRange = Key('onboarding_healthy_range');
+  static const onboardingPace025 = Key('onboarding_pace_025');
+  static const onboardingPace05 = Key('onboarding_pace_05');
+  static const onboardingPace075 = Key('onboarding_pace_075');
+  static const onboardingActivitySedentary = Key(
+    'onboarding_activity_sedentary',
+  );
+  static const onboardingActivityLight = Key('onboarding_activity_light');
+  static const onboardingActivityModerate = Key('onboarding_activity_moderate');
+  static const onboardingActivityActive = Key('onboarding_activity_active');
+  static const onboardingActivityVeryActive = Key(
+    'onboarding_activity_very_active',
+  );
+  static const onboardingDietBalanced = Key('onboarding_diet_balanced');
+  static const onboardingDietHighProtein = Key('onboarding_diet_high_protein');
+  static const onboardingDietLowerCarb = Key('onboarding_diet_lower_carb');
+  static const onboardingDietVegetarian = Key('onboarding_diet_vegetarian');
+  static const onboardingDietVegan = Key('onboarding_diet_vegan');
+  static const onboardingReveal = Key('onboarding_reveal');
+  static const onboardingRevealCalories = Key('onboarding_reveal_calories');
+  static const onboardingPreviewLoading = Key('onboarding_preview_loading');
+  static const onboardingPreviewError = Key('onboarding_preview_error');
+  static const onboardingPreviewRetry = Key('onboarding_preview_retry');
+  static const onboardingHowCalculated = Key('onboarding_how_calculated');
+  static const onboardingAdjustTargets = Key('onboarding_adjust_targets');
+  static const onboardingAdjustCalories = Key('onboarding_adjust_calories');
+  static const onboardingAdjustProtein = Key('onboarding_adjust_protein');
+  static const onboardingAdjustCarbs = Key('onboarding_adjust_carbs');
+  static const onboardingAdjustFat = Key('onboarding_adjust_fat');
+  static const onboardingAdjustApply = Key('onboarding_adjust_apply');
+  static const onboardingAdjustCancel = Key('onboarding_adjust_cancel');
+  static const onboardingAdjustError = Key('onboarding_adjust_error');
+  static const onboardingStartTracking = Key('onboarding_start_tracking');
+
   // Today
   static const todayScreen = Key('today_screen');
+  static const todayPersonalizeCard = Key('today_personalize_card');
+  static const todayPersonalizeDismiss = Key('today_personalize_dismiss');
   static const todayPrevDay = Key('today_prev_day');
   static const todayNextDay = Key('today_next_day');
   static const todayEmpty = Key('today_empty');
@@ -131,11 +204,21 @@ abstract final class TestKeys {
   static const settingsRole = Key('settings_role');
   static const settingsLogout = Key('settings_logout');
   static const settingsTokens = Key('settings_tokens');
+  static const settingsPlan = Key('settings_plan');
+  static const settingsPlanLoading = Key('settings_plan_loading');
+  static const settingsPlanSummary = Key('settings_plan_summary');
+  static const settingsPlanSafety = Key('settings_plan_safety');
+  static const settingsPlanUpdate = Key('settings_plan_update');
+  static const settingsPlanReset = Key('settings_plan_reset');
+  static const settingsPlanResetConfirm = Key('settings_plan_reset_confirm');
+  static const settingsPlanOffline = Key('settings_plan_offline');
+  static const settingsPlanUnavailable = Key('settings_plan_unavailable');
   static const goalsCalories = Key('goals_calories');
   static const goalsProtein = Key('goals_protein');
   static const goalsCarbs = Key('goals_carbs');
   static const goalsFat = Key('goals_fat');
   static const goalsSave = Key('goals_save');
+  static const goalsSafetyBanner = Key('goals_safety_banner');
 
   /// Non-blocking "these values come from the cache" hint on the goals form.
   static const goalsOffline = Key('goals_offline');
@@ -197,6 +280,7 @@ abstract final class TestKeys {
 
   static Key adminUserMenu(int id) => Key('admin_user_menu_$id');
   static Key adminUserStatus(int id) => Key('admin_user_status_$id');
+  static Key adminUserSetup(int id) => Key('admin_user_setup_$id');
   static Key adminUserApprove(int id) => Key('admin_user_approve_$id');
   static Key adminUserSuspend(int id) => Key('admin_user_suspend_$id');
   static Key adminUserReactivate(int id) => Key('admin_user_reactivate_$id');

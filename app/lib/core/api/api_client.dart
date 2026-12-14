@@ -86,6 +86,10 @@ class ApiClient {
   Future<void> deleteForEmpty(String path) =>
       _guard(() => _dio.delete<dynamic>(path));
 
+  /// For `POST` actions that answer `204` (e.g. resetting onboarding).
+  Future<void> postForEmpty(String path, {Object? body}) =>
+      _guard(() => _dio.post<dynamic>(path, data: body));
+
   Future<T> _guard<T>(Future<T> Function() request) async {
     try {
       return await request();

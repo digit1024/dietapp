@@ -68,25 +68,26 @@ in B7; they are not part of the repository.
 ## 2. Server layering (strict)
 
 ```
-routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py / recipes.py  →  db.py
+routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py / recipes.py / profile.py  →  db.py
     ↓   ↓                     ↓          ↓
 models.py deps.py         security.py  security.py
                ↓
            config.py
 ```
 
-`routers/errors.py` is a thin translation layer (users/recipes-domain error →
-the standard envelope); it is part of `routers/` and imports only `users`,
-`recipes` and `fastapi`.
+`routers/errors.py` is a thin translation layer (users/recipes/tokens/profile-
+domain error → the standard envelope); it is part of `routers/` and imports
+only `users`, `recipes`, `tokens`, `profile` and `fastapi`.
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `tokens`, `fastapi` | Contain SQL. Contain business rules. |
+| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `profile`, `tokens`, `fastapi` | Contain SQL. Contain business rules. |
 | `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
 | `recipes.py` | `aggregate` (shared `iso`/pagination/SUM_CAP helpers only), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
 | `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. Select from `user_settings` (the admin-never-sees-user-data invariant). |
 | `tokens.py` | `security`, `users` (per-request auth reload only), `aggregate` (shared `iso`/pagination helpers only), stdlib | Import `fastapi`. Trust a token's own role/status (a PAT carries none). Select anything but `personal_access_tokens`/`users`. |
 | `user_settings.py` | `aggregate` (shared `iso` helper only), `psycopg` (JSONB adapter), stdlib | Import `fastapi`. Be imported by `users.py` or `routers/admin.py`. Address any row but the caller's own. |
+| `profile.py` | `plan` (pure calculation), `user_settings` (goal columns/provenance), `users` (`setup_status` re-export only), `aggregate` (shared `iso` helper only), stdlib | Import `fastapi`. Address any row but the caller's own profile/settings. Read another user's profile from an admin route. |
 | `db.py` | `config`, `security` (startup seeding only), `psycopg`/`psycopg_pool`/`alembic`, stdlib | Contain business rules. |
 | `security.py` | stdlib, `jwt` | Import `fastapi` or `db`. |
 | `deps.py` | `config`, `db`, `security`, `users`, `tokens`, `fastapi` | Contain business rules (the per-request account load is delegated to `users.load_for_auth`; PAT resolution to `tokens.authenticate_pat`). |

@@ -5,6 +5,7 @@ import 'app.dart';
 import 'core/auth/auth_provider.dart';
 import 'core/auth/auth_storage.dart';
 import 'data/repositories/settings_repository.dart';
+import 'features/onboarding/profile_provider.dart';
 import 'features/settings/settings_provider.dart';
 
 /// Starts the app; used by `main()` and by the integration-test harness.
@@ -29,6 +30,7 @@ Future<void> bootstrapApp() async {
     goals: await cache.loadGoals(),
     preferences: await cache.loadPreferences(),
   );
+  final profileSeed = await const OnboardingCache().load();
 
   runApp(
     ProviderScope(
@@ -36,6 +38,7 @@ Future<void> bootstrapApp() async {
         authStorageProvider.overrideWithValue(storage),
         authStateProvider.overrideWith(() => AuthNotifier(session)),
         settingsProvider.overrideWith(() => SettingsNotifier(seed)),
+        profileProvider.overrideWith(() => ProfileNotifier(profileSeed)),
       ],
       child: const DietApp(),
     ),

@@ -215,6 +215,10 @@ class _UserCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     _StatusChip(user: user),
+                    if (user.setup.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      _SetupChip(user: user),
+                    ],
                     if (user.isAdmin) ...[
                       const SizedBox(width: 6),
                       _LabelChip(
@@ -316,6 +320,28 @@ class _StatusChip extends StatelessWidget {
           : user.isActive
           ? 'active'
           : user.status,
+      background: background,
+      foreground: foreground,
+    );
+  }
+}
+
+class _SetupChip extends StatelessWidget {
+  const _SetupChip({required this.user});
+
+  final AdminUser user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (background, foreground) = switch (user.setup) {
+      'done' => (scheme.primaryContainer, scheme.onPrimaryContainer),
+      'legacy' => (scheme.secondaryContainer, scheme.onSecondaryContainer),
+      _ => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
+    };
+    return _LabelChip(
+      key: TestKeys.adminUserSetup(user.id),
+      text: user.setup,
       background: background,
       foreground: foreground,
     );

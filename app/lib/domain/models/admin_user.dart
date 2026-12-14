@@ -20,6 +20,7 @@ class AdminUser {
     this.suspendedAt,
     this.maxPrivateRecipes,
     this.mealCount = 0,
+    this.setup = '',
   });
 
   final int id;
@@ -45,6 +46,11 @@ class AdminUser {
   /// admin sees. Never the meals themselves.
   final int mealCount;
 
+  /// Derived account metadata: `pending` | `done` | `legacy`. This is the only
+  /// onboarding-related value the admin surface ever sees — never profile or
+  /// plan data.
+  final String setup;
+
   bool get isAdmin => role == 'admin';
   bool get isPending => status == 'pending';
   bool get isActive => status == 'active';
@@ -61,6 +67,7 @@ class AdminUser {
     suspendedAt: j['suspended_at']?.toString(),
     maxPrivateRecipes: _toNullableInt(j['max_private_recipes']),
     mealCount: _toInt(j['meal_count']),
+    setup: j['setup']?.toString() ?? '',
   );
 }
 

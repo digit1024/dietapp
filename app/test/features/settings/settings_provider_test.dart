@@ -268,4 +268,35 @@ void main() {
     );
     expect(container.read(themeModeProvider), ThemeMode.system);
   });
+
+  test('a plan adopted during an in-flight GET is not overwritten', () async {
+    // The onboarding flow adopts the server-calculated goals immediately so
+    // Today's ring is right. A settings GET that started before that adoption
+    // must not land afterwards and restore the older targets.
+    final repository = _DeferredSettingsRepository();
+    final container = buildContainer(
+      settings: repository,
+      seed: const SettingsSeed(
+        token: harnessToken,
+        goals: Goals(calorieGoal: 2000),
+      ),
+    );
+    container.read(settingsProvider);
+    await pumpEventQueue();
+    expect(repository.fetches, hasLength(1));
+
+    container
+        .read(settingsProvider.notifier)
+        .adoptGoals(const Goals(calorieGoal: 1720, proteinGoal: 129));
+    expect(container.read(goalsProvider).calorieGoal, 1720);
+
+    // The pre-adoption GET finally answers with the old row.
+    repository.fetches.single.complete(
+      const UserSettings(goals: Goals(calorieGoal: 2000)),
+    );
+    await pumpEventQueue();
+
+    expect(container.read(goalsProvider).calorieGoal, 1720);
+    expect(container.read(goalsProvider).proteinGoal, 129);
+  });
 }

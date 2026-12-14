@@ -7,6 +7,9 @@ import 'domain/models/recipe.dart';
 import 'features/admin/admin_screen.dart';
 import 'features/log_meal/log_meal_screen.dart';
 import 'features/login/login_screen.dart';
+import 'features/onboarding/gate_screen.dart';
+import 'features/onboarding/onboarding_screen.dart';
+import 'features/onboarding/profile_provider.dart';
 import 'features/recipes/recipe_editor_screen.dart';
 import 'features/recipes/recipes_screen.dart';
 import 'features/settings/goals_screen.dart';
@@ -18,6 +21,26 @@ import 'shell.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
+/// The first location, overridden by the widget harness to exercise deep links.
+final routerInitialLocationProvider = Provider<String>((ref) => '/today');
+
+/// A local path is safe to send `from` only when it cannot bounce the user back
+/// into the auth/gate surfaces. External URLs are never accepted.
+String sanitizeFrom(String? raw, {String fallback = '/today'}) {
+  if (raw == null || raw.isEmpty) return fallback;
+  if (!raw.startsWith('/') || raw.startsWith('//')) return fallback;
+  final path = raw.split('?').first;
+  if (path == '/login' ||
+      path == '/gate' ||
+      path == '/onboarding' ||
+      path.startsWith('/login/') ||
+      path.startsWith('/gate/') ||
+      path.startsWith('/onboarding/')) {
+    return fallback;
+  }
+  return raw;
+}
+
 /// Bumped when the session flips so [GoRouter] re-runs its redirect without
 /// being rebuilt (rebuilding would drop the whole navigation stack).
 final routerRefreshProvider = Provider<ValueNotifier<int>>((ref) {
@@ -28,20 +51,88 @@ final routerRefreshProvider = Provider<ValueNotifier<int>>((ref) {
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = ref.watch(routerRefreshProvider);
+  final initialLocation = ref.watch(routerInitialLocationProvider);
 
   return GoRouter(
     navigatorKey: _rootNavigatorKey,
-    initialLocation: '/today',
+    initialLocation: initialLocation,
     refreshListenable: refresh,
     redirect: (context, state) {
       final loggedIn = ref.read(isLoggedInProvider);
-      final onLogin = state.matchedLocation == '/login';
-      if (!loggedIn && !onLogin) return '/login';
-      if (loggedIn && onLogin) return '/today';
+      final location = state.matchedLocation;
+      final onLogin = location == '/login';
+      final onGate = location == '/gate';
+      final onOnboarding = location == '/onboarding';
+
+      if (!loggedIn) {
+        if (!onLogin) return '/login';
+        return null;
+      }
+      if (onLogin) return '/today';
+
+      final profile = ref.read(profileProvider);
+      final status = profile.status;
+      final required = profile.required;
+      final from = sanitizeFrom(state.uri.queryParameters['from']);
+      // Where a gate/onboarding detour should return to. When already on the
+      // gate/onboarding, keep the `from` it came with instead of nesting.
+      String currentFrom() =>
+          (onGate || onOnboarding) ? from : sanitizeFrom(state.uri.toString());
+
+      final editing = state.uri.queryParameters['edit'] == '1';
+      // The operator's ONBOARDING_REQUIRED switch (mirrored in the bundle)
+      // disables the redirect, not the manual Update plan flow.
+      if (!required) {
+        if (onGate) return from;
+        if (onOnboarding && !editing) return from;
+        return null;
+      }
+
+      // Pending + offline must not enter a wizard that cannot save; keep the
+      // connection-needed gate. A cached done is still allowed straight through.
+      if (profile.offline && status != ProfileGateStatus.done) {
+        if (!onGate) {
+          return '/gate?from=${Uri.encodeQueryComponent(currentFrom())}';
+        }
+        return null;
+      }
+
+      // Unknown is not false: hold the user on the gate until the server
+      // answers rather than dumping them into a wizard that cannot save.
+      if ((status == ProfileGateStatus.unknown ||
+              status == ProfileGateStatus.unavailable) &&
+          !onGate) {
+        return '/gate?from=${Uri.encodeQueryComponent(currentFrom())}';
+      }
+      if (status == ProfileGateStatus.pending && !onOnboarding) {
+        return '/onboarding?from=${Uri.encodeQueryComponent(currentFrom())}';
+      }
+      if (status == ProfileGateStatus.done) {
+        if (onGate) return from;
+        if (onOnboarding && !editing) {
+          return from;
+        }
+      }
       return null;
     },
     routes: [
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
+      GoRoute(
+        path: '/gate',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, state) =>
+            GateScreen(from: sanitizeFrom(state.uri.queryParameters['from'])),
+      ),
+      GoRoute(
+        path: '/onboarding',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, state) => OnboardingScreen(
+          from: state.uri.queryParameters['from'] == null
+              ? null
+              : sanitizeFrom(state.uri.queryParameters['from']),
+          edit: state.uri.queryParameters['edit'] == '1',
+        ),
+      ),
       GoRoute(
         path: '/goals',
         parentNavigatorKey: _rootNavigatorKey,
