@@ -17,6 +17,7 @@ void main() {
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       setSurface(tester, const Size(460, 1200));
+      useReducedMotion(tester);
 
       final profile = FakeProfileRepository();
       final router = GoRouter(

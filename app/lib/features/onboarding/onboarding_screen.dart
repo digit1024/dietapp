@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
@@ -39,8 +42,6 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 }
 
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
-  final PageController _pageController = PageController();
-
   ProfileDraft _draft = const ProfileDraft();
   List<OnboardingStep> _steps = onboardingSteps(const ProfileDraft());
   int _index = 0;
@@ -50,6 +51,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   bool _touched = false;
   bool _saving = false;
   String? _error;
+
+  /// Direction of the last step change, so the slide transition matches it.
+  bool _forward = true;
+
+  /// Bumped when a stepper or slider writes a value programmatically, so the
+  /// numeric field adopts it even while focused (typing itself never bumps it).
+  int _revision = 0;
 
   bool _previewLoading = false;
   ProfileBundle? _preview;
@@ -64,12 +72,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   void initState() {
     super.initState();
     _bootstrap();
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
   }
 
   Future<void> _bootstrap() async {
@@ -98,7 +100,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       _loading = false;
       _syncHeightTexts();
     });
-    _jumpTo(index);
     if (steps[index] == OnboardingStep.reveal) {
       _loadPreview();
     }
@@ -130,7 +131,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       _loading = false;
       _syncHeightTexts();
     });
-    _jumpTo(_index);
   }
 
   /// The first question a saved draft has not answered. Welcome is already
@@ -213,17 +213,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     _persistDraft();
   }
 
-  void _jumpTo(int index) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_pageController.hasClients) return;
-      final last = _steps.length - 1;
-      final target = index.clamp(0, last < 0 ? 0 : last);
-      if (_pageController.page?.round() != target) {
-        _pageController.jumpToPage(target);
-      }
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.listen(profileBundleProvider, (_, next) {
@@ -252,111 +241,283 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     // The count excludes it and includes the reveal, e.g. age is "3 of 11".
     final totalSteps = _steps.length - 1;
     final progress = totalSteps <= 0 ? 0.0 : _index / totalSteps;
+    final width = MediaQuery.sizeOf(context).width;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final wide = width >= 860;
+    final heroHeight = keyboardOpen ? 120.0 : _heroHeightFor(width);
 
     return Scaffold(
       key: TestKeys.onboardingScreen,
-      appBar: AppBar(
-        title: Text(
-          widget.edit && _hasExistingProfile
-              ? 'Update plan'
-              : 'Set up your plan',
-        ),
-      ),
       body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-              child: Row(
-                children: [
-                  Text(
-                    _index == 0 ? 'Welcome' : 'Step $_index of $totalSteps',
-                    key: TestKeys.onboardingProgress,
-                    style: AppText.ui(
-                      size: 12,
-                      weight: FontWeight.w600,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 6,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: PageView.builder(
-                controller: _pageController,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _steps.length,
-                onPageChanged: (index) => setState(() => _index = index),
-                itemBuilder: (_, index) => _buildStep(_steps[index]),
-              ),
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-                child: Text(
-                  _error!,
-                  key: TestKeys.onboardingError,
-                  style: AppText.ui(
-                    size: 13,
-                    color: Theme.of(context).colorScheme.error,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _topBar(totalSteps: totalSteps, progress: progress),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // The hero is the only flexible vertical cost besides the
+                      // CTA, so it gives way first on short/landscape viewports.
+                      final available = constraints.maxHeight;
+                      final double heroH;
+                      if (wide) {
+                        // A row has no vertical contention; only the viewport
+                        // (or a keyboard) can cap the hero.
+                        heroH = keyboardOpen
+                            ? math.min(120.0, available)
+                            : math.min(heroHeight, available);
+                      } else if (available < 240) {
+                        // Too short for a hero and the CTA: drop the artwork
+                        // rather than overflow the button off-screen.
+                        heroH = 0;
+                      } else if (keyboardOpen) {
+                        heroH = math.min(120.0, available);
+                      } else {
+                        heroH = math.min(heroHeight, available * 0.40);
+                      }
+                      final celebrate =
+                          isReveal && !_previewLoading && _preview != null;
+                      final hero = heroH > 0
+                          ? _hero(step, height: heroH, celebrate: celebrate)
+                          : null;
+                      final content = _contentColumn(
+                        step: step,
+                        isReveal: isReveal,
+                        canContinue: canContinue,
+                        reduceMotion: reduceMotion,
+                      );
+                      if (wide) {
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: 4,
+                              child: Center(
+                                child: hero ?? const SizedBox.shrink(),
+                              ),
+                            ),
+                            Expanded(flex: 6, child: content),
+                          ],
+                        );
+                      }
+                      return Column(
+                        children: [
+                          ?hero,
+                          Expanded(child: content),
+                        ],
+                      );
+                    },
                   ),
                 ),
-              ),
-            _bottomBar(isReveal: isReveal, canContinue: canContinue),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _bottomBar({required bool isReveal, required bool canContinue}) {
+  double _heroHeightFor(double width) {
+    if (width >= 860) return 320;
+    if (width >= 600) return 280;
+    return 220;
+  }
+
+  Widget _topBar({required int totalSteps, required double progress}) {
+    final palette = AppPalette.of(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final showBack = _index > 0 || widget.edit;
+    final counter = _index == 0 ? 'Welcome' : 'Step $_index of $totalSteps';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      padding: const EdgeInsets.fromLTRB(12, 4, 20, 4),
       child: Row(
         children: [
           if (showBack)
-            OutlinedButton(
+            IconButton(
               key: TestKeys.onboardingBack,
+              color: palette.ink,
+              tooltip: widget.edit ? 'Close' : 'Back',
               onPressed: _saving ? null : _goBack,
-              child: const Text('Back'),
+              icon: Icon(widget.edit ? Icons.close : Icons.arrow_back),
+            )
+          else
+            const SizedBox(width: 48),
+          const Spacer(),
+          Semantics(
+            liveRegion: true,
+            label: counter,
+            excludeSemantics: true,
+            child: Text(
+              counter,
+              key: TestKeys.onboardingProgress,
+              style: AppText.ui(
+                size: 12,
+                weight: FontWeight.w600,
+                color: palette.inkMuted,
+              ),
             ),
-          if (showBack) const SizedBox(width: 12),
-          Expanded(
-            child: FilledButton(
-              key: isReveal
-                  ? TestKeys.onboardingStartTracking
-                  : TestKeys.onboardingNext,
-              onPressed: canContinue && !_saving ? _goNext : null,
-              child: _saving
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(
-                      isReveal
-                          ? (widget.edit && _hasExistingProfile
-                                ? 'Save plan'
-                                : 'Start tracking')
-                          : 'Continue',
+          ),
+          const SizedBox(width: 10),
+          Semantics(
+            label: 'Setup progress',
+            value: '${(progress * 100).round()}%',
+            child: ExcludeSemantics(
+              child: SizedBox(
+                width: 96,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: progress),
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 250),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, value, _) => LinearProgressIndicator(
+                      key: TestKeys.onboardingProgressBar,
+                      value: value,
+                      minHeight: 6,
                     ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
       ),
     );
   }
+
+  Widget _contentColumn({
+    required OnboardingStep step,
+    required bool isReveal,
+    required bool canContinue,
+    required bool reduceMotion,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 280),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              // A short 24 px slide plus a fade. AnimatedSwitcher runs the
+              // outgoing child's animation in reverse, so the outgoing child
+              // must start on the *opposite* side; otherwise both pages slide
+              // the same way and the transition reads as a jump.
+              final width = MediaQuery.sizeOf(context).width;
+              final slide = 24 / (width <= 0 ? 1 : width);
+              final incoming = child.key == ValueKey<OnboardingStep>(step);
+              final dx = incoming
+                  ? (_forward ? slide : -slide)
+                  : (_forward ? -slide : slide);
+              final offset = Tween<Offset>(
+                begin: Offset(dx, 0),
+                end: Offset.zero,
+              ).animate(animation);
+              return FadeTransition(
+                opacity: animation,
+                child: SlideTransition(position: offset, child: child),
+              );
+            },
+            child: KeyedSubtree(
+              key: ValueKey<OnboardingStep>(step),
+              child: _buildStep(step),
+            ),
+          ),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text(
+              _error!,
+              key: TestKeys.onboardingError,
+              style: AppText.ui(size: 13, color: scheme.error),
+            ),
+          ),
+        _bottomBar(isReveal: isReveal, canContinue: canContinue),
+      ],
+    );
+  }
+
+  Widget _bottomBar({required bool isReveal, required bool canContinue}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+      child: SizedBox(
+        width: double.infinity,
+        child: FilledButton(
+          key: isReveal
+              ? TestKeys.onboardingStartTracking
+              : TestKeys.onboardingNext,
+          onPressed: canContinue && !_saving ? _goNext : null,
+          child: _saving
+              ? const SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(
+                  isReveal
+                      ? (widget.edit && _hasExistingProfile
+                            ? 'Save plan'
+                            : 'Start tracking')
+                      : 'Continue',
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _hero(
+    OnboardingStep step, {
+    required double height,
+    required bool celebrate,
+  }) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final assetPath = _heroAssetFor(step);
+    final palette = AppPalette.of(context);
+    return RepaintBoundary(
+      key: TestKeys.onboardingHero,
+      child: AnimatedContainer(
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        height: height,
+        width: double.infinity,
+        child: _OnboardingHero(
+          assetPath: assetPath,
+          secondarySoft: _heroSecondarySoft(step, palette),
+          celebrate: celebrate,
+        ),
+      ),
+    );
+  }
+
+  String _heroAssetFor(OnboardingStep step) {
+    final theme = Theme.of(context).brightness == Brightness.dark
+        ? 'dark'
+        : 'light';
+    return 'assets/illustrations/onboarding/$theme/'
+        '${onboardingIllustrationName(step)}.svg';
+  }
+
+  /// Cycles the hero's second soft shape through the non-green washes so the
+  /// palette's coral/blue/purple fills are part of the art, not dead tokens.
+  Color _heroSecondarySoft(OnboardingStep step, AppPalette palette) =>
+      switch (step.index % 4) {
+        0 => palette.amberSoft,
+        1 => palette.coralSoft,
+        2 => palette.blueSoft,
+        _ => palette.purpleSoft,
+      };
 
   bool _canContinue(OnboardingStep step) {
     switch (step) {
@@ -496,27 +657,26 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     setState(() {
       _steps = steps;
       _index = next;
+      _forward = true;
       _error = unitsError;
     });
     _persistDraft();
-    _jumpTo(next);
     if (steps[next] == OnboardingStep.reveal) {
       _loadPreview();
     }
   }
 
   void _goBack() {
-    if (_index <= 0) {
-      if (widget.edit && _hasExistingProfile && context.canPop()) context.pop();
+    if (widget.edit && _index <= 0) {
+      _closeEdit();
       return;
     }
     final currentStep = _steps[_index];
-    // Edit mode starts at Goal and has no Welcome to go back to; Back there
-    // returns to wherever the edit flow was opened from.
-    if (widget.edit &&
-        _hasExistingProfile &&
-        currentStep == OnboardingStep.goal) {
-      if (context.canPop()) context.pop();
+    // Edit mode starts at Goal and has no Welcome to go back to; Close there
+    // returns to wherever the edit flow was opened from (or Settings if this
+    // is the top route, e.g. a legacy account opened directly).
+    if (widget.edit && currentStep == OnboardingStep.goal) {
+      _closeEdit();
       return;
     }
     final steps = onboardingSteps(_draft);
@@ -526,9 +686,20 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     setState(() {
       _steps = steps;
       _index = previous;
+      _forward = false;
       _error = null;
     });
-    _jumpTo(previous);
+  }
+
+  /// Leave the edit flow from its first step. A legacy account with no profile
+  /// row still gets a working Close: fall back to Settings when there is no
+  /// route to pop.
+  void _closeEdit() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/settings');
+    }
   }
 
   Future<String?> _saveUnits() async {
@@ -674,10 +845,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     String? subtitle,
     required List<Widget> children,
   }) {
+    final wide = MediaQuery.sizeOf(context).width >= 860;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
-        Text(title, style: AppText.display(size: 26)),
+        Text(title, style: AppText.display(size: wide ? 32 : 28)),
         if (subtitle != null) ...[
           const SizedBox(height: 8),
           Text(
@@ -1025,41 +1197,101 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final value = imperial
         ? (_draft.weightKg == null ? null : kgToLb(_draft.weightKg!))
         : _draft.weightKg;
+    final min = imperial ? kgToLb(35) : 35.0;
+    final max = imperial ? kgToLb(200) : 200.0;
+    final step = imperial ? kgToLb(0.5) : 0.5;
+    final unit = imperial ? 'lb' : 'kg';
+    final hasValue = value != null;
+    final showSlider = value != null && value >= min && value <= max;
     return _page(
       title: 'Current weight',
       subtitle: 'A rough number is fine — you can update it later.',
       children: [
-        _NumberField(
-          fieldKey: TestKeys.onboardingWeight,
-          initialText: _numberText(value),
-          label: imperial ? 'Weight (lb)' : 'Weight (kg)',
-          suffixText: imperial ? 'lb' : 'kg',
-          errorText: _weightError,
-          onChanged: (text) {
-            final parsed = parseDecimal(text);
-            final kg = parsed == null
-                ? null
-                : (imperial ? lbToKg(parsed) : parsed);
-            _updateDraft(
-              kg == null
-                  ? _draft.copyWith(clearWeight: true)
-                  : _draft.copyWith(weightKg: kg),
-            );
-          },
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _StepperButton(
+              key: TestKeys.onboardingWeightDecrease,
+              icon: Icons.remove,
+              tooltip: 'Decrease weight',
+              onPressed: hasValue ? () => _nudgeWeight(-0.5) : null,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _NumberField(
+                fieldKey: TestKeys.onboardingWeight,
+                initialText: _numberText(value),
+                revision: _revision,
+                label: imperial ? 'Weight (lb)' : 'Weight (kg)',
+                suffixText: unit,
+                errorText: _weightError,
+                onChanged: (text) {
+                  final parsed = parseDecimal(text);
+                  final kg = parsed == null
+                      ? null
+                      : (imperial ? lbToKg(parsed) : parsed);
+                  _updateDraft(
+                    kg == null
+                        ? _draft.copyWith(clearWeight: true)
+                        : _draft.copyWith(weightKg: kg),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            _StepperButton(
+              key: TestKeys.onboardingWeightIncrease,
+              icon: Icons.add,
+              tooltip: 'Increase weight',
+              onPressed: hasValue ? () => _nudgeWeight(0.5) : null,
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
-        _MeasurementSlider(
-          key: TestKeys.onboardingWeightSlider,
-          value: value,
-          min: imperial ? kgToLb(30) : 30,
-          max: imperial ? kgToLb(300) : 300,
-          label: imperial ? 'lb' : 'kg',
-          onChanged: (next) => _updateDraft(
-            _draft.copyWith(weightKg: imperial ? lbToKg(next) : next),
-          ),
-        ),
+        if (hasValue) ...[
+          const SizedBox(height: 20),
+          _BigValue(value: value, unit: unit),
+          if (showSlider) ...[
+            const SizedBox(height: 4),
+            _MeasurementSlider(
+              key: TestKeys.onboardingWeightSlider,
+              value: value,
+              min: min,
+              max: max,
+              step: step,
+              label: unit,
+              semanticsLabel: 'Current weight',
+              onChanged: (next) {
+                _revision++;
+                _updateDraft(
+                  _draft.copyWith(weightKg: imperial ? lbToKg(next) : next),
+                );
+              },
+            ),
+          ] else
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Slider covers ${_numberText(min)}–${_numberText(max)} $unit.',
+                textAlign: TextAlign.center,
+                style: AppText.ui(
+                  size: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
       ],
     );
+  }
+
+  void _nudgeWeight(double delta) {
+    final current = _draft.weightKg;
+    if (current == null) return;
+    // Step from the current value and only clamp to what the validator accepts
+    // (30–300); the slider's narrower 35–200 band must not rewrite the number.
+    final next = (current + delta).clamp(30.0, 300.0);
+    _revision++;
+    _updateDraft(_draft.copyWith(weightKg: next));
   }
 
   Widget _goalWeightStep() {
@@ -1067,12 +1299,21 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final value = imperial
         ? (_draft.goalWeightKg == null ? null : kgToLb(_draft.goalWeightKg!))
         : _draft.goalWeightKg;
+    final bounds = _goalWeightBounds(imperial: imperial);
     final range = healthyWeightRange(_draft.heightCm);
     final rangeText = range == null
         ? null
         : imperial
         ? '${kgToLb(range.min).round()}–${kgToLb(range.max).round()} lb'
         : '${range.min.round()}–${range.max.round()} kg';
+    final step = imperial ? kgToLb(0.5) : 0.5;
+    final unit = imperial ? 'lb' : 'kg';
+    final hasValue = value != null;
+    final showSlider =
+        bounds != null &&
+        value != null &&
+        value >= bounds.min &&
+        value <= bounds.max;
     return _page(
       title: 'Goal weight',
       subtitle: 'Healthy BMI range for your height is 18.5–24.9.',
@@ -1090,37 +1331,127 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ),
             ),
           ),
-        _NumberField(
-          fieldKey: TestKeys.onboardingGoalWeight,
-          initialText: _numberText(value),
-          label: imperial ? 'Goal weight (lb)' : 'Goal weight (kg)',
-          suffixText: imperial ? 'lb' : 'kg',
-          errorText: _goalWeightError,
-          onChanged: (text) {
-            final parsed = parseDecimal(text);
-            final kg = parsed == null
-                ? null
-                : (imperial ? lbToKg(parsed) : parsed);
-            _updateDraft(
-              kg == null
-                  ? _draft.copyWith(clearGoalWeight: true)
-                  : _draft.copyWith(goalWeightKg: kg),
-            );
-          },
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _StepperButton(
+              key: TestKeys.onboardingGoalWeightDecrease,
+              icon: Icons.remove,
+              tooltip: 'Decrease goal weight',
+              onPressed: hasValue ? () => _nudgeGoalWeight(-0.5) : null,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _NumberField(
+                fieldKey: TestKeys.onboardingGoalWeight,
+                initialText: _numberText(value),
+                revision: _revision,
+                label: imperial ? 'Goal weight (lb)' : 'Goal weight (kg)',
+                suffixText: unit,
+                errorText: _goalWeightError,
+                onChanged: (text) {
+                  final parsed = parseDecimal(text);
+                  final kg = parsed == null
+                      ? null
+                      : (imperial ? lbToKg(parsed) : parsed);
+                  _updateDraft(
+                    kg == null
+                        ? _draft.copyWith(clearGoalWeight: true)
+                        : _draft.copyWith(goalWeightKg: kg),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            _StepperButton(
+              key: TestKeys.onboardingGoalWeightIncrease,
+              icon: Icons.add,
+              tooltip: 'Increase goal weight',
+              onPressed: hasValue ? () => _nudgeGoalWeight(0.5) : null,
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
-        _MeasurementSlider(
-          key: TestKeys.onboardingGoalWeightSlider,
-          value: value,
-          min: imperial ? kgToLb(30) : 30,
-          max: imperial ? kgToLb(300) : 300,
-          label: imperial ? 'lb' : 'kg',
-          onChanged: (next) => _updateDraft(
-            _draft.copyWith(goalWeightKg: imperial ? lbToKg(next) : next),
-          ),
-        ),
+        if (hasValue) ...[
+          const SizedBox(height: 20),
+          _BigValue(value: value, unit: unit),
+          if (showSlider) ...[
+            const SizedBox(height: 4),
+            _MeasurementSlider(
+              key: TestKeys.onboardingGoalWeightSlider,
+              value: value,
+              min: bounds.min,
+              max: bounds.max,
+              step: step,
+              label: unit,
+              semanticsLabel: 'Goal weight',
+              onChanged: (next) {
+                _revision++;
+                _updateDraft(
+                  _draft.copyWith(goalWeightKg: imperial ? lbToKg(next) : next),
+                );
+              },
+            ),
+          ] else
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                bounds == null
+                    ? 'No slider band is available for this goal.'
+                    : 'Slider covers ${_numberText(bounds.min)}–'
+                          '${_numberText(bounds.max)} $unit.',
+                textAlign: TextAlign.center,
+                style: AppText.ui(
+                  size: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
       ],
     );
+  }
+
+  void _nudgeGoalWeight(double delta) {
+    final current = _draft.goalWeightKg;
+    if (current == null) return;
+    final bounds = _goalWeightBounds(imperial: false);
+    final next = bounds == null
+        ? (current + delta).clamp(30.0, 300.0)
+        : (current + delta).clamp(bounds.min, bounds.max);
+    _revision++;
+    _updateDraft(_draft.copyWith(goalWeightKg: next));
+  }
+
+  /// The allowed slider band for the goal weight in the displayed unit. A lose
+  /// goal runs from the healthy minimum up to just below the current weight; a
+  /// gain goal runs from just above the current weight up to the healthy
+  /// maximum. Both endpoints are values the validator accepts and are clamped
+  /// to the 30–300 kg the server allows. `null` means the band is empty (e.g.
+  /// the current weight already sits on/beyond the relevant healthy bound), so
+  /// the slider must be hidden rather than inverted.
+  ({double min, double max})? _goalWeightBounds({required bool imperial}) {
+    final healthy = healthyWeightRange(_draft.heightCm);
+    final current = _draft.weightKg;
+    double minKg;
+    double maxKg;
+    if (_draft.goalType == 'gain') {
+      // Start just above the current weight, but never below the BMI 18.5
+      // floor: the endpoint has to pass the same validator as the field.
+      minKg = math.max(
+        current == null ? 30 : current + 0.5,
+        healthy?.min ?? 30,
+      );
+      maxKg = healthy?.max ?? 300;
+    } else {
+      minKg = healthy?.min ?? 30;
+      maxKg = current == null ? 300 : current - 0.5;
+    }
+    minKg = minKg.clamp(30.0, 300.0);
+    maxKg = maxKg.clamp(30.0, 300.0);
+    if (minKg > maxKg) return null;
+    return imperial
+        ? (min: kgToLb(minKg), max: kgToLb(maxKg))
+        : (min: minKg, max: maxKg);
   }
 
   Widget _paceStep() {
@@ -1358,11 +1689,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         if (projected != null) 'around $projected',
       ].join(' · ');
     }
+    final wide = MediaQuery.sizeOf(context).width >= 860;
     return ListView(
       key: TestKeys.onboardingReveal,
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
-        Text('Your daily plan', style: AppText.display(size: 26)),
+        Text('Your daily plan', style: AppText.display(size: wide ? 32 : 28)),
         if (safetyOverride) ...[
           const SizedBox(height: 8),
           _infoNote(_overrideExplanation()),
@@ -1380,18 +1712,37 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '${goals?.calorieGoal ?? 0} kcal',
-                key: TestKeys.onboardingRevealCalories,
+              _CountUp(
+                value: goals?.calorieGoal ?? 0,
+                textKey: TestKeys.onboardingRevealCalories,
                 style: AppText.display(size: 36, color: scheme.primary),
               ),
-              const SizedBox(height: 6),
-              Text(
-                '${_grams(goals?.proteinGoal)} g protein · '
-                '${_grams(goals?.carbsGoal)} g carbs · '
-                '${_grams(goals?.fatGoal)} g fat · '
-                '${_grams(goals?.fiberGoal)} g fiber',
-                style: AppText.ui(size: 13),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _MacroChip(
+                    label: '${_grams(goals?.proteinGoal)} g protein',
+                    color: AppColors.protein,
+                    delayMs: 0,
+                  ),
+                  _MacroChip(
+                    label: '${_grams(goals?.carbsGoal)} g carbs',
+                    color: AppColors.carbs,
+                    delayMs: 60,
+                  ),
+                  _MacroChip(
+                    label: '${_grams(goals?.fatGoal)} g fat',
+                    color: AppColors.fat,
+                    delayMs: 120,
+                  ),
+                  _MacroChip(
+                    label: '${_grams(goals?.fiberGoal)} g fiber',
+                    color: AppColors.fiber,
+                    delayMs: 180,
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               Text(
@@ -1508,7 +1859,9 @@ String? _prettyDate(String? iso) {
 }
 
 /// A selectable card used by the goal/sex/activity/diet/units/pace questions.
-class _ChoiceCard extends StatelessWidget {
+/// Selection animates the border, fill and a short 0.98 press scale, with a
+/// light haptic when a new option is chosen.
+class _ChoiceCard extends StatefulWidget {
   const _ChoiceCard({
     super.key,
     required this.title,
@@ -1523,50 +1876,105 @@ class _ChoiceCard extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_ChoiceCard> createState() => _ChoiceCardState();
+}
+
+class _ChoiceCardState extends State<_ChoiceCard> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  void _handleTap() {
+    if (!widget.selected) HapticFeedback.selectionClick();
+    widget.onTap();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
     return Semantics(
-      selected: selected,
+      selected: widget.selected,
       button: true,
       excludeSemantics: true,
-      label: subtitle == null ? title : '$title. $subtitle',
-      onTap: onTap,
-      child: Card(
-        color: selected ? scheme.primaryContainer : null,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppColors.radius),
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 56),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          title,
-                          style: AppText.ui(size: 15, weight: FontWeight.w600),
-                        ),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle!,
-                            style: AppText.ui(
-                              size: 12,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+      label: widget.subtitle == null
+          ? widget.title
+          : '${widget.title}. ${widget.subtitle}',
+      onTap: _handleTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.98 : 1.0,
+        duration: duration,
+        curve: Curves.easeOut,
+        child: AnimatedContainer(
+          duration: duration,
+          curve: Curves.easeOut,
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? scheme.primaryContainer
+                : scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(AppColors.radius),
+            border: Border.all(
+              color: widget.selected ? scheme.primary : scheme.outlineVariant,
+              width: widget.selected ? 1.5 : 1,
+            ),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppColors.radius),
+              onTapDown: (_) => _setPressed(true),
+              onTapCancel: () => _setPressed(false),
+              onTapUp: (_) => _setPressed(false),
+              onTap: _handleTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
                   ),
-                  if (selected)
-                    Icon(Icons.check_circle, color: scheme.primary, size: 22),
-                ],
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              widget.title,
+                              style: AppText.ui(
+                                size: 15,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                            if (widget.subtitle != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.subtitle!,
+                                style: AppText.ui(
+                                  size: 12,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (widget.selected)
+                        Icon(
+                          Icons.check_circle,
+                          color: scheme.primary,
+                          size: 22,
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -1588,6 +1996,7 @@ class _NumberField extends StatefulWidget {
     this.suffixText,
     this.errorText,
     this.decimal = true,
+    this.revision = 0,
   });
 
   final Key fieldKey;
@@ -1597,6 +2006,10 @@ class _NumberField extends StatefulWidget {
   final String? suffixText;
   final String? errorText;
   final bool decimal;
+
+  /// Incremented by steppers/sliders so their value is adopted even when the
+  /// field currently has focus. Typing leaves it unchanged.
+  final int revision;
 
   @override
   State<_NumberField> createState() => _NumberFieldState();
@@ -1611,7 +2024,9 @@ class _NumberFieldState extends State<_NumberField> {
   @override
   void didUpdateWidget(_NumberField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialText != widget.initialText && !_focus.hasFocus) {
+    final externalChange =
+        oldWidget.revision != widget.revision || !_focus.hasFocus;
+    if (oldWidget.initialText != widget.initialText && externalChange) {
       _controller.text = widget.initialText;
     }
   }
@@ -1651,30 +2066,597 @@ class _MeasurementSlider extends StatelessWidget {
     required this.min,
     required this.max,
     required this.label,
+    required this.semanticsLabel,
     required this.onChanged,
+    this.step = 1,
   });
 
   final double? value;
   final double min;
   final double max;
   final String label;
+  final String semanticsLabel;
   final ValueChanged<double> onChanged;
+  final double step;
 
   @override
   Widget build(BuildContext context) {
     final safe = (value ?? min).clamp(min, max).toDouble();
-    return Semantics(
-      slider: true,
-      label: 'Slider in $label',
-      value: '${_numberText(safe)} $label',
-      child: Slider(
-        value: safe,
-        min: min,
-        max: max,
-        divisions: ((max - min)).round().clamp(1, 1000),
-        label: '${_numberText(safe)} $label',
-        onChanged: onChanged,
+    final divisions = ((max - min) / step).round().clamp(1, 1000);
+    // The Slider owns the slider flag, value and adjust actions. Merge the label
+    // into that node instead of adding a second, actionless node.
+    return MergeSemantics(
+      child: Semantics(
+        label: semanticsLabel,
+        child: Slider(
+          value: safe,
+          min: min,
+          max: max,
+          divisions: divisions,
+          label: '${_numberText(safe)} $label',
+          onChanged: onChanged,
+        ),
       ),
+    );
+  }
+}
+
+/// The asset basename for a step's decorative hero. Kept public so tests can
+/// assert the full step-to-artwork mapping without walking the whole wizard.
+String onboardingIllustrationName(OnboardingStep step) => switch (step) {
+  OnboardingStep.welcome => 'welcome_plate',
+  OnboardingStep.goal => 'goal_paths',
+  OnboardingStep.sex => 'sex_pair',
+  OnboardingStep.age => 'age_cake',
+  OnboardingStep.safety => 'safety_shield',
+  OnboardingStep.height => 'height_ruler',
+  OnboardingStep.weight => 'weight_scale',
+  OnboardingStep.goalWeight => 'goal_weight_target',
+  OnboardingStep.pace => 'pace_gauge',
+  OnboardingStep.activity => 'activity_shoe',
+  OnboardingStep.dietStyle => 'diet_plate',
+  OnboardingStep.reveal => 'reveal_celebration',
+};
+
+/// The hero backdrop: two soft palette shapes, a rotating ring and the step's
+/// SVG. The drift/scale and ring controllers are owned by a
+/// [TickerProviderStateMixin], so Flutter mutes them under a disabled
+/// [TickerMode] (offstage routes) and they never run under reduced motion.
+class _OnboardingHero extends StatefulWidget {
+  const _OnboardingHero({
+    required this.assetPath,
+    required this.secondarySoft,
+    required this.celebrate,
+  });
+
+  final String assetPath;
+  final Color secondarySoft;
+  final bool celebrate;
+
+  @override
+  State<_OnboardingHero> createState() => _OnboardingHeroState();
+}
+
+class _OnboardingHeroState extends State<_OnboardingHero>
+    with TickerProviderStateMixin {
+  late final AnimationController _drift = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 24),
+  );
+  late final AnimationController _ring = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 60),
+  );
+  late final Listenable _animation = Listenable.merge([_drift, _ring]);
+  bool _reduce = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduce = MediaQuery.disableAnimationsOf(context);
+    _sync();
+  }
+
+  void _sync() {
+    if (_reduce) {
+      _drift.stop();
+      _ring.stop();
+      _drift.value = 0;
+      _ring.value = 0;
+      return;
+    }
+    if (!_drift.isAnimating) _drift.repeat(reverse: true);
+    if (!_ring.isAnimating) _ring.repeat();
+  }
+
+  @override
+  void dispose() {
+    _drift.dispose();
+    _ring.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        final shortest = size.shortestSide;
+        final illustration = (shortest * 0.6).clamp(96.0, 200.0);
+        final ringSize = (shortest * 0.72).clamp(120.0, 260.0);
+        final shape = shortest * 0.62;
+        // Built once per step, not once per animation frame: only the transform
+        // around it changes while the hero drifts.
+        final artwork = AnimatedSwitcher(
+          duration: _reduce ? Duration.zero : const Duration(milliseconds: 320),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: SizedBox(
+            key: ValueKey<String>(widget.assetPath),
+            width: illustration,
+            height: illustration,
+            child: SvgPicture.asset(
+              widget.assetPath,
+              fit: BoxFit.contain,
+              excludeFromSemantics: true,
+            ),
+          ),
+        );
+        return AnimatedBuilder(
+          animation: _animation,
+          child: artwork,
+          builder: (context, child) {
+            final drift = _reduce ? 0.0 : (_drift.value - 0.5) * 10;
+            final scale = _reduce ? 1.0 : 1.0 + 0.02 * _drift.value;
+            return Transform.translate(
+              offset: Offset(0, drift),
+              child: Transform.scale(
+                scale: scale,
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      left: size.width * 0.08,
+                      top: size.height * 0.06,
+                      child: _softShape(shape, palette.greenSoft),
+                    ),
+                    Positioned(
+                      right: size.width * 0.08,
+                      bottom: size.height * 0.06,
+                      child: _softShape(shape * 0.72, widget.secondarySoft),
+                    ),
+                    Transform.rotate(
+                      angle: _ring.value * 2 * math.pi,
+                      child: CustomPaint(
+                        size: Size.square(ringSize),
+                        painter: _RingPainter(color: palette.green),
+                      ),
+                    ),
+                    ?child,
+                    if (widget.celebrate && !_reduce)
+                      const Positioned.fill(
+                        child: IgnorePointer(
+                          child: ExcludeSemantics(
+                            child: _Confetti(key: TestKeys.onboardingConfetti),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _softShape(double diameter, Color color) => Container(
+    width: diameter,
+    height: diameter,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.6),
+      shape: BoxShape.circle,
+    ),
+  );
+}
+
+/// A faint full ring with one accent arc; rotating it reads as motion without
+/// animating any SVG path.
+class _RingPainter extends CustomPainter {
+  const _RingPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2 - 4;
+    final faint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..color = color.withValues(alpha: 0.3);
+    canvas.drawCircle(center, radius, faint);
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      math.pi / 2,
+      false,
+      arc,
+    );
+    canvas.drawCircle(
+      Offset(center.dx, center.dy - radius),
+      3.5,
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+/// One-shot, decorative confetti: 20 particles, 6–10 px, no loop. The parent
+/// only mounts it when motion is allowed, so reduced motion paints nothing.
+class _Confetti extends StatefulWidget {
+  const _Confetti({super.key});
+
+  @override
+  State<_Confetti> createState() => _ConfettiState();
+}
+
+class _ConfettiState extends State<_Confetti>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+  final List<_ConfettiParticle> _particles = _buildParticles();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.forward();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) _controller.stop();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return const SizedBox.shrink();
+    }
+    final palette = AppPalette.of(context);
+    final colors = [
+      palette.green,
+      palette.amber,
+      palette.coral,
+      palette.blue,
+      palette.purple,
+    ];
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (_, _) => CustomPaint(
+        size: Size.infinite,
+        painter: _ConfettiPainter(
+          progress: _controller.value,
+          particles: _particles,
+          colors: colors,
+        ),
+      ),
+    );
+  }
+}
+
+List<_ConfettiParticle> _buildParticles() {
+  final random = math.Random(7);
+  return List<_ConfettiParticle>.generate(20, (i) {
+    return _ConfettiParticle(
+      startX: 0.15 + random.nextDouble() * 0.7,
+      startY: -0.1 + random.nextDouble() * 0.2,
+      fall: 0.55 + random.nextDouble() * 0.4,
+      sway: (random.nextDouble() - 0.5) * 0.12,
+      size: 6 + random.nextDouble() * 4,
+      rotation: random.nextDouble() * math.pi * 2,
+      colorIndex: i % 5,
+      delay: random.nextDouble() * 0.2,
+      opacity: 0.55 + random.nextDouble() * 0.2,
+    );
+  });
+}
+
+class _ConfettiParticle {
+  const _ConfettiParticle({
+    required this.startX,
+    required this.startY,
+    required this.fall,
+    required this.sway,
+    required this.size,
+    required this.rotation,
+    required this.colorIndex,
+    required this.delay,
+    required this.opacity,
+  });
+
+  final double startX;
+  final double startY;
+  final double fall;
+  final double sway;
+  final double size;
+  final double rotation;
+  final int colorIndex;
+  final double delay;
+  final double opacity;
+}
+
+class _ConfettiPainter extends CustomPainter {
+  const _ConfettiPainter({
+    required this.progress,
+    required this.particles,
+    required this.colors,
+  });
+
+  final double progress;
+  final List<_ConfettiParticle> particles;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final particle in particles) {
+      final span = 1 - particle.delay;
+      final t = ((progress - particle.delay) / span).clamp(0.0, 1.0);
+      final opacity = particle.opacity * math.sin(math.pi * t);
+      if (opacity <= 0) continue;
+      final x =
+          (particle.startX + math.sin(t * math.pi * 2) * particle.sway) *
+          size.width;
+      final y = (particle.startY + t * particle.fall) * size.height;
+      final paint = Paint()
+        ..color = colors[particle.colorIndex].withValues(alpha: opacity);
+      final rect = Rect.fromCenter(
+        center: Offset(x, y),
+        width: particle.size,
+        height: particle.size * 0.6,
+      );
+      canvas.save();
+      canvas.translate(rect.center.dx, rect.center.dy);
+      canvas.rotate(particle.rotation + t * math.pi);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: particle.size,
+            height: particle.size * 0.6,
+          ),
+          const Radius.circular(1.5),
+        ),
+        paint,
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConfettiPainter oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.colors != colors;
+}
+
+/// The large centred number above a measurement track.
+class _BigValue extends StatelessWidget {
+  const _BigValue({required this.value, required this.unit});
+
+  final double? value;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: Text(
+        '${_numberText(value)} $unit',
+        textAlign: TextAlign.center,
+        style: AppText.display(
+          size: 40,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+      ),
+    );
+  }
+}
+
+/// The +/- affordance flanking a numeric weight field.
+class _StepperButton extends StatelessWidget {
+  const _StepperButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+  });
+
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton.outlined(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      icon: Icon(icon),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+/// Counts the revealed calorie target up over 700 ms. Reduced motion renders
+/// the final value immediately.
+class _CountUp extends StatefulWidget {
+  const _CountUp({required this.value, required this.style, this.textKey});
+
+  final int value;
+  final TextStyle style;
+  final Key? textKey;
+
+  @override
+  State<_CountUp> createState() => _CountUpState();
+}
+
+class _CountUpState extends State<_CountUp>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1;
+    } else if (!_controller.isAnimating && _controller.value == 0) {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_CountUp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return Text(
+        '${widget.value} kcal',
+        key: widget.textKey,
+        style: widget.style,
+      );
+    }
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (_, _) => Text(
+        '${(widget.value * _controller.value).round()} kcal',
+        key: widget.textKey,
+        style: widget.style,
+      ),
+    );
+  }
+}
+
+/// A small coloured macro chip that fades/slides in after [delayMs]. Reduced
+/// motion shows it immediately.
+class _MacroChip extends StatefulWidget {
+  const _MacroChip({
+    required this.label,
+    required this.color,
+    required this.delayMs,
+  });
+
+  final String label;
+  final Color color;
+  final int delayMs;
+
+  @override
+  State<_MacroChip> createState() => _MacroChipState();
+}
+
+class _MacroChipState extends State<_MacroChip>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  );
+  Timer? _timer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _timer?.cancel();
+      _timer = null;
+      _controller.value = 1;
+    } else if (_controller.value == 0 && _timer == null) {
+      _timer = Timer(Duration(milliseconds: widget.delayMs), () {
+        if (mounted) _controller.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _chip() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: widget.color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: widget.color,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            widget.label,
+            style: AppText.ui(size: 13, weight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return _chip();
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (_, child) => Opacity(
+        opacity: _controller.value,
+        child: Transform.translate(
+          offset: Offset(0, 8 * (1 - _controller.value)),
+          child: child,
+        ),
+      ),
+      child: _chip(),
     );
   }
 }

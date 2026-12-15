@@ -7,9 +7,11 @@
 > registration on any internet-reachable deployment. For what actually runs
 > today, see §2 and docs/STACK.md §5.
 
-Companion to [STACK.md](STACK.md) (conventions) and [DEPLOY.md](DEPLOY.md)
-(operations). The owner's decision: users will eventually self-register behind
-a **captcha** and an **admin approval** step, but that is out of scope for the
+Companion to [STACK.md](STACK.md) (conventions), [DEPLOY.md](DEPLOY.md)
+(operations), [REGISTRATION_FLOWS.md](REGISTRATION_FLOWS.md) (intended UX), and
+[BRAND_AND_GRAPHIC_GUIDELINES.md](BRAND_AND_GRAPHIC_GUIDELINES.md) (visual
+system). The owner's decision: users will eventually self-register behind a
+**captcha** and an **admin approval** step, but that is out of scope for the
 current phase because it would balloon the change. So the state machine, the
 flag, and the extension points are in place now; the anti-abuse plumbing is
 documented here for whoever picks it up.
@@ -65,7 +67,8 @@ State machine (already enforced by the `ck_users_status` CHECK constraint):
 |---|---|---|
 | `POST /api/v1/register` route | Implemented, **flag-gated** | `routers/auth.py` |
 | `REGISTRATION_ENABLED` flag (default **false**) | Implemented | `config.py` |
-| Flag off → `404` (indistinguishable from an unknown route) | Implemented | `routers/auth.py` |
+| Flag off → `404` (indistinguishable from an unknown route) | Implemented (server today) | `routers/auth.py` |
+| Public status read + “admin disabled registration” UX | Planned — see [REGISTRATION_FLOWS.md](REGISTRATION_FLOWS.md) | — |
 | Flag on → create a `pending` account, cannot log in until approved | Implemented | `users.register` |
 | `user_settings` row created with the account | Implemented | `users.create_user` |
 | Username/email uniqueness → clean `409` (no DB error leak) | Implemented | `users.create_user` → `routers/errors.py` |
@@ -75,7 +78,7 @@ State machine (already enforced by the `ck_users_status` CHECK constraint):
 | Admin approval panel (accounts, approve/suspend, audit) | Implemented (B5) | `app/lib/features/admin/` |
 | **Captcha challenge** | **STUB — accepts everything** | `users.verify_captcha` (§3) |
 | **Email confirmation** | **STUB — no-op** | `users.queue_email_confirmation` (§4) |
-| Public self-service signup UI | Not built — registration stays flag-gated | — |
+| Public self-service signup UI | Not built — intended UX in [REGISTRATION_FLOWS.md](REGISTRATION_FLOWS.md) | — |
 
 The registration response is the same whitelisted account object as `GET /me`
 (no `password_hash`), with `status: "pending"`.

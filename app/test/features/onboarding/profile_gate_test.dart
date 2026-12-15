@@ -51,6 +51,7 @@ void main() {
   });
 
   testWidgets('a pending account is sent to onboarding', (tester) async {
+    useReducedMotion(tester);
     await pumpApp(
       tester,
       meals: meals,
@@ -200,6 +201,7 @@ void main() {
   testWidgets('a deep link is preserved through the gate detour', (
     tester,
   ) async {
+    useReducedMotion(tester);
     await pumpApp(
       tester,
       meals: meals,

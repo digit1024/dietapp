@@ -53,6 +53,8 @@ void main() {
     SettingsRepository? settings,
     FakeProfileRepository? repository,
   }) async {
+    // The hero animates continuously; reduced motion keeps pumpAndSettle finite.
+    useReducedMotion(tester);
     await pumpScreen(
       tester,
       OnboardingScreen(edit: edit, from: from),
@@ -517,6 +519,7 @@ void main() {
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({});
+    useReducedMotion(tester);
     final router = GoRouter(
       initialLocation: '/settings',
       routes: [

@@ -5,7 +5,7 @@ targets: a web bundle the server serves itself, and an Android APK.
 
 ## Prerequisites
 
-- Flutter 3.47.8 / Dart 3.13.7 (`stable`) — see [`docs/STACK.md`](../docs/STACK.md) §8
+- Flutter 3.50.3 / Dart 3.14.3 (`stable`) — see [`docs/STACK.md`](../docs/STACK.md) §8
 - A running server against PostgreSQL 17. Easiest: from the repo root,
   `python3 scripts/gen_env.py && docker compose up -d --build` (serves the API on
   port 8000). For a host-run server, `docker compose up -d db` and point

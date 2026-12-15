@@ -760,8 +760,11 @@ Riverpod 3 removed `StateProvider` and `StateNotifierProvider`. The rules:
 | httpx | `>=0.29.0` | required by `TestClient` and the async concurrency tests |
 | pytest-cov | latest | coverage gate |
 | ruff | **`==0.17.6`** | exact pin; line-length 100, select `E,F,W`, ignore `E501` |
-| Flutter | **3.47.8** | `stable` channel |
-| Dart | **3.13.7** | ships with the Flutter pin |
+| Flutter | **3.50.3** | `stable` channel |
+| Dart | **3.14.3** | ships with the Flutter pin |
+| Gradle | **9.5.0** | `app/android/gradle/wrapper/gradle-wrapper.properties` |
+| Android Gradle Plugin | **9.3.1** | `app/android/settings.gradle.kts` |
+| Kotlin Gradle Plugin | **2.4.20** | `app/android/settings.gradle.kts` |
 | SQLite | stdlib | Helio profile only; FTS5 must be enabled in the build (it is, on CPython 3.12) |
 | Docker base | `python:3.12-slim` | |
 

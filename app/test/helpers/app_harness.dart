@@ -362,6 +362,15 @@ void registerFallbacks() {
   registerFallbackValue(_fallbackMeal);
 }
 
+/// Disables animations for the current test. The onboarding hero drifts and
+/// spins continuously, so without reduced motion `pumpAndSettle` would never
+/// see an idle frame tree. Only widgets that honour reduced motion change.
+void useReducedMotion(WidgetTester tester) {
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+}
+
 /// Resizes the test window in logical pixels (the shell's rail breakpoint and
 /// every responsive layout is driven by `MediaQuery.sizeOf`).
 void setSurface(WidgetTester tester, Size size) {

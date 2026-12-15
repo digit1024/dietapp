@@ -140,7 +140,7 @@ The legacy Node/React stack and its deployment scripts were removed in B7;
 
 - Docker + Docker Compose (bundled PostgreSQL 17 and server), or a reachable
   PostgreSQL 17 for host-side development
-- Flutter 3.47.8 / Dart 3.13.7 (`stable`) only if you are building the client
+- Flutter 3.50.3 / Dart 3.14.3 (`stable`) only if you are building the client
 
 ### Run the stack (bundled Postgres)
 

@@ -21,7 +21,7 @@ exist.
 | Layer | Tech | Location | Tooling |
 |-------|------|----------|---------|
 | API | Python 3.12, FastAPI, psycopg 3 (async), Alembic, PostgreSQL 17 | `server/` | `ruff`, `pytest` (against a real Postgres) |
-| Client | Flutter 3.47.8 / Dart 3.13.7, Riverpod 3, Dio | `app/` | `dart format`, `flutter analyze`, `flutter test` |
+| Client | Flutter 3.50.3 / Dart 3.14.3, Riverpod 3, Dio | `app/` | `dart format`, `flutter analyze`, `flutter test` |
 
 Layering is strict and enforced by convention (see STACK §2 and §3). Do not
 reach across layers.

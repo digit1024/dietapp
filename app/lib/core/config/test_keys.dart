@@ -34,6 +34,9 @@ abstract final class TestKeys {
   // Onboarding wizard
   static const onboardingScreen = Key('onboarding_screen');
   static const onboardingProgress = Key('onboarding_progress');
+  static const onboardingProgressBar = Key('onboarding_progress_bar');
+  static const onboardingHero = Key('onboarding_hero');
+  static const onboardingConfetti = Key('onboarding_confetti');
   static const onboardingNext = Key('onboarding_next');
   static const onboardingBack = Key('onboarding_back');
   static const onboardingError = Key('onboarding_error');
@@ -58,9 +61,17 @@ abstract final class TestKeys {
   static const onboardingHeightInches = Key('onboarding_height_inches');
   static const onboardingWeight = Key('onboarding_weight');
   static const onboardingWeightSlider = Key('onboarding_weight_slider');
+  static const onboardingWeightDecrease = Key('onboarding_weight_decrease');
+  static const onboardingWeightIncrease = Key('onboarding_weight_increase');
   static const onboardingGoalWeight = Key('onboarding_goal_weight');
   static const onboardingGoalWeightSlider = Key(
     'onboarding_goal_weight_slider',
+  );
+  static const onboardingGoalWeightDecrease = Key(
+    'onboarding_goal_weight_decrease',
+  );
+  static const onboardingGoalWeightIncrease = Key(
+    'onboarding_goal_weight_increase',
   );
   static const onboardingHealthyRange = Key('onboarding_healthy_range');
   static const onboardingPace025 = Key('onboarding_pace_025');

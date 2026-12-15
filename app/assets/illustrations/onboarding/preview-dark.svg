@@ -1,0 +1,230 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 850" width="1100" height="850">
+  <rect width="1100" height="850" fill="#101A14"/>
+  <text x="34" y="32" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="600" fill="#E6F0E8">Onboarding illustrations — dark</text>
+  <rect x="34" y="46" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="34" y="46" viewBox="0 0 240 240" width="240" height="240">
+    <circle cx="120" cy="120" r="92" fill="#24382B" fill-opacity="0.6"/>
+    <circle cx="120" cy="120" r="84" fill="none" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 16"/>
+    <circle cx="120" cy="120" r="68" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="120" cy="120" r="54" fill="none" stroke="#9BB0A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M86 112 C111.6 118.4 124.4 105.6 118 80 C92.4 73.6 79.6 86.4 86 112 Z" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M91 107 C99 101 107 93 113 86" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="150" cy="122" r="16" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M150 106 L150 99" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M150 101 C154 94 161 94 164 98 C160 103 154 103 150 101 Z" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="144" cy="116" r="3" fill="#E6F0E8"/>
+    <ellipse cx="99" cy="150" rx="9" ry="6" transform="rotate(-30 99 150)" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="113" cy="157" rx="9" ry="6" transform="rotate(5 113 157)" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="127" cy="150" rx="9" ry="6" transform="rotate(30 127 150)" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M44 53 Q44 60 51 60 Q44 60 44 67 Q44 60 37 60 Q44 60 44 53 Z" fill="#F2C45A"/>
+    <path d="M200 56 Q200 62 206 62 Q200 62 200 68 Q200 62 194 62 Q200 62 200 56 Z" fill="#F09A85"/>
+    <path d="M184 180 Q184 186 190 186 Q184 186 184 192 Q184 186 178 186 Q184 186 184 180 Z" fill="#8FC9A2"/>
+    <circle cx="206" cy="128" r="4" fill="#F09A85"/>
+    <circle cx="40" cy="142" r="4" fill="#F2C45A"/>
+    <circle cx="62" cy="198" r="4" fill="#8FC9A2"/>
+  </svg>
+  <text x="34" y="305" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Welcome — plate</text>
+  <rect x="298" y="46" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="298" y="46" viewBox="0 0 240 240" width="240" height="240">
+    <path d="M218.2 124 C218.6 142.8 199.4 167.9 183 181.6 C166.7 195.2 142.1 204.8 120 205.8 C97.9 206.8 65.1 200.9 50.7 187.3 C36.3 173.7 33.1 144.6 33.7 124 C34.2 103.4 39.5 78.2 53.9 63.6 C68.3 49.1 98.9 35.8 120 36.6 C141.1 37.5 164.2 54.2 180.5 68.7 C196.9 83.3 217.8 105.2 218.2 124 Z" fill="#1E2C3A" fill-opacity="0.6"/>
+    <path d="M46 124 C 88 124 120 112 178 56" fill="none" stroke="#F09A85" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M46 124 C 90 118 130 130 190 124" fill="none" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M46 124 C 88 124 120 136 170 188" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="178" cy="56" r="7.5" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="190" cy="124" r="7.5" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="170" cy="188" r="7.5" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="46" cy="124" r="7" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M130 88 L130 44" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M130 44 L156 53 L130 62 Z" fill="#8DB4EA" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M206 170 Q206 176 212 176 Q206 176 206 182 Q206 176 200 176 Q206 176 206 170 Z" fill="#8FC9A2"/>
+    <circle cx="210" cy="92" r="4" fill="#B98CD9"/>
+    <circle cx="44" cy="70" r="4" fill="#F09A85"/>
+  </svg>
+  <text x="298" y="305" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Goal — paths</text>
+  <rect x="562" y="46" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="562" y="46" viewBox="0 0 240 240" width="240" height="240">
+    <ellipse cx="120" cy="122" rx="90" ry="86" fill="#2E2438" fill-opacity="0.6"/>
+    <circle cx="78" cy="82" r="19" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M44 170 L44 150 C44 128 58 114 78 114 C98 114 112 128 112 150 L112 170 C112 174.4 108.4 178 104 178 L52 178 C47.6 178 44 174.4 44 170 Z" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="162" cy="82" r="19" fill="#8DB4EA" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M128 170 L128 150 C128 128 142 114 162 114 C182 114 196 128 196 150 L196 170 C196 174.4 192.4 178 188 178 L136 178 C131.6 178 128 174.4 128 170 Z" fill="#8DB4EA" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M120 194 Q120 200 126 200 Q120 200 120 206 Q120 200 114 200 Q120 200 120 194 Z" fill="#B98CD9"/>
+    <circle cx="40" cy="56" r="4" fill="#8FC9A2"/>
+    <circle cx="200" cy="56" r="4" fill="#8DB4EA"/>
+  </svg>
+  <text x="562" y="305" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Sex — pair</text>
+  <rect x="826" y="46" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="826" y="46" viewBox="0 0 240 240" width="240" height="240">
+    <circle cx="120" cy="120" r="92" fill="#3A2F22" fill-opacity="0.6"/>
+    <ellipse cx="120" cy="194" rx="72" ry="10" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="8" x="56" y="124" width="128" height="62" fill="#3D2824" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M56 132 L56 126 C56 120 60 118 66 118 L174 118 C180 118 184 120 184 126 L184 132 C184 150 164 150 164 132 L76 132 C76 150 56 150 56 132 Z" fill="#E6F0E8" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="8" x="76" y="86" width="88" height="40" fill="#3A2F22" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M72 92 L72 88 C72 82 76 80 82 80 L158 80 C164 80 168 82 168 88 L168 92 L169 92 C169 114 157 114 157 92 L155 92 C155 122 143 122 143 92 L141 92 C141 110 129 110 129 92 L127 92 C127 120 115 120 115 92 L113 92 C113 112 101 112 101 92 L99 92 C99 122 87 122 87 92 L85 92 C85 116 73 116 73 92 Z" fill="#E6F0E8" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="3" x="93" y="52" width="10" height="30" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M98 24 C93 31 90 35 90 38.5 C90 42.6 93.6 46 98 46 C102.4 46 106 42.6 106 38.5 C106 35 103 31 98 24 Z" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M98 32 C96.5 35 94 36.5 94 39 C94 41.2 95.8 43 98 43 C100.2 43 102 41.2 102 39 C102 36.5 99.5 35 98 32 Z" fill="#F2C45A"/>
+    <rect rx="3" x="115" y="52" width="10" height="30" fill="#8DB4EA" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M120 24 C115 31 112 35 112 38.5 C112 42.6 115.6 46 120 46 C124.4 46 128 42.6 128 38.5 C128 35 125 31 120 24 Z" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M120 32 C118.5 35 116 36.5 116 39 C116 41.2 117.8 43 120 43 C122.2 43 124 41.2 124 39 C124 36.5 121.5 35 120 32 Z" fill="#F2C45A"/>
+    <rect rx="3" x="137" y="52" width="10" height="30" fill="#B98CD9" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M142 24 C137 31 134 35 134 38.5 C134 42.6 137.6 46 142 46 C146.4 46 150 42.6 150 38.5 C150 35 147 31 142 24 Z" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M142 32 C140.5 35 138 36.5 138 39 C138 41.2 139.8 43 142 43 C144.2 43 146 41.2 146 39 C146 36.5 143.5 35 142 32 Z" fill="#F2C45A"/>
+    <rect rx="2" x="44" y="66" width="7" height="12" transform="rotate(-25 47.5 72)" fill="#8DB4EA"/>
+    <rect rx="2" x="190" y="74" width="7" height="12" transform="rotate(20 193.5 80)" fill="#B98CD9"/>
+    <rect rx="2" x="52" y="98" width="7" height="12" transform="rotate(30 55.5 104)" fill="#8FC9A2"/>
+    <circle cx="204" cy="58" r="4" fill="#F2C45A"/>
+    <circle cx="38" cy="128" r="4" fill="#F09A85"/>
+    <path d="M52 38 Q52 44 58 44 Q52 44 52 50 Q52 44 46 44 Q52 44 52 38 Z" fill="#F2C45A"/>
+  </svg>
+  <text x="826" y="305" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Age — birthday cake</text>
+  <rect x="34" y="312" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="34" y="312" viewBox="0 0 240 240" width="240" height="240">
+    <circle cx="120" cy="120" r="96" fill="#1E2C3A" fill-opacity="0.6"/>
+    <circle cx="120" cy="120" r="94" fill="none" stroke="#8DB4EA" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.5"/>
+    <circle cx="120" cy="120" r="82" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
+    <path d="M120 46 C138 54 156 58 172 60 L172 106 C172 150 150 178 120 194 C90 178 68 150 68 106 L68 60 C84 58 102 54 120 46 Z" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M120 142 C102 128 88 116 88 102 C88 92 95 85 104 85 C111 85 117 89 120 95 C123 89 129 85 136 85 C145 85 152 92 152 102 C152 116 138 128 120 142 Z" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="168" cy="168" r="17" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M159 168 L166 175 L178 161" fill="none" stroke="#16241B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="44" cy="46" r="4" fill="#F09A85"/>
+    <circle cx="196" cy="46" r="4" fill="#F2C45A"/>
+    <path d="M196 188 Q196 194 202 194 Q196 194 196 200 Q196 194 190 194 Q196 194 196 188 Z" fill="#F2C45A"/>
+    <circle cx="44" cy="194" r="4" fill="#8FC9A2"/>
+  </svg>
+  <text x="34" y="571" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Safety — shield</text>
+  <rect x="298" y="312" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="298" y="312" viewBox="0 0 240 240" width="240" height="240">
+    <rect rx="52" x="28" y="28" width="184" height="184" fill="#1E2C3A" fill-opacity="0.6"/>
+    <path d="M44 203 L198 203" fill="none" stroke="#9BB0A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="7" x="58" y="40" width="28" height="160" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="64" y1="54" x2="78" y2="54" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="73" y1="71" x2="80" y2="71" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="64" y1="88" x2="78" y2="88" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="73" y1="105" x2="80" y2="105" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="64" y1="122" x2="78" y2="122" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="73" y1="139" x2="80" y2="139" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="64" y1="156" x2="78" y2="156" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="73" y1="173" x2="80" y2="173" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="64" y1="190" x2="78" y2="190" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="6" x="120" y="148" width="12" height="52" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="6" x="136" y="148" width="12" height="52" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="14" x="116" y="98" width="36" height="50" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="134" cy="76" r="16" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M91 60 L113 60" fill="none" stroke="#8DB4EA" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5"/>
+    <path d="M184 152 L184 72 M172 84 L184 70 L196 84" fill="none" stroke="#8DB4EA" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M206 48 Q206 54 212 54 Q206 54 206 60 Q206 54 200 54 Q206 54 206 48 Z" fill="#8FC9A2"/>
+    <circle cx="42" cy="56" r="4" fill="#8DB4EA"/>
+    <circle cx="206" cy="190" r="4" fill="#8FC9A2"/>
+  </svg>
+  <text x="298" y="571" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Height — ruler</text>
+  <rect x="562" y="312" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="562" y="312" viewBox="0 0 240 240" width="240" height="240">
+    <ellipse cx="120" cy="122" rx="92" ry="84" fill="#24382B" fill-opacity="0.6"/>
+    <rect rx="28" x="50" y="62" width="140" height="124" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="20" x="60" y="72" width="120" height="104" fill="#24382B"/>
+    <path d="M90 118 A30 30 0 0 1 150 118" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="98" y1="118" x2="106" y2="118" fill="none" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="120" y1="96" x2="120" y2="104" fill="none" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="142" y1="118" x2="134" y2="118" fill="none" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="120" y1="118" x2="136" y2="102" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="120" cy="118" r="6" fill="#E6F0E8"/>
+    <ellipse cx="96" cy="156" rx="10" ry="16" transform="rotate(-8 96 156)" fill="#3A2F22" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="144" cy="156" rx="10" ry="16" transform="rotate(8 144 156)" fill="#3A2F22" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M38 66 Q38 72 44 72 Q38 72 38 78 Q38 72 32 72 Q38 72 38 66 Z" fill="#8FC9A2"/>
+    <circle cx="204" cy="70" r="4" fill="#F2C45A"/>
+    <circle cx="200" cy="188" r="4" fill="#8FC9A2"/>
+  </svg>
+  <text x="562" y="571" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Weight — scale</text>
+  <rect x="826" y="312" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="826" y="312" viewBox="0 0 240 240" width="240" height="240">
+    <path d="M213.9 147.5 C205.9 165.1 178.2 178.7 157.6 186.4 C136.9 194 109.5 200.3 90 193.5 C70.4 186.6 47.1 164 40.2 145.3 C33.3 126.5 40.3 100.4 48.6 80.7 C57 61.1 71.5 35.3 90.1 27.5 C108.8 19.7 141.3 24.9 160.6 33.8 C179.9 42.8 197 62.1 205.9 81 C214.8 100 222 130 213.9 147.5 Z" fill="#3D2824" fill-opacity="0.6"/>
+    <circle cx="136" cy="100" r="60" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="136" cy="100" r="44" fill="#8FC9A2"/>
+    <circle cx="136" cy="100" r="28" fill="#16241B"/>
+    <circle cx="136" cy="100" r="16" fill="#F09A85"/>
+    <path d="M46 192 C50 154 84.6 116.5 122.7 104.3" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M136 100 L124.8 111 L120.6 97.6 Z" fill="#E6F0E8"/>
+    <polygon points="48.5,192.2 50.1,176.3 59,177.2 57,197.1" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="43.5,191.8 45.1,175.8 36.2,174.9 34.2,194.8" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M200 48 Q200 54 206 54 Q200 54 200 60 Q200 54 194 54 Q200 54 200 48 Z" fill="#8FC9A2"/>
+    <circle cx="70" cy="52" r="4" fill="#F09A85"/>
+    <path d="M206 147 Q206 152 211 152 Q206 152 206 157 Q206 152 201 152 Q206 152 206 147 Z" fill="#F09A85"/>
+  </svg>
+  <text x="826" y="571" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Goal weight — target</text>
+  <rect x="34" y="578" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="34" y="578" viewBox="0 0 240 240" width="240" height="240">
+    <ellipse cx="120" cy="130" rx="92" ry="80" fill="#3A2F22" fill-opacity="0.6"/>
+    <rect rx="8" x="54" y="150" width="132" height="16" fill="#24382B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M52 152 A68 68 0 0 1 188 152 Z" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M64 152 A56 56 0 0 1 87.9 106.1" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M96.3 101.2 A56 56 0 0 1 143.7 101.2" fill="none" stroke="#F2C45A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M152.1 106.1 A56 56 0 0 1 176 152" fill="none" stroke="#F09A85" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="95" y1="108.7" x2="101" y2="114.7" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="145" y1="108.7" x2="139" y2="114.7" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="120" y1="152" x2="120" y2="104" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="120" cy="152" r="7" fill="#E6F0E8"/>
+    <path d="M120 47 Q120 54 127 54 Q120 54 120 61 Q120 54 113 54 Q120 54 120 47 Z" fill="#F2C45A"/>
+    <circle cx="54" cy="68" r="4" fill="#8FC9A2"/>
+    <circle cx="186" cy="68" r="4" fill="#F09A85"/>
+  </svg>
+  <text x="34" y="837" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Pace — gauge</text>
+  <rect x="298" y="578" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="298" y="578" viewBox="0 0 240 240" width="240" height="240">
+    <ellipse cx="124" cy="124" rx="92" ry="82" fill="#3D2824" fill-opacity="0.6"/>
+    <rect rx="10" x="38" y="156" width="174" height="20" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M52 158 L52 124 C52 116 57 112 64 112 C72 112 76 114 82 112 C88 102 96 98 104 100 C114 102 118 118 132 124 C152 132 176 138 196 148 C202 151 204 154 204 158 Z" fill="#24382B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M70 156 L98 120 L112 120 L86 156 Z" fill="#F09A85"/>
+    <line x1="116" y1="118" x2="124" y2="126" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="130" y1="123" x2="138" y2="131" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="144" y1="128" x2="152" y2="136" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="30" y1="118" x2="44" y2="118" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="26" y1="132" x2="40" y2="132" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="30" y1="146" x2="44" y2="146" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M126 84 L144 84 L152 68 L162 98 L170 84 L190 84" fill="none" stroke="#F09A85" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M206 54 Q206 60 212 60 Q206 60 206 66 Q206 60 200 60 Q206 60 206 54 Z" fill="#8FC9A2"/>
+    <circle cx="206" cy="112" r="4" fill="#F09A85"/>
+    <circle cx="48" cy="70" r="4" fill="#8FC9A2"/>
+  </svg>
+  <text x="298" y="837" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Activity — shoe</text>
+  <rect x="562" y="578" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="562" y="578" viewBox="0 0 240 240" width="240" height="240">
+    <ellipse cx="120" cy="122" rx="94" ry="80" fill="#24382B" fill-opacity="0.6"/>
+    <circle cx="104" cy="122" r="62" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M104 68 A54 54 0 0 0 104 176 Z" fill="#24382B"/>
+    <path d="M104 122 L104 68 A54 54 0 0 1 154.7 140.5 Z" fill="#3D2824"/>
+    <path d="M104 122 L154.7 140.5 A54 54 0 0 1 104 176 Z" fill="#3A2F22"/>
+    <circle cx="104" cy="122" r="54" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="104" y1="68" x2="104" y2="122" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="104" y1="122" x2="154.7" y2="140.5" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M62 142 C93.8 147.4 108.2 130.6 98 100 C66.2 94.6 51.8 111.4 62 142 Z" fill="#8FC9A2" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M68 136 C78 128 88 118 94 106" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M108 92 C115.8 107.6 126.2 107.6 134 92 C126.2 76.4 115.8 76.4 108 92 Z" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M134 92 L142 86 L142 98 Z" fill="#F09A85" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="115" cy="90" r="2" fill="#E6F0E8"/>
+    <path d="M118 166 L128 136" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="125" cy="161.7" rx="5.5" ry="3.5" transform="rotate(-36.6 125 161.7)" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="117.5" cy="150.8" rx="5.5" ry="3.5" transform="rotate(-106.6 117.5 150.8)" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="130" cy="146.7" rx="5.5" ry="3.5" transform="rotate(-36.6 130 146.7)" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="122" cy="137.3" rx="5.5" ry="3.5" transform="rotate(-106.6 122 137.3)" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M183 56 L183 76 M196 56 L196 76 M209 56 L209 76 M183 76 C183 90 190 98 196 104 C202 98 209 90 209 76 M196 104 L196 186" fill="none" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M196 34 Q196 40 202 40 Q196 40 196 46 Q196 40 190 40 Q196 40 196 34 Z" fill="#F2C45A"/>
+    <circle cx="36" cy="66" r="4" fill="#F09A85"/>
+    <circle cx="48" cy="190" r="4" fill="#F2C45A"/>
+  </svg>
+  <text x="562" y="837" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Diet — plate</text>
+  <rect x="826" y="578" width="240" height="240" rx="16" fill="#16241B" stroke="#223228" stroke-width="1"/>
+  <svg x="826" y="578" viewBox="0 0 240 240" width="240" height="240">
+    <path d="M206.7 120 C205.9 141.1 196.8 165.4 182.4 181 C168 196.6 140.3 214 120 213.6 C99.7 213.1 75.8 193.8 60.5 178.2 C45.1 162.6 29 140.4 27.9 120 C26.9 99.6 38.8 69.3 54.2 55.7 C69.5 42 97.8 38.2 120 38 C142.2 37.8 172.8 40.6 187.3 54.2 C201.7 67.9 207.5 98.9 206.7 120 Z" fill="#24382B" fill-opacity="0.6"/>
+    <circle cx="120" cy="122" r="58" fill="#16241B" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="120" cy="122" r="46" fill="none" stroke="#8FC9A2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M120 98 L126.2 113.5 L142.8 114.6 L130 125.2 L134.1 141.4 L120 132.5 L105.9 141.4 L110 125.2 L97.2 114.6 L113.8 113.5 Z" fill="#F2C45A" stroke="#E6F0E8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect rx="2" x="52.5" y="58" width="7" height="12" transform="rotate(-30 56 64)" fill="#F09A85"/>
+    <rect rx="2" x="180.5" y="58" width="7" height="12" transform="rotate(30 184 64)" fill="#8DB4EA"/>
+    <rect rx="2" x="38.5" y="126" width="7" height="12" transform="rotate(15 42 132)" fill="#B98CD9"/>
+    <rect rx="2" x="194.5" y="126" width="7" height="12" transform="rotate(-15 198 132)" fill="#F09A85"/>
+    <path d="M120 29 Q120 36 127 36 Q120 36 120 43 Q120 36 113 36 Q120 36 120 29 Z" fill="#F2C45A"/>
+    <path d="M206 190 Q206 196 212 196 Q206 196 206 202 Q206 196 200 196 Q206 196 206 190 Z" fill="#F09A85"/>
+  </svg>
+  <text x="826" y="837" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" fill="#9BB0A2">Reveal — celebration</text>
+</svg>
