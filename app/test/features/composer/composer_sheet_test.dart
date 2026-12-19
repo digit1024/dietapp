@@ -299,6 +299,32 @@ void main() {
       );
     });
 
+    testWidgets('P7c: the line VISIBLE ✕ removes it with undo (no hidden '
+        'swipe required)', (tester) async {
+      await openSheet(tester);
+      final cache = ProviderScope.containerOf(
+        tester.element(find.byKey(const Key('open_composer'))),
+      );
+      cache
+          .read(composerRecentsCacheProvider.notifier)
+          .remember(_pageWithHistory(), 'admin');
+      await tester.pumpAndSettle();
+      await tapFinder(tester, find.byKey(TestKeys.composerRecentRow(0)));
+      expect(find.text('1 item ·'), findsOneWidget);
+
+      await tapFinder(tester, find.byKey(TestKeys.composerLineRemove('l1')));
+      await tester.pump();
+      expect(find.textContaining('Removed Oats'), findsOneWidget);
+      expect(
+        find.text('Add items — search, scan, or start with your recent.'),
+        findsOneWidget,
+      );
+
+      await tapFinder(tester, find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 item ·'), findsOneWidget);
+    });
+
     testWidgets('the accordion: opening one food closes the other', (
       tester,
     ) async {

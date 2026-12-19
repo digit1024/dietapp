@@ -57,7 +57,9 @@ void main() {
     await launch(tester);
     await openDay(tester, DateTime.now().subtract(const Duration(days: 1)));
     await settle(tester);
-    expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
+    // P7c: an empty day is the checklist — slots visible, no meal rows.
+    expect(find.byKey(TestKeys.slotHeader('dinner')), findsOneWidget);
+    expect(find.textContaining(ApiTestHelper.mealPrefix), findsNothing);
   });
 
   testWidgets('shows the day with its meals', (tester) async {
@@ -71,7 +73,6 @@ void main() {
     final tile = find.text('${ApiTestHelper.mealPrefix}TodayMeal');
     await reveal(tester, tile);
     expect(tile, findsOneWidget);
-    expect(find.byKey(TestKeys.todayEmpty), findsNothing);
   });
 
   testWidgets('moves between days', (tester) async {
@@ -87,7 +88,7 @@ void main() {
 
     await openDay(tester, DateTime.now().subtract(const Duration(days: 1)));
     await settle(tester);
-    expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
+    expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsNothing);
 
     await openDay(tester, DateTime.now());
     await settle(tester);

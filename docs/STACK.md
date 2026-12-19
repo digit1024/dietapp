@@ -280,6 +280,17 @@ GET    /api/v1/meals/summary/{date} · /summary/weekly   SAME shape as v1
   the 2026-12-19 production-clone replay confirmed byte-identical per-day
   2-dp totals for all 29 live (user,date) days × 6 macros).
 
+- **P7c quick-log conventions (client).** The Today slot panel logs with the
+  SAME v2 POST — `{date, time, items:[one line]}`, NO `name`/`notes` (the
+  server's first-item-label default names the row). Time rule: the slot's
+  canonical `defaultTimeForType` unless the slot IS the live band, then the
+  real clock (logging breakfast at 11:00 must still land under Breakfast).
+  Undo of a quick-log or a meal-✕ delete RE-POSTS the captured body
+  (`bodyFromMeal` round-trips catalog + free-text lines verbatim, arbitrary
+  units included — the per-100-of-unit contract makes the sztuka legacy rows
+  byte-safe). Removing ONE line = PATCH with the remainder; the last line is
+  a DELETE (zero items is a 422 by contract, so the client never sends it).
+
 **Compat matrix (v2 wire vs the installed APK).** Removal of the v1 surface
 happens in a FOLLOW-UP migration + route cut after P6c ships and one release
 has passed; until then:

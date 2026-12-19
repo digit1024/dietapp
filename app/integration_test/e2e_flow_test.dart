@@ -48,8 +48,8 @@ void main() {
     await openDay(tester, DateTime.now().subtract(const Duration(days: 1)));
     await settle(tester, maxSeconds: 15);
 
-    expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
     expect(find.textContaining(ApiTestHelper.mealPrefix), findsNothing);
+    expect(find.byKey(TestKeys.slotHeader('lunch')), findsOneWidget);
   });
 
   testWidgets('shows the day with its meals', (tester) async {
@@ -65,7 +65,6 @@ void main() {
 
     await reveal(tester, find.text('${ApiTestHelper.mealPrefix}TodayMeal'));
     expect(find.text('${ApiTestHelper.mealPrefix}TodayMeal'), findsOneWidget);
-    expect(find.byKey(TestKeys.todayEmpty), findsNothing);
   });
 
   testWidgets('moves between days', (tester) async {
@@ -83,7 +82,6 @@ void main() {
     await openDay(tester, DateTime.now().subtract(const Duration(days: 1)));
     await settle(tester, maxSeconds: 15);
     expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsNothing);
-    expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
 
     await openDay(tester, DateTime.now());
     await settle(tester, maxSeconds: 15);

@@ -7,9 +7,11 @@ import '../../config.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
+import '../../core/utils/date_format.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../domain/models/daily_summary.dart';
 import '../../domain/models/goals.dart';
+import '../../domain/models/meal.dart';
 import '../../features/onboarding/profile_provider.dart';
 import '../settings/settings_provider.dart';
 import '../../theme.dart';
@@ -201,24 +203,45 @@ class _DayView extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 8),
-          if (groups.isEmpty)
-            EmptyState(
-              key: TestKeys.todayEmpty,
-              title: 'No meals logged yet',
-              message:
-                  'Use “Log meal” to search, scan, or start with your recent.',
-            )
-          else
-            for (final entry in groups.entries)
-              MealGroupCard(
-                type: entry.key,
-                meals: entry.value,
-                date: summary.date,
-              ),
+          // P7c: the day is a CHECKLIST — all four primary slots always
+          // render ('other' only once used), each carrying its inline
+          // quick-log panel. The old "No meals logged yet" void is gone:
+          // an empty day is four open tasks, not a dead screen.
+          for (final type in _slotTypes(groups))
+            SlotCard(
+              key: ValueKey('slot-$type'),
+              type: type,
+              meals: groups[type] ?? const [],
+              date: summary.date,
+              fitsHint: _fitsHint(type, groups),
+            ),
           const SizedBox(height: 72),
         ],
       ),
     );
+  }
+
+  static const _primarySlots = ['breakfast', 'lunch', 'snack', 'dinner'];
+
+  List<String> _slotTypes(Map<String, List<Meal>> groups) => [
+    ..._primarySlots,
+    if (groups.containsKey('other')) 'other',
+  ];
+
+  /// R3: "≈ N kcal fits" — today's remaining kcal split over its still-open
+  // slots, rounded to a calm 10. Never on past/future days, never on a slot
+  /// that already has a meal, never past goal.
+  String? _fitsHint(String type, Map<String, List<Meal>> groups) {
+    if (!_primarySlots.contains(type)) return null;
+    if ((groups[type] ?? const []).isNotEmpty) return null;
+    if (summary.date != formatDate(DateTime.now())) return null;
+    final remaining = goals.calorieGoal - summary.totalCalories;
+    if (remaining <= 0) return null;
+    final open = _primarySlots.where((t) => (groups[t] ?? const []).isEmpty);
+    if (open.isEmpty) return null;
+    final per = (remaining / open.length).round();
+    final nice = (per / 10).round() * 10;
+    return '≈ $nice kcal fits';
   }
 }
 

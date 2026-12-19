@@ -1,6 +1,7 @@
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/daily_summary.dart';
+import 'package:dietapp/domain/models/food_history.dart';
 import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/weekly_summary.dart';
@@ -68,18 +69,25 @@ DailySummary threeMeals() => DailySummary.fromJson({
 
 void main() {
   late MockMealRepository meals;
+  late MockFoodRepository foods;
   final selected = DateTime(2026, 12, 9);
 
   setUp(() {
     meals = MockMealRepository();
     when(() => meals.getDailySummary(any()))
         .thenAnswer((_) async => threeMeals());
+    foods = MockFoodRepository();
+    when(() => foods.fetchHistory())
+        .thenAnswer((_) async => FoodHistory.fromJson({}));
+    when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
+        .thenAnswer((_) async => FoodSearchPage.fromJson({}));
   });
 
   Future<void> pumpToday(WidgetTester tester, {Goals? goals}) => pumpScreen(
     tester,
     const TodayScreen(),
     meals: meals,
+    foods: foods,
     goals: goals,
     selectedDate: selected,
   );
@@ -109,40 +117,51 @@ void main() {
     expect(find.text('of 3100 goal'), findsOneWidget);
   });
 
-  testWidgets('groups meals by the server-provided type, in order', (
-    tester,
-  ) async {
+  testWidgets('P7c: the day is a checklist — every slot renders, logged '
+      'ones carry their total, in band order', (tester) async {
     await pumpToday(tester);
 
-    final headers = find.byType(ExpansionTile).evaluate().map((element) {
-      final tile = element.widget as ExpansionTile;
-      return (tile.title as Text).data;
-    }).toList();
-    expect(headers, [
-      'Breakfast · 300 kcal',
-      'Lunch · 550 kcal',
-      'Dinner · 700 kcal',
-    ]);
+    expect(find.text('Breakfast · 300 kcal'), findsOneWidget);
+    expect(find.text('Lunch · 550 kcal'), findsOneWidget);
+    expect(find.text('Dinner · 700 kcal'), findsOneWidget);
+    // the empty slot is still there — an open task, not a missing row
+    expect(find.byKey(TestKeys.slotHeader('snack')), findsOneWidget);
+    expect(find.text('Snack'), findsOneWidget);
+    // 'other' only appears once used
+    expect(find.byKey(TestKeys.slotHeader('other')), findsNothing);
+
+    // slot order: breakfast < lunch < snack < dinner
+    final positions = [
+      'breakfast',
+      'lunch',
+      'snack',
+      'dinner',
+    ].map((t) => tester.getTopLeft(find.byKey(TestKeys.slotCard(t))).dy);
+    expect(positions, orderedEquals(positions.toList()..sort()));
 
     expect(find.text('Oats'), findsOneWidget);
     expect(find.text('Chicken wrap'), findsOneWidget);
     expect(find.text('Steak'), findsOneWidget);
     expect(find.byKey(TestKeys.mealTile(2)), findsOneWidget);
     expect(find.textContaining('12:30'), findsOneWidget);
-    expect(find.byKey(TestKeys.todayEmpty), findsNothing);
   });
 
-  testWidgets('shows the empty state when nothing is logged', (tester) async {
+  testWidgets('P7c: an empty day shows the four slots, no meals, no void', (
+    tester,
+  ) async {
     when(() => meals.getDailySummary(any())).thenAnswer(
       (_) async =>
           DailySummary.fromJson({'date': '2026-12-09', 'meal_count': 0}),
     );
     await pumpToday(tester);
 
-    expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
-    expect(find.text('No meals logged yet'), findsOneWidget);
+    for (final slot in ['breakfast', 'lunch', 'snack', 'dinner']) {
+      expect(find.byKey(TestKeys.slotHeader(slot)), findsOneWidget);
+    }
+    expect(find.byKey(TestKeys.slotHeader('other')), findsNothing);
     expect(find.text('0 meals logged'), findsOneWidget);
-    expect(find.byType(ExpansionTile), findsNothing);
+    // the fits hint is TODAY-only (2026-12-09 is not the wall clock's day)
+    expect(find.textContaining('kcal fits'), findsNothing);
   });
 
   testWidgets('the week strip selects a day and refetches that date', (
@@ -404,19 +423,28 @@ void main() {
       verify(() => meals.deleteMeal(10)).called(1);
     });
 
-    testWidgets('every group header carries the slot "+" composer', (
-      tester,
-    ) async {
+    testWidgets('every slot "+" opens its inline quick panel; "more options" '
+        'hands over to the full sheet', (tester) async {
       await pumpToday(tester);
-      for (final type in ['breakfast', 'lunch', 'dinner']) {
+      for (final type in ['breakfast', 'lunch', 'snack', 'dinner']) {
         expect(find.byKey(TestKeys.groupAddSlot(type)), findsOneWidget);
       }
       await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.quickPanel('lunch')), findsOneWidget);
+
+      // ONE panel at a time — opening dinner closes lunch
+      await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('dinner')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.quickPanel('lunch')), findsNothing);
+      expect(find.byKey(TestKeys.quickPanel('dinner')), findsOneWidget);
+
+      // the full editor stays reachable (name, notes, composite, manual)
+      await tapFinder(tester, find.byKey(TestKeys.quickMore));
+      await tester.pumpAndSettle();
       expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
-      // the slot primes the type band's default time
-      expect(find.text('12:30'), findsWidgets);
-      // sheet title + the FAB label both read "Log meal"
-      expect(find.text('Log meal'), findsWidgets);
+      // the sheet is primed for the slot band's default time
+      expect(find.text('19:00'), findsWidgets);
     });
   });
 }

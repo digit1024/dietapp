@@ -135,7 +135,6 @@ abstract final class TestKeys {
   static const todayScreen = Key('today_screen');
   static const todayPersonalizeCard = Key('today_personalize_card');
   static const todayPersonalizeDismiss = Key('today_personalize_dismiss');
-  static const todayEmpty = Key('today_empty');
   static const todayMealCount = Key('today_meal_count');
   static const todayCalorieRing = Key('today_calorie_ring');
 
@@ -245,6 +244,23 @@ abstract final class TestKeys {
   static Key mealEdit(int id) => Key('meal_edit_$id');
   static Key mealItemsPanel(int id) => Key('meal_items_$id');
   static Key groupAddSlot(String type) => Key('group_add_$type');
+
+  // P7c: slot cards (always-visible day checklist), the inline quick-log
+  // panel, and the VISIBLE delete affordances.
+  static Key slotCard(String type) => Key('slot_card_$type');
+  static Key slotHeader(String type) => Key('slot_header_$type');
+  static Key quickPanel(String type) => Key('quick_panel_$type');
+  static const quickScan = Key('quick_scan');
+  static const quickSearchField = Key('quick_search_field');
+  static const quickMore = Key('quick_more');
+  static const quickError = Key('quick_error');
+  static Key quickRecentChip(int index) => Key('quick_recent_$index');
+  static Key quickResult(int index) => Key('quick_result_$index');
+  static Key mealRow(int id) => Key('meal_row_$id');
+  static Key mealRemove(int id) => Key('meal_remove_$id');
+  static Key itemRemove(int mealId, int itemId) =>
+      Key('item_remove_${mealId}_$itemId');
+  static Key composerLineRemove(String key) => Key('composer_line_remove_$key');
 
   // Log meal (composer host; P7a: the tab has no AppBar — the composer's own
   // header carries the title and the pick-mode scan, key composerScan).

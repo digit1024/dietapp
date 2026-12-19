@@ -442,6 +442,16 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
   Widget _lineRow(ComposerLine line, ComposerState s, ColorScheme scheme) {
     final editing = s.expanded == 'line:${line.key}';
     final gramsText = ComposerController.trimGrams(line.grams);
+    void remove() {
+      final removed = _controller.removeLine(line.key);
+      showActionSnackBar(
+        context,
+        'Removed ${removed.label}',
+        undoLabel: 'Undo',
+        onUndo: _controller.undoRemove,
+      );
+    }
+
     return Dismissible(
       key: ValueKey('dismiss-${line.key}'),
       direction: DismissDirection.endToStart,
@@ -451,15 +461,7 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
         padding: const EdgeInsets.only(right: 20),
         child: Icon(Icons.delete_outline, color: scheme.onError),
       ),
-      onDismissed: (_) {
-        final removed = _controller.removeLine(line.key);
-        showActionSnackBar(
-          context,
-          'Removed ${removed.label}',
-          undoLabel: 'Undo',
-          onUndo: _controller.undoRemove,
-        );
-      },
+      onDismissed: (_) => remove(),
       child: Column(
         key: TestKeys.composerLine(line.key),
         children: [
@@ -480,10 +482,25 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
               '${line.manual ? ' · manual' : ''}',
               style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
             ),
-            trailing: Icon(
-              Icons.edit_outlined,
-              size: 18,
-              color: scheme.onSurfaceVariant,
+            // P7c: the ✕ makes the removal VISIBLE (the swipe stays as the
+            // fast path — same removeLine + undo, one gesture either way).
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  key: TestKeys.composerLineRemove(line.key),
+                  tooltip: 'Remove item',
+                  iconSize: 20,
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.close, color: scheme.error),
+                  onPressed: remove,
+                ),
+                Icon(
+                  Icons.edit_outlined,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
             ),
           ),
           _ExpansionReveal(
