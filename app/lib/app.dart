@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config.dart';
 import 'core/auth/auth_provider.dart';
+import 'features/composer/composer_common.dart';
 import 'features/onboarding/profile_provider.dart';
 import 'features/settings/settings_provider.dart';
 import 'router.dart';
@@ -13,6 +14,9 @@ class DietApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Composer leftovers are account-bound: on sign-out (or account switch)
+    // the recents cache clears and foreign drafts are purged (B1/F6).
+    ref.watch(composerSessionGuardProvider);
     // Nudge the router when the session changes; the redirect does the rest.
     ref.listen(
       isLoggedInProvider,

@@ -5,6 +5,7 @@ import 'app.dart';
 import 'core/auth/auth_provider.dart';
 import 'core/auth/auth_storage.dart';
 import 'data/repositories/settings_repository.dart';
+import 'features/composer/composer_draft.dart';
 import 'features/onboarding/profile_provider.dart';
 import 'features/settings/settings_provider.dart';
 
@@ -35,6 +36,9 @@ Future<void> bootstrapApp() async {
     preferences: await cache.loadPreferences(),
   );
   final profileSeed = await const OnboardingCache().load();
+  // Composer drafts age out (14 days) before the first frame — kept context
+  // must not pile up across absences (F7, mirrors the onboarding sweeps).
+  await const ComposerDraftStore().sweepExpired();
 
   runApp(
     ProviderScope(

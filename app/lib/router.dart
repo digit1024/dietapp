@@ -13,6 +13,7 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/onboarding/profile_provider.dart';
 import 'features/recipes/recipe_editor_screen.dart';
 import 'features/recipes/recipes_screen.dart';
+import 'features/recipes/template_composer_screen.dart';
 import 'features/registration/pending_approval_screen.dart';
 import 'features/registration/registration_screen.dart';
 import 'features/scan/barcode_miss_screen.dart';
@@ -213,7 +214,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/scan',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, _) => const ScanScreen(),
+        // ?pick=1 (composer-initiated scan, P6b): a hit pops the Food instead
+        // of opening the review card.
+        builder: (_, state) =>
+            ScanScreen(pick: state.uri.queryParameters['pick'] == '1'),
       ),
       GoRoute(
         path: '/scan/review',
@@ -259,17 +263,20 @@ final routerProvider = Provider<GoRouter>((ref) {
                 path: '/recipes',
                 builder: (_, _) => const RecipesScreen(),
                 routes: [
+                  // P6b: the USER editor is the composer in its date-less
+                  // template mode; the flat RecipeEditorScreen survives only
+                  // under /admin (curated global templates).
                   GoRoute(
                     path: 'new',
-                    builder: (_, _) => const RecipeEditorScreen(),
+                    builder: (_, _) => const TemplateComposerScreen(),
                   ),
                   GoRoute(
                     path: ':id',
                     builder: (_, state) {
                       final rawId = state.pathParameters['id'];
                       final id = int.tryParse(rawId ?? '');
-                      return RecipeEditorScreen(
-                        recipeId: id,
+                      return TemplateComposerScreen(
+                        templateId: id,
                         invalidId: rawId != null && id == null,
                       );
                     },

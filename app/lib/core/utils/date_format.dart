@@ -27,3 +27,24 @@ DateTime? parseDateOnly(String? value) {
 /// Strips a `HH:MM:SS` timestamp down to the `HH:MM` the API accepts.
 String toHourMinute(String time) =>
     time.length > 5 ? time.substring(0, 5) : time;
+
+/// Display-only month/day ('Dec 18') — the composer's day hint and draft
+/// banner. Kept out of the API helpers' contract above; `intl` stays unused
+/// so the wire formatters stay dependency-free.
+const _monthNames = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+String? formatMonthDay(DateTime? date) =>
+    date == null ? null : '${_monthNames[date.month - 1]} ${date.day}';

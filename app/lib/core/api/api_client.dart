@@ -82,6 +82,13 @@ class ApiClient {
         return _asMap(response.data);
       });
 
+  /// `PATCH` — the v2 merge-patch verb (meals header + items replace).
+  Future<Map<String, dynamic>> patchMap(String path, {Object? body}) =>
+      _guard(() async {
+        final response = await _dio.patch<dynamic>(path, data: body);
+        return _asMap(response.data);
+      });
+
   /// For endpoints that answer `204` with an empty body.
   Future<void> deleteForEmpty(String path) =>
       _guard(() => _dio.delete<dynamic>(path));

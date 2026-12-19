@@ -149,37 +149,106 @@ abstract final class TestKeys {
 
   // Edit meal sheet. The field keys are shared with the manual form because
   // both render the same `MealForm`, and only one of them is ever on screen.
-  static const editMealSheet = Key('edit_meal_sheet');
-  static const editMealSave = Key('edit_meal_save');
-  static const editMealError = Key('edit_meal_error');
+  // ---------------------------------------------------------------------
+  // P6b composer (modal sheet / embedded host share every key below)
+  // ---------------------------------------------------------------------
+  static const composerSheet = Key('composer_sheet');
+  static const composerClose = Key('composer_close');
+  static const composerTimeChip = Key('composer_time_chip');
+  static const composerTypeChip = Key('composer_type_chip');
+  static const composerName = Key('composer_name');
+  static const composerSearch = Key('composer_search');
+  static const composerScan = Key('composer_scan');
+  static const composerTotalsBar = Key('composer_totals_bar');
+  static const composerKcal = Key('composer_kcal');
+  static const composerCount = Key('composer_count');
+  static const composerMacros = Key('composer_macros');
+  static const composerSave = Key('composer_save');
+  static const composerError = Key('composer_error');
+  static const composerServings = Key('composer_servings');
+  static const composerDescription = Key('composer_description');
+  static const composerManualAdd = Key('composer_manual_add');
+  static const composerCustomEntry = Key('composer_custom_entry');
+  static const composerLinesEmpty = Key('composer_lines_empty');
+  static const composerDayHint = Key('composer_day_hint');
+
+  static Key composerLine(String key) => Key('composer_line_$key');
+
+  static Key composerExpansionGrams(String tag) =>
+      Key('composer_expansion_grams_$tag');
+  static Key composerExpansionAdd(String tag) =>
+      Key('composer_expansion_add_$tag');
+  static Key composerExpansionPreview(String tag) =>
+      Key('composer_expansion_preview_$tag');
+  static Key composerPortionChip(String option) =>
+      Key('composer_portion_$option');
+  static Key composerFoodResult(int index) => Key('composer_food_$index');
+  static Key composerFoodImage(int index) => Key('composer_food_image_$index');
+  static Key composerFoodImagePlaceholder(int index) =>
+      Key('composer_food_image_placeholder_$index');
+  static Key composerRecentRow(int index) => Key('composer_recent_$index');
+  static Key composerPastMealRow(int index) => Key('composer_pastmeal_$index');
+  static Key composerPastMealRelog(int index) =>
+      Key('composer_pastmeal_relog_$index');
+  static Key composerTemplateRow(int index) => Key('composer_template_$index');
+  static Key composerTemplateLog(int index) =>
+      Key('composer_template_log_$index');
+
+  // manual free-text line form
+  static const manualLineForm = Key('manual_line_form');
+  static const manualLineLabel = Key('manual_line_label');
+  static const manualLineGrams = Key('manual_line_grams');
+  static const manualLineUnit = Key('manual_line_unit');
+  static const manualLineCalories = Key('manual_line_calories');
+  static const manualLineProtein = Key('manual_line_protein');
+  static const manualLineCarbs = Key('manual_line_carbs');
+  static const manualLineFat = Key('manual_line_fat');
+  static const manualLineAdd = Key('manual_line_add');
+
+  // custom-food inline form (POST /foods)
+  static const customFoodForm = Key('custom_food_form');
+  static const customFoodName = Key('custom_food_name');
+  static const customFoodCalories = Key('custom_food_calories');
+  static const customFoodProtein = Key('custom_food_protein');
+  static const customFoodCarbs = Key('custom_food_carbs');
+  static const customFoodFat = Key('custom_food_fat');
+  static const customFoodFiber = Key('custom_food_fiber');
+  static const customFoodSugar = Key('custom_food_sugar');
+  static const customFoodBrand = Key('custom_food_brand');
+  static const customFoodPortionLabel = Key('custom_food_portion_label');
+  static const customFoodPortionGrams = Key('custom_food_portion_grams');
+  static const customFoodSubmit = Key('custom_food_submit');
+
+  // drafts
+  static const draftBanner = Key('draft_banner');
+  static const draftRestore = Key('draft_restore');
+  static const draftDiscard = Key('draft_discard');
+
+  // save-result snackbar + name sheet
+  static const loggedUndo = Key('logged_undo');
+  static const loggedSaveAsTemplate = Key('logged_save_as_template');
+  static const templateNameSheet = Key('template_name_sheet');
+  static const templateNameField = Key('template_name_field');
+  static const templateNameSubmit = Key('template_name_submit');
+  static const templateHint = Key('template_hint');
+
+  // re-log / edit affordances on Today's expanded meal card
+  static Key mealRelog(int id) => Key('meal_relog_$id');
+  static Key mealEdit(int id) => Key('meal_edit_$id');
+  static Key mealItemsPanel(int id) => Key('meal_items_$id');
+  static Key groupAddSlot(String type) => Key('group_add_$type');
 
   // Log meal (food search)
   static const logScreen = Key('log_screen');
-  static const logSearch = Key('log_search');
   static const logScanAction = Key('log_scan_action');
 
   /// Scan entry action, placed on the Today and Log app bars (never on both
   /// screens at once, so one key is fine — named for the Today placement too).
   static const todayScanAction = Key('today_scan_action');
-  static const logSaveMeal = Key('log_save_meal');
-  static const logPortion = Key('log_portion');
-  static const logQuantity = Key('log_quantity');
-  static const logPreview = Key('log_preview');
 
   /// Inline P5 gate notice: the query is below the trigram floor, so the
   /// client does NOT search (server contract, docs/STACK.md §4).
   static const searchMinLengthHint = Key('search_min_length_hint');
-
-  static Key foodResult(int index) => Key('food_result_$index');
-
-  /// Enriched empty state of the food search (P3): scan shortcut included.
-  static const searchEmpty = Key('search_empty');
-  static const searchEmptyScan = Key('search_empty_scan');
-
-  /// Result-row leading thumbnail / its placeholder (P3).
-  static Key foodResultImage(int index) => Key('food_result_image_$index');
-  static Key foodResultImagePlaceholder(int index) =>
-      Key('food_result_image_ph_$index');
 
   // Scan journey (P3). The camera host itself (mobile_scanner) is exercised
   // by the `e2e` suites on a device; these keys cover the state machine UI
@@ -219,7 +288,7 @@ abstract final class TestKeys {
   static const missNote = Key('miss_note');
   static const missSubmit = Key('miss_submit');
 
-  // Recipes tab: one-time "totals recalculated" hint (N1).
+  // My Meals tab (renamed Recipes tab, P6b): one-time totals hint (N1).
   static const recipesDataHint = Key('recipes_data_hint');
   static const recipesDataHintDismiss = Key('recipes_data_hint_dismiss');
 
@@ -229,8 +298,6 @@ abstract final class TestKeys {
   static const settingsAttributionOdbl = Key('settings_attribution_odbl');
   static const settingsDataVintage = Key('settings_data_vintage');
 
-  // Log meal (manual entry)
-  static const manualForm = Key('manual_meal_form');
   static const manualName = Key('manual_meal_name');
   static const manualCalories = Key('manual_meal_calories');
   static const manualProtein = Key('manual_meal_protein');
@@ -239,7 +306,6 @@ abstract final class TestKeys {
   static const manualQuantity = Key('manual_meal_quantity');
   static const manualTime = Key('manual_meal_time');
   static const manualSubmit = Key('manual_meal_submit');
-  static const manualError = Key('manual_meal_error');
 
   /// Meal-type choice chip, shared by the manual form and the edit sheet.
   static Key mealType(String type) => Key('meal_type_$type');
@@ -255,6 +321,10 @@ abstract final class TestKeys {
   static const recipesPageNext = Key('recipes_page_next');
 
   static Key recipeCard(int id) => Key('recipe_card_$id');
+  // P6b My Meals card expansion (tap → totals + Log / Edit / Delete)
+  static Key recipeLogButton(int id) => Key('recipe_log_$id');
+  static Key recipeEditButton(int id) => Key('recipe_edit_$id');
+  static Key recipeDeleteButton(int id) => Key('recipe_delete_$id');
   static Key recipeSharedBadge(int id) => Key('recipe_shared_badge_$id');
 
   // Recipe editor / detail
@@ -269,6 +339,9 @@ abstract final class TestKeys {
   static const recipeLog = Key('recipe_log');
   static const recipeError = Key('recipe_error');
   static const recipeReadOnly = Key('recipe_read_only');
+
+  // P6b template composer (My Meals editor page)
+  static const templateComposer = Key('template_composer');
 
   static Key recipeIngredient(int index) => Key('recipe_ingredient_$index');
   static Key recipeIngredientRemove(int index) =>

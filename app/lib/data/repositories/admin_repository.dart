@@ -11,7 +11,7 @@ typedef AdminUserPage = ({int total, List<AdminUser> items});
 /// A page of audit rows (`GET /api/v1/admin/audit-log`).
 typedef AuditPage = ({int total, List<AuditEntry> items});
 
-/// A page of the shared/global recipe library (`GET /api/v1/admin/recipes`).
+/// A page of the shared/global recipe library (`GET /api/v1/admin/templates`).
 typedef AdminRecipePage = ({int total, List<Recipe> items});
 
 /// The admin-only API (`/api/v1/admin/*`, docs/STACK.md §4).
@@ -131,7 +131,7 @@ class AdminRepository {
 
   Future<AdminRecipePage> listRecipes({int page = 1, int limit = 20}) async {
     final body = await _client.getMap(
-      '/api/v1/admin/recipes',
+      '/api/v1/admin/templates',
       queryParameters: {'page': page, 'limit': limit},
     );
     final items = ((body['items'] as List?) ?? [])
@@ -142,18 +142,21 @@ class AdminRepository {
   }
 
   Future<Recipe> createRecipe(Recipe recipe) async => Recipe.fromJson(
-    await _client.postMap('/api/v1/admin/recipes', body: recipe.toCreateJson()),
+    await _client.postMap(
+      '/api/v1/admin/templates',
+      body: recipe.toCreateJson(),
+    ),
   );
 
   Future<Recipe> updateRecipe(int id, Recipe recipe) async => Recipe.fromJson(
     await _client.putMap(
-      '/api/v1/admin/recipes/$id',
+      '/api/v1/admin/templates/$id',
       body: recipe.toUpdateJson(),
     ),
   );
 
   Future<void> deleteRecipe(int id) =>
-      _client.deleteForEmpty('/api/v1/admin/recipes/$id');
+      _client.deleteForEmpty('/api/v1/admin/templates/$id');
 
   AdminUserPage _userPage(Map<String, dynamic> body) {
     final items = ((body['items'] as List?) ?? [])

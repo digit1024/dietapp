@@ -1,5 +1,13 @@
+import 'meal_item.dart';
+
 /// A logged meal, mirroring the `meals` row plus the server-derived
 /// `meal_type` (docs/STACK.md §6: derived from `time`, never persisted).
+///
+/// P6a made the row a COMPOSITE: the same response additionally carries
+/// `name` (the header label; equals `meal_name`), `items[]` and computed
+/// `totals` (docs/STACK.md §4 "Meals v2"). Those are parsed additively here —
+/// pre-P6a payloads (and the legacy keys) keep parsing byte-identically, so
+/// every existing consumer is untouched.
 class Meal {
   const Meal({
     required this.id,
@@ -17,6 +25,9 @@ class Meal {
     this.notes,
     this.mealType,
     this.createdAt,
+    this.name,
+    this.items = const [],
+    this.totals,
   });
 
   final int id;
@@ -45,6 +56,27 @@ class Meal {
   final String? mealType;
 
   final String? createdAt;
+
+  // --- P6a composite additions (additive keys of the same response) ---------
+
+  /// The header label (v2 name; equals [mealName] on every server response).
+  final String? name;
+
+  /// The meal's lines. EMPTY only for pre-P6 payloads/rows hand-seeded
+  /// without items — a production row always carries ≥1 after 0011.
+  final List<MealItem> items;
+
+  /// Server-computed totals over the items (rounded once, 2 dp).
+  final MealTotals? totals;
+
+  /// Composite view: prefer the v2 `name`, fall back to the legacy mirror.
+  String get displayName => (name?.isNotEmpty ?? false) ? name! : mealName;
+
+  /// Whether this row is safe to open in the COMPOSITE editor (PATCH
+  /// items-replace). A row without items parses from a legacy/hand-written
+  /// shape — editing it through the composer would need a first item, which
+  /// PATCH can supply, so this flag only informs UI hints, not a gate.
+  bool get isComposite => items.isNotEmpty;
 
   /// Suggested `HH:MM` per meal type, used to prefill a form when the user
   /// picks a type. Each value sits inside the band the server derives that
@@ -77,6 +109,12 @@ class Meal {
       notes: j['notes']?.toString(),
       mealType: j['meal_type']?.toString(),
       createdAt: j['created_at']?.toString(),
+      name: j['name']?.toString(),
+      items: ((j['items'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => MealItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+      totals: j['totals'] is Map ? MealTotals.fromJson(j['totals']) : null,
     );
   }
 
@@ -111,6 +149,10 @@ class Meal {
     notes: notes ?? this.notes,
     mealType: mealType ?? this.mealType,
     createdAt: createdAt,
+    // The composite fields are server-owned: a local copy carries them over.
+    name: name,
+    items: items,
+    totals: totals,
   );
 
   /// POST /api/v1/meals body. `meal_name` is the canonical key; the server

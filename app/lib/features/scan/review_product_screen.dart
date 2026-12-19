@@ -3,17 +3,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_exception.dart';
 import '../../core/config/test_keys.dart';
 import '../../core/utils/date_format.dart';
 import '../../domain/models/food.dart';
-import '../../domain/models/meal.dart';
+import '../../data/repositories/meal_repository.dart';
+import '../../domain/models/meal_item.dart';
 import '../../features/settings/settings_provider.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/macro_chips.dart';
 import '../../widgets/off_attribution.dart';
-import '../log_meal/log_meal_provider.dart';
+import '../composer/composer_common.dart';
 import '../today/today_provider.dart';
+import '../trends/trends_provider.dart';
 import 'widgets/review_logic.dart';
 
 /// The pre-log review card for a barcode hit (journey step "Review product").
@@ -40,6 +43,8 @@ class ReviewProductScreen extends ConsumerStatefulWidget {
 }
 
 class _ReviewProductScreenState extends ConsumerState<ReviewProductScreen> {
+  bool _saving = false;
+
   late ReviewQuantity _quantity = ReviewQuantity.initial(
     widget.food.portionOptions,
   );
@@ -73,39 +78,56 @@ class _ReviewProductScreenState extends ConsumerState<ReviewProductScreen> {
     });
   }
 
+  /// P6b: the review card saves through the v2 composite endpoint — a single
+  /// catalog line, `food_id` + canonical grams, snapshot server-side (the
+  /// client never sends macros: docs/STACK.md §4 snapshot-not-trusted). The
+  /// review step's whole point stays: unit g, quantity = grams.
   Future<void> _save() async {
-    final macros = widget.food.scaledMacros(_quantity.grams);
-    final meal = Meal(
-      id: 0,
-      date: ref.read(selectedDateIsoProvider),
-      time: formatClock(DateTime.now()),
-      mealName: widget.food.description,
-      quantity: _quantity.grams,
-      unit: 'g', // canonical — the whole point of the review step.
-      calories: macros.calories ?? 0,
-      protein: macros.protein,
-      carbs: macros.carbs,
-      fat: macros.fat,
-    );
-    final saved = await ref.read(mealSaveProvider.notifier).save(meal);
-    if (!mounted) return;
-    if (!saved) {
+    final date = ref.read(selectedDateIsoProvider);
+    final repository = ref.read(mealRepositoryProvider);
+    setState(() => _saving = true);
+    try {
+      final meal = await repository.createMealV2({
+        'date': date,
+        'time': formatClock(DateTime.now()),
+        'name': widget.food.description,
+        'items': [
+          ComposerLineBody.catalog(
+            foodId: widget.food.id,
+            grams: _quantity.grams,
+          ),
+        ],
+      });
+      if (!mounted) return;
+      ref.invalidate(dailySummaryProvider(meal.date));
+      ref.invalidate(weeklySummaryProvider);
+      showActionSnackBar(
+        context,
+        'Logged ${meal.displayName}',
+        undoLabel: 'Undo',
+        onUndo: () async {
+          await repository.deleteMeal(meal.id);
+          ref.invalidate(dailySummaryProvider(meal.date));
+          ref.invalidate(weeklySummaryProvider);
+        },
+      );
+      context.go('/today');
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
       showAppSnackBar(
         context,
-        ref.read(mealSaveProvider).error ?? 'Save failed',
+        e is ApiException ? e.message : 'Save failed',
         isError: true,
       );
-      return;
     }
-    showAppSnackBar(context, 'Logged ${meal.mealName}');
-    context.go('/today');
   }
 
   @override
   Widget build(BuildContext context) {
     final food = widget.food;
     final scheme = Theme.of(context).colorScheme;
-    final saving = ref.watch(mealSaveProvider).busy;
+    final saving = _saving;
     final userLang = ref.watch(preferencesProvider).language;
     final chips = ReviewQuantity.renderableChips(food.portionOptions);
     final macros = food.scaledMacros(_quantity.grams);

@@ -5,10 +5,12 @@ import '../../domain/models/meal.dart';
 import '../../domain/models/recipe.dart';
 
 /// A page of recipes: the items plus the total number of matches (which the
-/// page may be shorter than), mirroring `/api/v1/recipes`.
+/// page may be shorter than), mirroring `/api/v1/templates`.
 typedef RecipeListResult = ({int total, List<Recipe> items});
 
-/// The recipes API (§4 of docs/STACK.md). Every call goes through [ApiClient],
+/// The My-Meal templates API (`/api/v1/templates` — the P6a rename of
+/// `/api/v1/recipes`; the old path is a deprecated alias the client no longer
+/// calls). Every call goes through [ApiClient],
 /// so failures arrive as `ApiException`; the server is the source of truth and
 /// there is no offline cache for recipes.
 class RecipesRepository {
@@ -36,7 +38,7 @@ class RecipesRepository {
     if (query != null && query.isNotEmpty) queryParameters['q'] = query;
 
     final body = await _client.getMap(
-      '/api/v1/recipes',
+      '/api/v1/templates',
       queryParameters: queryParameters,
     );
     final items = ((body['items'] as List?) ?? [])
@@ -50,18 +52,19 @@ class RecipesRepository {
   }
 
   Future<Recipe> get(int id) async =>
-      Recipe.fromJson(await _client.getMap('/api/v1/recipes/$id'));
+      Recipe.fromJson(await _client.getMap('/api/v1/templates/$id'));
 
   Future<Recipe> create(Recipe recipe) async => Recipe.fromJson(
-    await _client.postMap('/api/v1/recipes', body: recipe.toCreateJson()),
+    await _client.postMap('/api/v1/templates', body: recipe.toCreateJson()),
   );
 
   Future<Recipe> update(int id, Recipe recipe) async => Recipe.fromJson(
-    await _client.putMap('/api/v1/recipes/$id', body: recipe.toUpdateJson()),
+    await _client.putMap('/api/v1/templates/$id', body: recipe.toUpdateJson()),
   );
 
   /// Answers `204` with an empty body, or `404` when not the caller's.
-  Future<void> delete(int id) => _client.deleteForEmpty('/api/v1/recipes/$id');
+  Future<void> delete(int id) =>
+      _client.deleteForEmpty('/api/v1/templates/$id');
 
   /// Snapshots the recipe into the diary and returns the created meal.
   Future<Meal> log(
@@ -71,7 +74,7 @@ class RecipesRepository {
     required double servings,
   }) async => Meal.fromJson(
     await _client.postMap(
-      '/api/v1/recipes/$id/log',
+      '/api/v1/templates/$id/log',
       body: RecipeLogRequest(
         date: date,
         time: time,

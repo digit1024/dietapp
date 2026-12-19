@@ -207,11 +207,16 @@ class _DayView extends ConsumerWidget {
             EmptyState(
               key: TestKeys.todayEmpty,
               title: 'No meals logged yet',
-              message: 'Use “Log meal” to search a food or enter it by hand.',
+              message:
+                  'Use “Log meal” to search, scan, or start with your recent.',
             )
           else
             for (final entry in groups.entries)
-              MealGroupCard(type: entry.key, meals: entry.value),
+              MealGroupCard(
+                type: entry.key,
+                meals: entry.value,
+                date: summary.date,
+              ),
           const SizedBox(height: 72),
         ],
       ),

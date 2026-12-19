@@ -3,12 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_exception.dart';
+import '../../core/utils/search_gate.dart';
 import '../../data/repositories/food_repository.dart';
-import '../../data/repositories/meal_repository.dart';
 import '../../domain/models/food.dart';
-import '../../domain/models/meal.dart';
-import '../today/today_provider.dart';
-import '../trends/trends_provider.dart';
 
 class FoodSearchState {
   const FoodSearchState({
@@ -32,8 +29,7 @@ class FoodSearchState {
   /// contract, docs/STACK.md §4). True for both shapes: shorter than three
   /// letters and trigram-less ('---': three chars, no matchable run). The
   /// panels show [SearchMinLengthNotice] instead of firing.
-  bool get belowMinLength =>
-      query.trim().isNotEmpty && !FoodSearchController.isSearchable(query);
+  bool get belowMinLength => query.trim().isNotEmpty && !isSearchable(query);
 
   FoodSearchState copyWith({
     String? query,
@@ -60,20 +56,9 @@ class FoodSearchState {
 /// test-pinned).
 class FoodSearchController extends Notifier<FoodSearchState> {
   static const debounce = Duration(milliseconds: 400);
-  static const minQueryLength = 3;
 
-  // The client-side mirror of the server's trigram floor: at least three
-  // LETTERS OR DIGITS in one run. Accented text passes here and passes the
-  // server too (fold() strips the accents before its [a-z0-9]{3,} check —
-  // 'żółw' folds to a matching run), while '---'/'...' have no run at all.
-  static final RegExp _trigramRun = RegExp(r'[\p{L}\p{N}]{3}', unicode: true);
-
-  /// Whether a raw input may hit the network at all (P5 gate).
-  static bool isSearchable(String value) {
-    final trimmed = value.trim();
-    return trimmed.length >= minQueryLength &&
-        _trigramRun.hasMatch(trimmed.toLowerCase());
-  }
+  // The trigram floor lives in ONE place now (core/utils/search_gate.dart —
+  // the P6b claim finally made true); this panel just consumes it.
 
   Timer? _timer;
   int _sequence = 0;
@@ -124,36 +109,3 @@ final foodSearchProvider =
     NotifierProvider.autoDispose<FoodSearchController, FoodSearchState>(
       FoodSearchController.new,
     );
-
-class MealSaveState {
-  const MealSaveState({this.busy = false, this.error});
-
-  final bool busy;
-  final String? error;
-}
-
-/// Creates a meal and invalidates every cache that shows it.
-class MealSaveController extends Notifier<MealSaveState> {
-  @override
-  MealSaveState build() => const MealSaveState();
-
-  /// True when the meal was stored. `invalidate` (not `refresh`) keeps the
-  /// previous totals on screen so the ring does not re-animate from zero.
-  Future<bool> save(Meal meal) async {
-    state = const MealSaveState(busy: true);
-    try {
-      await ref.read(mealRepositoryProvider).createMeal(meal);
-      ref.invalidate(dailySummaryProvider(meal.date));
-      ref.invalidate(weeklySummaryProvider);
-      state = const MealSaveState();
-      return true;
-    } on ApiException catch (e) {
-      state = MealSaveState(error: e.message);
-      return false;
-    }
-  }
-}
-
-final mealSaveProvider = NotifierProvider<MealSaveController, MealSaveState>(
-  MealSaveController.new,
-);

@@ -46,7 +46,13 @@ class AppConfig {
   /// keyed by the session token.
   static const kPersonalizeDismissed = 'dietapp.personalize.dismissed';
 
-  /// Prefix for the last-seen OFF import batch (P3 recipe-hint chip), keyed
+  /// Prefix for the composer's device-local drafts (P6b), keyed
+  /// `dietapp.composer.draft.<username>.<date>.<slot>` — account-namespaced
+  /// like the entries above. Drafts are NEVER sent anywhere; they die on
+  /// save, explicit discard, session change, or the 14-day TTL sweep.
+  static const kComposerDraft = 'dietapp.composer.draft';
+
+  /// Prefix for the last-seen OFF import batch (P3 template-hint chip), keyed
   /// by username like the dismissal above: acknowledging a recalculated import
   /// is per user on a shared device. A cache, never authoritative — the
   /// vintage always comes from `GET /api/v1/foods/meta`.

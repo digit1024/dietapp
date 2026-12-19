@@ -25,12 +25,31 @@ class MealRepository {
     ),
   );
 
-  Future<Meal> createMeal(Meal meal) async => Meal.fromJson(
-    await _client.postMap('/api/v1/meals', body: meal.toCreateJson()),
-  );
+  /// One meal row WITH its composite payload (`items[]` + `totals` — the
+  /// summary list rows and the POST/PATCH responses carry everything inline,
+  /// so no per-meal GET is needed after a save).
+  Future<Meal> getMeal(int id) async =>
+      Meal.fromJson(await _client.getMap('/api/v1/meals/$id'));
 
-  Future<Meal> updateMeal(Meal meal) async => Meal.fromJson(
-    await _client.putMap('/api/v1/meals/${meal.id}', body: meal.toUpdateJson()),
+  // --------------------------------------------------------------------------
+  // v2 (P6a) surfaces. The wire contract lives in docs/STACK.md §4; the CLIENT
+  // never sends macros for catalog lines — snapshots are the server's job
+  // (snapshot-not-trusted). Bodies are built by the composer from
+  // ComposerLineBody.
+  // --------------------------------------------------------------------------
+
+  /// `POST /api/v1/meals` v2 body → 201 composite meal.
+  Future<Meal> createMealV2(Map<String, dynamic> body) async =>
+      Meal.fromJson(await _client.postMap('/api/v1/meals', body: body));
+
+  /// `PATCH /api/v1/meals/{id}` — header merge + FULL items[] replace
+  /// (docs/STACK.md §4: PATCH is the v2 verb; PUT stays the v1 flat merge).
+  Future<Meal> patchMeal(int id, Map<String, dynamic> body) async =>
+      Meal.fromJson(await _client.patchMap('/api/v1/meals/$id', body: body));
+
+  /// `POST /api/v1/meals/{id}/relog` — server-side copy, snapshots carried.
+  Future<Meal> relogMeal(int id, {String? date}) async => Meal.fromJson(
+    await _client.postMap('/api/v1/meals/$id/relog', body: {'date': ?date}),
   );
 
   /// Answers `204` with an empty body, or `404` when the meal is gone.

@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/config/test_keys.dart';
+import 'features/composer/composer_controller.dart';
+import 'features/composer/composer_sheet.dart';
+import 'features/today/today_provider.dart';
 
 /// One bottom-nav destination: label, icons and the key tests tap.
 class NavDestination {
@@ -22,7 +26,9 @@ const destinations = [
     TestKeys.navLog,
   ),
   NavDestination(
-    'Recipes',
+    // P6b: the word "recipe" is retired from user-visible surfaces; the
+    // domain name is template, the tab is My Meals.
+    'My Meals',
     Icons.menu_book_outlined,
     Icons.menu_book,
     TestKeys.navRecipes,
@@ -41,7 +47,9 @@ const destinations = [
   ),
 ];
 
-/// Responsive scaffold around the five branches.
+/// Responsive scaffold around the five branches (P6b: the FAB opens the
+/// composer SHEET, not the old flat Log screen; the Log branch embeds the
+/// same composer as a full-height host).
 ///
 /// A [NavigationRail] from [railBreakpoint] up (web/desktop width), a
 /// [NavigationBar] below it. Content is width-capped so lines of text do not
@@ -50,7 +58,7 @@ const destinations = [
 /// Built on `StatefulShellRoute.indexedStack`, which keeps each branch's state
 /// (scroll position, search results, selected week) alive while another tab is
 /// shown — a plain `ShellRoute` would throw it away on every switch.
-class AppShell extends StatelessWidget {
+class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
@@ -71,7 +79,7 @@ class AppShell extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final wide = MediaQuery.sizeOf(context).width >= railBreakpoint;
     final scheme = Theme.of(context).colorScheme;
 
@@ -115,7 +123,16 @@ class AppShell extends StatelessWidget {
             ),
       floatingActionButton: _onToday
           ? FloatingActionButton.extended(
-              onPressed: () => context.go('/log'),
+              // P6b: FAB/+ on the day opens the composer sheet (Today stays
+              // dimly visible behind it — context, per the spec).
+              key: const Key('fab_log_meal'),
+              onPressed: () => openComposerSheet(
+                context,
+                args: ComposerOpenArgs(
+                  mode: ComposerMode.create,
+                  date: ref.read(selectedDateIsoProvider),
+                ),
+              ),
               icon: const Icon(Icons.add),
               label: const Text('Log meal'),
             )

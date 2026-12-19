@@ -16,10 +16,15 @@ import 'scan_provider.dart';
 
 /// Payload handed to the barcode-miss prefill screen (D2).
 class ScanMissPayload {
-  const ScanMissPayload(this.code, {this.typedName});
+  const ScanMissPayload(this.code, {this.typedName, this.pick = false});
 
   final String code;
   final String? typedName;
+
+  /// True when the scan was started FROM the composer (P6b pick mode): the
+  /// miss screen's final rung pops a ComposerMissCustom back there instead
+  /// of logging through the legacy prefill path.
+  final bool pick;
 }
 
 /// The scan journey entry: camera on Android, keyboard-only on web (D1/N5 —
@@ -46,7 +51,13 @@ class ScanScreen extends ConsumerStatefulWidget {
     super.key,
     this.startWithKeyboard = false,
     this.cameraHandleFactory,
+    this.pick = false,
   });
+
+  /// P6b composer re-route: in pick mode a barcode HIT pops with the [Food]
+  /// (the composer adds it as a primed line) instead of opening the review
+  /// card; the miss ladder stays intact.
+  final bool pick;
 
   /// Web and the "enter code" shortcut enter the form directly; tests use it
   /// to keep the camera plugin out of the widget tree.
@@ -140,8 +151,17 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
     // away from the still-running preview.
     await _camera?.stop();
     if (!mounted) return;
-    await context.push<void>(route, extra: extra);
+    final popped = await context.push<Object?>(route, extra: extra);
     if (!mounted) return;
+    if (widget.pick && popped != null) {
+      // PICK mode has no scanner to re-arm: whatever the child screen ended
+      // with (the ComposerMissCustom sentinel today; any payload later) is
+      // forwarded to the composer exactly, and this screen exits. (B2: the
+      // old code DISCARDED the result and re-armed, dead-ending the ladder.)
+      await _camera?.stop();
+      Navigator.of(context).pop(popped);
+      return;
+    }
     // Returning from review/prefill re-arms the scanner.
     _navigating = false;
     _cameraReported = false;
@@ -202,11 +222,22 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
       switch (next.phase) {
         case ScanPhase.hit:
           final food = next.food;
-          if (food != null) _navigate('/scan/review', food);
+          if (food != null) {
+            if (widget.pick) {
+              _navigating = true;
+              Navigator.of(context).pop(food);
+            } else {
+              _navigate('/scan/review', food);
+            }
+          }
         case ScanPhase.miss:
           _navigate(
             '/scan/manual',
-            ScanMissPayload(next.code ?? '', typedName: next.typedName),
+            ScanMissPayload(
+              next.code ?? '',
+              typedName: next.typedName,
+              pick: widget.pick,
+            ),
           );
         case ScanPhase.error:
         case ScanPhase.invalid:

@@ -6,18 +6,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/test_keys.dart';
 import '../../../data/repositories/meal_repository.dart';
 import '../../../domain/models/meal.dart';
+import '../../../features/composer/composer_common.dart';
+import '../../../features/composer/composer_controller.dart';
+import '../../../features/composer/composer_sheet.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
-import '../edit_meal_sheet.dart';
 import '../today_provider.dart';
+import '../../trends/trends_provider.dart';
 
 /// One meal-type section of the day: a collapsible card listing its meals with
-/// swipe-to-delete and tap-to-edit.
+/// swipe-to-delete and tap-to-expand (items read-only + Edit / Re-log). The
+/// slot "+" in the header opens the composer primed for this type (P6b spec:
+/// FAB/+ on day AND meal-slot).
 class MealGroupCard extends StatelessWidget {
-  const MealGroupCard({super.key, required this.type, required this.meals});
+  const MealGroupCard({
+    super.key,
+    required this.type,
+    required this.meals,
+    this.date,
+  });
 
   final String type;
   final List<Meal> meals;
+
+  /// The day the group belongs to — the slot "+" primes the composer with it
+  /// even when the group is empty and [meals] carries no date.
+  final String? date;
 
   @override
   Widget build(BuildContext context) {
@@ -31,16 +45,40 @@ class MealGroupCard extends StatelessWidget {
           '${mealTypeLabel(type)} · ${total.round()} kcal',
           style: AppText.ui(size: 15, weight: FontWeight.w600),
         ),
+        trailing: IconButton(
+          key: TestKeys.groupAddSlot(type),
+          tooltip: 'Add a $type',
+          icon: const Icon(Icons.add),
+          onPressed: () => openComposerSheet(
+            context,
+            args: ComposerOpenArgs(
+              mode: ComposerMode.create,
+              date: date ?? _dateOf(meals),
+              slot: type,
+            ),
+          ),
+        ),
         children: [for (final meal in meals) _MealTile(meal: meal)],
       ),
     );
   }
+
+  static String _dateOf(List<Meal> meals) =>
+      meals.isEmpty ? '' : meals.first.date;
 }
 
-class _MealTile extends ConsumerWidget {
+class _MealTile extends ConsumerStatefulWidget {
   const _MealTile({required this.meal});
 
   final Meal meal;
+
+  @override
+  ConsumerState<_MealTile> createState() => _MealTileState();
+}
+
+class _MealTileState extends ConsumerState<_MealTile> {
+  Meal get meal => widget.meal;
+  bool _expanded = false;
 
   Future<bool> _confirmDelete(BuildContext context) => confirmDialog(
     context,
@@ -49,6 +87,29 @@ class _MealTile extends ConsumerWidget {
     confirmLabel: 'Delete',
     confirmKey: TestKeys.deleteConfirm,
   );
+
+  Future<void> _relog() async {
+    final repository = ref.read(mealRepositoryProvider);
+    try {
+      final copy = await repository.relogMeal(meal.id);
+      ref.invalidate(dailySummaryProvider(copy.date));
+      ref.invalidate(weeklySummaryProvider);
+      if (!mounted) return;
+      showActionSnackBar(
+        context,
+        'Re-logged ${copy.displayName}',
+        undoLabel: 'Undo',
+        onUndo: () async {
+          await repository.deleteMeal(copy.id);
+          ref.invalidate(dailySummaryProvider(copy.date));
+          ref.invalidate(weeklySummaryProvider);
+        },
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      showAppSnackBar(context, 'Re-log failed: $e', isError: true);
+    }
+  }
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     // Captured up front: `context` must not be used after the await.
@@ -78,7 +139,7 @@ class _MealTile extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final macros = <String>[
       if (meal.protein != null) 'P ${meal.protein!.round()}g',
@@ -97,25 +158,93 @@ class _MealTile extends ConsumerWidget {
       ),
       confirmDismiss: (_) => _confirmDelete(context),
       onDismissed: (_) => _delete(context, ref),
-      child: ListTile(
-        key: TestKeys.mealTile(meal.id),
-        title: Text(
-          meal.mealName,
-          style: AppText.ui(size: 15, weight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          [
-            meal.time,
-            '${_quantity(meal.quantity)} ${meal.unit}'.trim(),
-            ...macros,
-          ].join(' · '),
-          style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
-        ),
-        trailing: Text(
-          '${meal.calories.round()} kcal',
-          style: AppText.display(size: 16, color: scheme.primary),
-        ),
-        onTap: () => showEditMealSheet(context: context, meal: meal),
+      child: Column(
+        children: [
+          // a11y: name → amount → macros → kcal in one semantic label.
+          ListTile(
+            key: TestKeys.mealTile(meal.id),
+            title: Semantics(
+              label:
+                  '${meal.displayName}, ${_quantity(meal.quantity)} '
+                  '${meal.unit}, ${meal.calories.round()} kilocalories',
+              child: Text(
+                meal.displayName,
+                style: AppText.ui(size: 15, weight: FontWeight.w600),
+              ),
+            ),
+            subtitle: Text(
+              [
+                meal.time,
+                '${_quantity(meal.quantity)} ${meal.unit}'.trim(),
+                ...macros,
+              ].join(' · '),
+              style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+            ),
+            trailing: Text(
+              '${meal.calories.round()} kcal',
+              style: AppText.display(size: 16, color: scheme.primary),
+            ),
+            // tap = expand items panel (P6b); Edit/Re-log live inside it.
+            onTap: () => setState(() => _expanded = !_expanded),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(
+                key: TestKeys.mealItemsPanel(meal.id),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (meal.items.isEmpty)
+                    Text(
+                      'Single-item meal logged by an older version — tap '
+                      'Edit to give it items.',
+                      style: AppText.ui(
+                        size: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    )
+                  else
+                    for (final item in meal.items)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          '${item.label} · ${_quantity(item.grams)} '
+                          '${item.unit} · ${item.lineMacros.calories.round()} '
+                          'kcal',
+                          style: AppText.ui(
+                            size: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        key: TestKeys.mealEdit(meal.id),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('Edit'),
+                        onPressed: () => openComposerSheet(
+                          context,
+                          args: ComposerOpenArgs(
+                            mode: ComposerMode.editMeal,
+                            meal: meal,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        key: TestKeys.mealRelog(meal.id),
+                        icon: const Icon(Icons.replay, size: 18),
+                        label: const Text('Re-log'),
+                        onPressed: _relog,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

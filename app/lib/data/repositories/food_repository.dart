@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../domain/models/food.dart';
+import '../../domain/models/food_history.dart';
 import '../../domain/models/food_meta.dart';
 
 /// A page of food search results: the matches plus the total number of hits,
@@ -37,6 +38,57 @@ class FoodRepository {
       items: items,
     );
   }
+
+  /// Search PLUS the caller's history sections in ONE round trip (P6a, the
+  /// contract-freeze shape of docs/STACK.md §4): the composer's result list is
+  /// "Recent first, then foods", which needs both halves at once.
+  Future<FoodSearchPage> searchWithHistory(
+    String query, {
+    int limit = 20,
+  }) async {
+    final body = await _client.getMap(
+      '/api/v1/foods/search',
+      queryParameters: {'q': query, 'limit': limit, 'includeHistory': 'true'},
+    );
+    return FoodSearchPage.fromJson(body, history: true);
+  }
+
+  /// POST /foods — the user's OWN custom product (P6a). Returns the full
+  /// enriched wire row. Refusals arrive as ApiException: `quota_exceeded`
+  /// (409, `details.limit`), `rate_limited` (429) and `validation_error` (422).
+  ///
+  /// NOTE (N9 wire reality): the frozen food payload has no top-level
+  /// `fiber`/`sugar` keys, so a response does NOT echo those two entered
+  /// values even though they are stored (they reach history through meal-item
+  /// snapshots). Callers keep their own form state for display.
+  Future<Food> createCustom({
+    required String name,
+    required double calories,
+    double? protein,
+    double? carbs,
+    double? fat,
+    double? fiber,
+    double? sugar,
+    String? brand,
+    String? portionLabel,
+    double? portionGrams,
+  }) async => Food.fromJson(
+    await _client.postMap(
+      '/api/v1/foods',
+      body: {
+        'name': name,
+        'calories': calories,
+        'protein': ?protein,
+        'carbs': ?carbs,
+        'fat': ?fat,
+        'fiber': ?fiber,
+        'sugar': ?sugar,
+        if (brand != null && brand.trim().isNotEmpty) 'brand': brand.trim(),
+        if (portionLabel != null && portionLabel.trim().isNotEmpty)
+          'portion': {'label': portionLabel.trim(), 'grams': ?portionGrams},
+      },
+    ),
+  );
 
   Future<Food> getById(int id) async =>
       Food.fromJson(await _client.getMap('/api/v1/foods/$id'));

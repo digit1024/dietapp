@@ -3,12 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/config/test_keys.dart';
-import 'widgets/food_search_panel.dart';
-import 'widgets/manual_meal_form.dart';
+import '../composer/composer_controller.dart';
+import '../composer/composer_sheet.dart';
+import '../today/today_provider.dart';
 
-/// How the meal is being entered: by searching the food database, or by hand.
-enum LogMode { search, manual }
-
+/// The Log tab (P6b): the OLD search/manual screen is REPLACED by the
+/// composer embedded full-height (spec: "existing v1 flows replaced — the
+/// search/manual modes become the composer's add-item surfaces"). Same state
+/// machine and keys as the modal sheet, no close affordance (a tab has no
+/// dismiss); after a save the host rebuilds a fresh composer for the next
+/// meal, mirroring the sheet's dismiss.
 class LogMealScreen extends ConsumerStatefulWidget {
   const LogMealScreen({super.key});
 
@@ -17,17 +21,17 @@ class LogMealScreen extends ConsumerStatefulWidget {
 }
 
 class _LogMealScreenState extends ConsumerState<LogMealScreen> {
-  LogMode _mode = LogMode.search;
+  int _session = 0;
 
   @override
   Widget build(BuildContext context) {
+    final date = ref.watch(selectedDateIsoProvider);
     return Scaffold(
       key: TestKeys.logScreen,
       appBar: AppBar(
         title: const Text('Log meal'),
         actions: [
-          // Scan is a peer of search and manual entry, not a sub-mode: one
-          // action here opens the camera (Android) or the code dialog (web).
+          // Scan stays a peer entry (unchanged journey), one tap.
           IconButton(
             key: TestKeys.logScanAction,
             tooltip: 'Scan barcode',
@@ -36,36 +40,19 @@ class _LogMealScreenState extends ConsumerState<LogMealScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: SegmentedButton<LogMode>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                  value: LogMode.search,
-                  icon: Icon(Icons.search),
-                  label: Text('Search foods'),
-                ),
-                ButtonSegment(
-                  value: LogMode.manual,
-                  icon: Icon(Icons.edit_note),
-                  label: Text('Log manually'),
-                ),
-              ],
-              selected: {_mode},
-              onSelectionChanged: (selection) =>
-                  setState(() => _mode = selection.first),
-            ),
+      body: SafeArea(
+        child: ComposerHost(
+          key: ValueKey('log-host-$_session'),
+          args: ComposerOpenArgs(
+            mode: ComposerMode.create,
+            date: date,
+            slot: '',
           ),
-          Expanded(
-            child: switch (_mode) {
-              LogMode.search => const FoodSearchPanel(),
-              LogMode.manual => const ManualMealForm(),
-            },
-          ),
-        ],
+          onSaved: (saved) {
+            showMealLoggedActions(context, saved);
+            setState(() => _session++);
+          },
+        ),
       ),
     );
   }

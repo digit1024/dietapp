@@ -14,6 +14,8 @@ import '../../features/scan/scan_provider.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/pager.dart';
+import 'recipe_actions_provider.dart';
+import 'widgets/log_recipe_dialog.dart';
 import 'recipes_provider.dart';
 
 /// The recipes tab: a My / Shared segment, a debounced name search and the
@@ -47,7 +49,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
     return Scaffold(
       key: TestKeys.recipesScreen,
       appBar: AppBar(
-        title: const Text('Recipes'),
+        title: const Text('My Meals'),
         actions: [
           IconButton(
             key: TestKeys.recipesRefresh,
@@ -61,7 +63,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
         key: TestKeys.recipesAdd,
         onPressed: () => context.push('/recipes/new'),
         icon: const Icon(Icons.add),
-        label: const Text('New recipe'),
+        label: const Text('New My Meal'),
       ),
       body: Column(
         children: [
@@ -114,12 +116,13 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
                           EmptyState(
                             key: TestKeys.recipesEmpty,
                             title: query.scope == 'global'
-                                ? 'No shared recipes yet'
-                                : 'No recipes yet',
+                                ? 'No shared meals yet'
+                                : 'No My Meals yet',
                             icon: Icons.menu_book_outlined,
                             message: query.scope == 'global'
-                                ? 'Shared recipes are curated by an admin.'
-                                : 'Create one with “New recipe”.',
+                                ? 'Shared meals are curated by an admin.'
+                                : 'Create one with “New My Meal”, or save a '
+                                      'logged meal from Today.',
                           ),
                         ],
                       )
@@ -154,10 +157,74 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
   }
 }
 
-class _RecipeCard extends StatelessWidget {
+class _RecipeCard extends ConsumerStatefulWidget {
   const _RecipeCard({required this.recipe});
 
   final Recipe recipe;
+
+  @override
+  ConsumerState<_RecipeCard> createState() => _RecipeCardState();
+}
+
+class _RecipeCardState extends ConsumerState<_RecipeCard> {
+  bool _expanded = false;
+  bool _busy = false;
+
+  Recipe get recipe => widget.recipe;
+
+  /// Log = the server's composite log (POST /templates/{id}/log lands a
+  /// meal with frozen per-ingredient snapshots) after the date/time/
+  /// servings dialog the editor already uses.
+  Future<void> _log() async {
+    final input = await showRecipeLogDialog(context, recipeName: recipe.name);
+    if (input == null || !mounted) return;
+    setState(() => _busy = true);
+    final meal = await ref
+        .read(recipeActionsProvider.notifier)
+        .log(
+          recipe.id,
+          date: input.date,
+          time: input.time,
+          servings: input.servings,
+        );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (meal == null) {
+      showAppSnackBar(
+        context,
+        ref.read(recipeActionsProvider).error ?? 'Could not log this meal',
+        isError: true,
+      );
+      return;
+    }
+    showAppSnackBar(context, 'Logged ${meal.displayName}');
+  }
+
+  Future<void> _delete() async {
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete My Meal?',
+      message:
+          '“${recipe.name}” will be removed. Logged meals keep their own '
+          'history.',
+      confirmLabel: 'Delete',
+      confirmKey: TestKeys.deleteConfirm,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _busy = true);
+    final done = await ref
+        .read(recipeActionsProvider.notifier)
+        .delete(recipe.id);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!done) {
+      showAppSnackBar(
+        context,
+        ref.read(recipeActionsProvider).error ?? 'Could not delete',
+        isError: true,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -165,7 +232,9 @@ class _RecipeCard extends StatelessWidget {
     final ingredients = recipe.ingredients.length;
     return AppCard(
       key: TestKeys.recipeCard(recipe.id),
-      onTap: () => context.push('/recipes/${recipe.id}'),
+      // P6b: card TAP expands (totals + item count + Log / Edit), it no
+      // longer jumps straight into the editor.
+      onTap: () => setState(() => _expanded = !_expanded),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -233,6 +302,36 @@ class _RecipeCard extends StatelessWidget {
             '$ingredients ${ingredients == 1 ? 'ingredient' : 'ingredients'}',
             style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
           ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(
+                children: [
+                  FilledButton.icon(
+                    key: TestKeys.recipeLogButton(recipe.id),
+                    onPressed: _busy ? null : _log,
+                    icon: const Icon(Icons.play_arrow, size: 18),
+                    label: const Text('Log'),
+                  ),
+                  if (!recipe.isGlobal) ...[
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      key: TestKeys.recipeEditButton(recipe.id),
+                      onPressed: () => context.push('/recipes/${recipe.id}'),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Edit'),
+                    ),
+                    const SizedBox(width: 10),
+                    IconButton(
+                      key: TestKeys.recipeDeleteButton(recipe.id),
+                      tooltip: 'Delete',
+                      onPressed: _busy ? null : _delete,
+                      icon: Icon(Icons.delete_outline, color: scheme.error),
+                    ),
+                  ],
+                ],
+              ),
+            ),
         ],
       ),
     );

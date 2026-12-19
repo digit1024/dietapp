@@ -3,7 +3,7 @@ import 'recipe_macros.dart';
 /// A reusable meal template: a named set of ingredients whose macros are
 /// computed from the linked foods and scale with the grams.
 ///
-/// Mirrors the `Recipe` wire shape of `/api/v1/recipes` (docs/STACK.md §4):
+/// Mirrors the `Recipe` wire shape of `/api/v1/templates` (docs/STACK.md §4):
 /// `{id, name, description, servings, is_global, ingredients, totals,
 /// per_serving, created_at, updated_at}`. It is deliberately distinct from a
 /// diary [Meal]; a recipe is only ever a template until it is logged.
@@ -58,7 +58,7 @@ class Recipe {
     updatedAt: j['updated_at']?.toString(),
   );
 
-  /// POST /api/v1/recipes body. The server assigns ids/positions/macros, so
+  /// POST /api/v1/templates body. The server assigns ids/positions/macros, so
   /// only the editable fields are sent. `description` is omitted when absent.
   Map<String, dynamic> toCreateJson() => {
     'name': name,
@@ -67,7 +67,7 @@ class Recipe {
     'ingredients': [for (final ingredient in ingredients) ingredient.toJson()],
   };
 
-  /// PUT /api/v1/recipes/{id} body. `description` is always included so an
+  /// PUT /api/v1/templates/{id} body. `description` is always included so an
   /// explicit null can clear it; `ingredients` replaces the whole list.
   Map<String, dynamic> toUpdateJson() => {
     'name': name,
@@ -115,7 +115,7 @@ class RecipeIngredient {
   Map<String, dynamic> toJson() => {'food_id': foodId, 'grams': grams};
 }
 
-/// POST /api/v1/recipes/{id}/log body: which day/time to log and how many
+/// POST /api/v1/templates/{id}/log body: which day/time to log and how many
 /// servings to snapshot into the diary.
 class RecipeLogRequest {
   const RecipeLogRequest({
