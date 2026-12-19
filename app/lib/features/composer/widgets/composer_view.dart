@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/api/api_exception.dart';
 import '../../../core/config/test_keys.dart';
 import '../../../core/utils/date_format.dart';
 import '../../../core/utils/search_gate.dart';
+import '../../../data/repositories/food_repository.dart';
 import '../../../data/repositories/meal_repository.dart';
 import '../../../data/repositories/recipes_repository.dart';
 import '../../../domain/models/food.dart';
@@ -943,6 +945,11 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
                 ComposerController.defaultGramsFor(food),
               ),
             ),
+            // P7d: only the user's OWN customs are deletable (the server
+            // answers 404 for everything else, worded).
+            onLongPress: food.source == 'custom'
+                ? () => _deleteCustomFood(food)
+                : null,
           ),
           _ExpansionReveal(
             open: expanded,
@@ -987,10 +994,62 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
       // Same re-route as a scan HIT: the product lands at its DEFAULT
       // portion (serving grams, else 100 g) with the editor primed open.
       _controller.prefillFromFood(food);
-      showActionSnackBar(context, 'Created and added ${food.description}');
+      // P7d: creation is CANCELLABLE — undo drops the line AND deletes the
+      // row while it is still unreferenced (nothing else can point at a
+      // food created four seconds ago, so the 409 path cannot fire here).
+      showActionSnackBar(
+        context,
+        'Created and added ${food.description}',
+        undoLabel: 'Undo',
+        onUndo: () async {
+          if (mounted) _controller.undoLastAdd();
+          try {
+            await ref.read(foodRepositoryProvider).deleteFood(food.id);
+          } on Object catch (e) {
+            if (!mounted) return;
+            showAppSnackBar(
+              context,
+              e is ApiException ? e.message : 'The food could not be deleted',
+              isError: true,
+            );
+          }
+        },
+      );
     },
     onCancel: _controller.closeCustomForm,
   );
+
+  /// P7d: long-press a CUSTOM row in the results — the catalog stays tidy
+  /// without leaving the sheet. Refusals (409 food_in_use, 404) surface the
+  /// server's worded message; staged lines for the food drop on success.
+  Future<void> _deleteCustomFood(Food food) async {
+    final ok = await confirmDialog(
+      context,
+      title: 'Delete custom food?',
+      message:
+          '“${food.description}” leaves your catalog. Logged meals keep '
+          'their history.',
+      confirmLabel: 'Delete',
+      confirmKey: TestKeys.customDeleteConfirm,
+    );
+    if (!ok || !mounted) return;
+    try {
+      await ref.read(foodRepositoryProvider).deleteFood(food.id);
+    } on Object catch (e) {
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        e is ApiException ? e.message : 'The food could not be deleted',
+        isError: true,
+      );
+      return;
+    }
+    _controller.dropLinesForFood(food.id);
+    if (!mounted) return;
+    showAppSnackBar(context, 'Deleted ${food.description}');
+    // runSearch is self-gated (empty/short queries answer without a call).
+    _controller.runSearch();
+  }
 
   Widget _totalsBar(
     ComposerState s,

@@ -197,4 +197,20 @@ def translate_food_error(exc: foods.FoodError) -> HTTPException:
         return HTTPException(
             422, error_envelope("validation_error", str(exc), {"field": exc.field})
         )
+    if isinstance(exc, foods.CustomFoodNotFound):
+        # One 404 for every miss (catalog row, foreign custom, unstamped
+        # legacy cohort, absent) — existence is never confirmed (P7d).
+        return HTTPException(
+            404,
+            error_envelope(
+                "not_found", "No such food (or it is not yours to delete)"
+            ),
+        )
+    if isinstance(exc, foods.CustomFoodInUse):
+        return HTTPException(
+            409,
+            error_envelope(
+                "food_in_use", str(exc), {"template_ids": exc.template_ids}
+            ),
+        )
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))

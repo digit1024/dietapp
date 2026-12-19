@@ -92,6 +92,8 @@ import re
 from datetime import datetime
 from decimal import Decimal
 
+import psycopg
+
 from . import off_rules
 from .aggregate import DEFAULT_LIMIT, clamp_pagination, iso, now_utc
 from .config import get_settings
@@ -941,6 +943,21 @@ class InvalidCustomFood(FoodError):
         self.field = field
 
 
+class CustomFoodNotFound(FoodError):
+    """DELETE target is not the caller's stamped custom row. One worded 404
+    for every miss (catalog rows, foreign customs, the unstamped 0010 legacy
+    cohort, plain absence) — the meals tenancy rule: never confirm that a
+    row EXISTS to someone who may not touch it."""
+
+
+class CustomFoodInUse(FoodError):
+    def __init__(self, template_ids: list[int]):
+        listed = ", ".join(f"#{tid}" for tid in template_ids)
+        where = f"your My Meals ({listed})" if listed else "a My Meal"
+        super().__init__(f"used by {where} — remove it there first")
+        self.template_ids = template_ids
+
+
 CUSTOM_FOOD_COLUMNS = ("calories", "protein", "carbs", "fat", "fiber", "sugar")
 
 
@@ -1086,6 +1103,52 @@ async def create_custom(conn, user_id: int, lang: str, data: dict, *,
         # without the standard envelope).
         raise FoodError("custom food creation failed its readback")
     return items[0]
+
+
+async def delete_custom(conn, user_id: int, food_id: int) -> None:
+    """DELETE /foods/{id} (P7d) — retire the caller's OWN custom product.
+
+    Ownership is the SAME predicate the quota uses: `source='custom'` + a
+    stamped `origin_data.created_by`. Anything else — a catalog/OFF/FDC row,
+    another user's custom, the unstamped 0010 legacy cohort, a missing id —
+    answers CustomFoodNotFound (one 404 for all four: existence is never
+    confirmed to a caller who may not touch the row).
+
+    Reference semantics mirror the account-delete path (P6c, STACK §4):
+    `meal_items.food_id` is ON DELETE SET NULL, so every logged line keeps
+    its `label` + frozen `macro_snapshot` and history totals stay
+    byte-stable; `food_texts` / `search_aliases` / `product_markets` cascade.
+    `template_items` is NO ACTION (a template line must resolve to a real
+    product), so a referenced food is refused BEFORE the delete with the
+    blocking template ids named — the user removes it from that My Meal
+    first. The scan runs inside the same transaction as the delete, so a
+    concurrent template write cannot strand the row: the FK violation is
+    caught and re-raised as the same worded refusal."""
+    async with conn.transaction():
+        cur = await conn.execute(
+            "SELECT 1 FROM foods"
+            " WHERE id = %s AND source = 'custom'"
+            "   AND origin_data ? 'created_by'"
+            "   AND origin_data->>'created_by' = %s",
+            (food_id, str(user_id)),
+        )
+        if await cur.fetchone() is None:
+            raise CustomFoodNotFound()
+        cur = await conn.execute(
+            "SELECT DISTINCT template_id FROM template_items"
+            " WHERE food_id = %s ORDER BY template_id",
+            (food_id,),
+        )
+        blocking = [row["template_id"] for row in await cur.fetchall()]
+        if blocking:
+            raise CustomFoodInUse(blocking)
+        try:
+            await conn.execute("DELETE FROM foods WHERE id = %s", (food_id,))
+        except psycopg.errors.ForeignKeyViolation:
+            # A template line committed between the scan and the delete: the
+            # transaction is already aborted, nothing is dropped. Same worded
+            # refusal, ids unnamed (the scan could not see them).
+            raise CustomFoodInUse([]) from None
 
 
 # --- import vintage (P3 template-hint + attribution) ---------------------------

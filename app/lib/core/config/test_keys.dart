@@ -261,6 +261,7 @@ abstract final class TestKeys {
   static Key itemRemove(int mealId, int itemId) =>
       Key('item_remove_${mealId}_$itemId');
   static Key composerLineRemove(String key) => Key('composer_line_remove_$key');
+  static const customDeleteConfirm = Key('custom_delete_confirm');
 
   // Log meal (composer host; P7a: the tab has no AppBar — the composer's own
   // header carries the title and the pick-mode scan, key composerScan).

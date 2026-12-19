@@ -512,11 +512,14 @@ DELETE /api/v1/admin/templates/{id}(admin)   → global only (private id → 404
   they do today (production parity, pinned).
 - **Ops note — custom-row deletability.** `template_items.food_id` is NO
   ACTION (pre-existing): a product referenced by a template cannot be deleted
-  while the line lives. Stamped customs have no user-facing delete and no
-  admin content-delete route exists yet ⇒ a custom product used in any
-  template is **effectively immortal until P6c's admin delete**; clean-up
-  tooling must clear `template_items` refs first. `meal_items.food_id`
-  (SET NULL) has no such pinning — diary history survives by design.
+  while the line lives. **P7d closed the user-facing half:** `DELETE
+  /foods/{id}` retires the caller's OWN stamped custom (204), refusing with
+  `food_in_use` (409, `details.template_ids`) while a template line pins it —
+  so clean-up order is "free the My Meal, then delete". The admin/global
+  content-delete route is still absent, and UNSTAMPED legacy rows belong to
+  nobody (404 for every caller). `meal_items.food_id` (SET NULL) has no such
+  pinning — diary history survives by design, byte-stable on the frozen
+  snapshot (pinned: totals identical across the delete).
 - **Analytics warning (units).** Backfilled/v1 lines carry their ORIGINAL
   unit text with `grams` = the count in that unit (`szt.` rows have grams ≈
   pieces) and a snapshot per 100 of THAT unit. Anything downstream multiplying
@@ -532,9 +535,10 @@ GET  /api/v1/foods/meta                      (newest swapped import_runs row)
 GET  /api/v1/foods/{food_id}                 (any source from P2: off | fdc | custom)
 GET  /api/v1/foods/barcode/{code}            (exact OFF barcode lookup)
 POST /api/v1/foods/scan-miss   body {"code": "590…"}  → 202 {}
+DELETE /api/v1/foods/{food_id}               (P7d) own stamped custom → 204
 ```
 
-All five are bearer-auth routes (the global per-IP `/api` limiter applies);
+All six are bearer-auth routes (the global per-IP `/api` limiter applies);
 the server never queries Open Food Facts at runtime (D1) — everything
 answers from the imported tables. `/foods/meta` (P3) answers
 `{import_batch, product_count, loaded_at}` from the NEWEST `swapped`

@@ -297,3 +297,115 @@ def test_custom_food_survives_deletion_in_history(client, people):
     assert after["items"][0]["food_id"] is None
     assert after["items"][0]["label"] == "Homemade granola"
     assert after["totals"]["calories"] == 225.0
+
+
+# ---------------------------------------------------------------------------
+# DELETE /foods/{id} (P7d) — the cancel path the negatives audit demanded
+# ---------------------------------------------------------------------------
+
+
+def test_delete_custom_happy_path(client, people):
+    mine = _create(client, people["alice"]).json()["id"]
+    r = client.delete(f"/api/v1/foods/{mine}", headers=people["alice"])
+    assert r.status_code == 204
+    assert r.content == b""
+    assert client.get(f"/api/v1/foods/{mine}",
+                      headers=people["alice"]).status_code == 404
+    ids = [i["id"] for i in client.get(
+        "/api/v1/foods/search?q=granola",
+        headers=people["alice"]).json()["items"]]
+    assert mine not in ids
+
+
+def test_delete_custom_never_confirms_existence(client, people):
+    """One 404 shape for: another user's custom, a catalog (OFF) row, the
+    unstamped legacy cohort and a plain missing id — the delete predicate is
+    'your stamped custom', everything else is indistinguishable."""
+    bobs = _create(client, people["bob"]).json()["id"]
+    off = seed_off_product("5907777700002", {"en": "Catalog granola"})
+    legacy = None
+    with sync_conn() as conn:  # the 0010 shape: custom source, NO stamp
+        legacy = conn.execute(
+            "INSERT INTO foods (source, source_id, calories)"
+            " VALUES ('custom', '999000779000', 100) RETURNING id"
+        ).fetchone()["id"]
+        conn.execute("INSERT INTO food_texts (food_id, lang, name)"
+                     " VALUES (%s, 'en', 'Legacy stampless')", (legacy,))
+    for fid in (bobs, off, legacy, 999999999):
+        r = client.delete(f"/api/v1/foods/{fid}", headers=people["alice"])
+        assert r.status_code == 404, (fid, r.text)
+        assert r.json()["error"]["code"] == "not_found"
+    # and nothing was dropped on the floor:
+    assert client.get(f"/api/v1/foods/{off}", headers=people["alice"]) \
+        .status_code == 200
+
+
+def test_delete_custom_requires_auth(client):
+    assert client.delete("/api/v1/foods/1").status_code == 401
+
+
+def test_delete_custom_refused_while_a_my_meal_uses_it(client, people):
+    mine = _create(client, people["alice"]).json()["id"]
+    tpl = client.post(
+        "/api/v1/templates", headers=people["alice"],
+        json={"name": "Granola bowl", "servings": 1,
+              "ingredients": [{"food_id": mine, "grams": 40}]},
+    ).json()
+    r = client.delete(f"/api/v1/foods/{mine}", headers=people["alice"])
+    assert r.status_code == 409, r.text
+    err = r.json()["error"]
+    assert err["code"] == "food_in_use"
+    assert f"#{tpl['id']}" in err["message"]  # names the blocker
+    assert err["details"] == {"template_ids": [tpl["id"]]}
+    # the refusal is clean: the food is untouched
+    assert client.get(f"/api/v1/foods/{mine}", headers=people["alice"]) \
+        .status_code == 200
+    # free the line, then the delete succeeds
+    assert client.delete(f"/api/v1/templates/{tpl['id']}",
+                         headers=people["alice"]).status_code in (200, 204)
+    assert client.delete(f"/api/v1/foods/{mine}",
+                         headers=people["alice"]).status_code == 204
+
+
+def test_delete_custom_keeps_history_and_cascades(client, people):
+    mine = _create(client, people["alice"]).json()["id"]
+    created = client.post(
+        "/api/v1/meals", headers=people["alice"],
+        json={"date": "2024-06-02", "time": "12:00",
+              "items": [{"food_id": mine, "grams": 50}]},
+    ).json()
+    before = client.get(f"/api/v1/meals/{created['id']}",
+                        headers=people["alice"]).json()
+    assert client.delete(f"/api/v1/foods/{mine}",
+                         headers=people["alice"]).status_code == 204
+    after = client.get(f"/api/v1/meals/{created['id']}",
+                       headers=people["alice"]).json()
+    assert after["items"][0]["food_id"] is None
+    assert after["items"][0]["label"] == before["items"][0]["label"]
+    assert after["totals"] == before["totals"]  # byte-stable history
+    with sync_conn() as conn:
+        for table in ("food_texts", "search_aliases", "product_markets"):
+            left = conn.execute(
+                f"SELECT 1 FROM {table} WHERE food_id = %s", (mine,)
+            ).fetchone()
+            assert left is None, table
+
+
+def test_delete_custom_shares_the_write_rate_limit(client, people,
+                                                  monkeypatch):
+    from app.routers import foods as foods_router
+
+    monkeypatch.setattr(
+        foods_router, "get_settings",
+        lambda: type("S", (), {
+            "custom_food_rate_max": 3,
+            "rate_limit_window_seconds": 900,
+            "max_custom_foods_default": 500,
+        })())
+    a = _create(client, people["alice"], name="ra").json()["id"]
+    b = _create(client, people["alice"], name="rb").json()["id"]
+    assert client.delete(f"/api/v1/foods/{a}",
+                         headers=people["alice"]).status_code == 204
+    r = client.delete(f"/api/v1/foods/{b}", headers=people["alice"])
+    assert r.status_code == 429  # 2 creates + 1 delete = the 3-request budget
+    assert r.json()["error"]["code"] == "rate_limited"

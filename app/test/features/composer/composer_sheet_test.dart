@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/data/repositories/meal_repository.dart';
@@ -723,6 +724,194 @@ void main() {
         fieldValue(tester, TestKeys.composerExpansionGrams('line-l1')),
         '100',
       );
+    });
+
+    testWidgets('P7d: undo on the created snack drops the line AND deletes '
+        'the product', (tester) async {
+      when(
+        () => foods.createCustom(
+          name: any(named: 'name'),
+          calories: any(named: 'calories'),
+          protein: any(named: 'protein'),
+          carbs: any(named: 'carbs'),
+          fat: any(named: 'fat'),
+          fiber: any(named: 'fiber'),
+          sugar: any(named: 'sugar'),
+          brand: any(named: 'brand'),
+          portionLabel: any(named: 'portionLabel'),
+          portionGrams: any(named: 'portionGrams'),
+        ),
+      ).thenAnswer((_) async => _food(id: 30));
+      when(() => foods.deleteFood(30)).thenAnswer((_) async {});
+      await openSheet(
+        tester,
+        args: const ComposerOpenArgs(
+          mode: ComposerMode.create,
+          date: '2026-12-19',
+          prefillCustom: true,
+          prefillName: 'Chili crunch',
+        ),
+      );
+      await enterTextAt(tester, TestKeys.customFoodCalories, '490');
+      await tapFinder(tester, find.byKey(TestKeys.customFoodSubmit));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Created and added'), findsOneWidget);
+      expect(find.text('1 item ·'), findsOneWidget);
+
+      await tapFinder(tester, find.text('Undo'));
+      await tester.pumpAndSettle();
+      verify(() => foods.deleteFood(30)).called(1);
+      expect(
+        find.text('Add items — search, scan, or start with your recent.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('P7d: creation-undo failure says so, the line stays gone', (
+      tester,
+    ) async {
+      when(
+        () => foods.createCustom(
+          name: any(named: 'name'),
+          calories: any(named: 'calories'),
+          protein: any(named: 'protein'),
+          carbs: any(named: 'carbs'),
+          fat: any(named: 'fat'),
+          fiber: any(named: 'fiber'),
+          sugar: any(named: 'sugar'),
+          brand: any(named: 'brand'),
+          portionLabel: any(named: 'portionLabel'),
+          portionGrams: any(named: 'portionGrams'),
+        ),
+      ).thenAnswer((_) async => _food(id: 30));
+      when(() => foods.deleteFood(30)).thenThrow(
+        ApiException(
+          'Too many requests',
+          code: 'rate_limited',
+          statusCode: 429,
+        ),
+      );
+      await openSheet(
+        tester,
+        args: const ComposerOpenArgs(
+          mode: ComposerMode.create,
+          date: '2026-12-19',
+          prefillCustom: true,
+          prefillName: 'Chili crunch',
+        ),
+      );
+      await enterTextAt(tester, TestKeys.customFoodCalories, '490');
+      await tapFinder(tester, find.byKey(TestKeys.customFoodSubmit));
+      await tester.pumpAndSettle();
+      await tapFinder(tester, find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Too many requests'), findsOneWidget);
+      expect(
+        find.text('Add items — search, scan, or start with your recent.'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('P7d: custom-food deletion from results', () {
+    Future<void> stageResult(WidgetTester tester, {String source = 'custom'}) {
+      when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
+          .thenAnswer(
+            (_) async => FoodSearchPage.fromJson({
+              'total': 1,
+              'items': [
+                {
+                  'id': 77,
+                  'description': 'My soda',
+                  'source': source,
+                  'calories': 40.0,
+                },
+              ],
+            }),
+          );
+      return openSheet(tester);
+    }
+
+    Future<void> reachResult(WidgetTester tester) async {
+      await enterTextAt(tester, TestKeys.composerSearch, 'soda');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.composerFoodResult(0)), findsOneWidget);
+    }
+
+    testWidgets('long-press a custom row → confirm → the product dies, the '
+        'staged line drops, the search reruns', (tester) async {
+      await stageResult(tester);
+      when(() => foods.deleteFood(77)).thenAnswer((_) async {});
+      await reachResult(tester);
+      // stage a line bound to the food first
+      await tapFinder(tester, find.byKey(TestKeys.composerFoodResult(0)));
+      await tapFinder(
+        tester,
+        find.byKey(TestKeys.composerExpansionAdd('food-77')),
+      );
+      await tester.pump();
+      expect(find.text('1 item ·'), findsOneWidget);
+
+      // press the TILE (the card center is the open expansion by now)
+      await tester.longPress(
+        find.descendant(
+          of: find.byKey(TestKeys.composerFoodResult(0)),
+          matching: find.text('My soda'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Delete custom food?'), findsOneWidget);
+      await tapFinder(tester, find.byKey(TestKeys.customDeleteConfirm));
+      await tester.pumpAndSettle();
+
+      verify(() => foods.deleteFood(77)).called(1);
+      expect(find.textContaining('Deleted My soda'), findsOneWidget);
+      expect(
+        find.text('Add items — search, scan, or start with your recent.'),
+        findsOneWidget,
+      );
+      // the list refreshed (initial search + rerun)
+      verify(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
+          .called(2);
+    });
+
+    testWidgets('a food still used by a My Meal shows the server wording '
+        'verbatim and keeps everything', (tester) async {
+      await stageResult(tester);
+      when(() => foods.deleteFood(77)).thenThrow(
+        ApiException(
+          'used by your My Meals (#5) — remove it there first',
+          code: 'food_in_use',
+          statusCode: 409,
+        ),
+      );
+      await reachResult(tester);
+      await tester.longPress(
+        find.descendant(
+          of: find.byKey(TestKeys.composerFoodResult(0)),
+          matching: find.text('My soda'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapFinder(tester, find.byKey(TestKeys.customDeleteConfirm));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('used by your My Meals (#5)'), findsOneWidget);
+      expect(find.byKey(TestKeys.composerFoodResult(0)), findsOneWidget);
+    });
+
+    testWidgets('catalog rows carry NO delete gesture', (tester) async {
+      await stageResult(tester, source: 'off');
+      await reachResult(tester);
+      await tester.longPress(
+        find.descendant(
+          of: find.byKey(TestKeys.composerFoodResult(0)),
+          matching: find.text('My soda'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Delete custom food?'), findsNothing);
     });
   });
 

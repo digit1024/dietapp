@@ -801,6 +801,21 @@ class ComposerController extends Notifier<ComposerState> {
     state = state.copyWith(customFormOpen: false, clearCustomPrefill: true);
   }
 
+  /// P7d: the caller deleted a custom product — every staged line bound to
+  /// it is now unsavable (the server would answer `invalid_food`), so the
+  /// sheet drops them rather than walking the user into a dead end.
+  void dropLinesForFood(int foodId) {
+    final next = [
+      for (final l in state.lines)
+        if (l.foodId != foodId) l,
+    ];
+    if (next.length == state.lines.length) return;
+    state = state.copyWith(
+      lines: next,
+      clearExpanded: state.expanded == 'food:$foodId',
+    );
+  }
+
   /// After a successful add the (+) pulses once — clear the flag so a rebuild
   /// does not replay it.
   void collapsePulse() => clearPulse();

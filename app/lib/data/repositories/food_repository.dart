@@ -101,6 +101,15 @@ class FoodRepository {
   Future<Food> getById(int id) async =>
       Food.fromJson(await _client.getMap('/api/v1/foods/$id'));
 
+  /// DELETE /foods/{id} (P7d) — retire the caller's OWN custom product.
+  /// 204 on success. Refusals arrive as [ApiException] with the server code:
+  /// `not_found` (404 — a catalog row, someone else's custom or the unstamped
+  /// legacy cohort; the server never says which) and `food_in_use` (409,
+  /// `details.template_ids` + a message naming the blocking My Meals).
+  /// Logged history is unaffected either way (label + frozen snapshot).
+  Future<void> deleteFood(int id) =>
+      _client.deleteForEmpty('/api/v1/foods/$id');
+
   /// Exact OFF barcode lookup (P2). A hit answers the same enriched shape as
   /// [getById]; failures arrive as [ApiException]s carrying the server code —
   /// `unknown_barcode` (404, well-formed but not in the database → the

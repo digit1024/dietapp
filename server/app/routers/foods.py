@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from .. import aggregate as agg
 from .. import foods
@@ -246,3 +246,41 @@ async def detail(
             status_code=404, detail={"code": "not_found", "message": "Food not found"}
         )
     return food
+
+
+@router.delete("/foods/{food_id}", status_code=204)
+async def delete_food(
+    food_id: int,
+    user: User = Depends(current_user),
+    conn=Depends(db_conn),
+):
+    """P7d — the creator retires their OWN custom food (docs/STACK.md §4
+    'custom-food deletion'). 404 for anything not a stamped custom row owned
+    by the caller (catalog, foreign, unstamped legacy, absent — one shape,
+    existence never confirmed); 409 `food_in_use` naming the blocking
+    template ids when a My Meal still references it; 204 otherwise. Logged
+    meal lines SURVIVE: meal_items.food_id is ON DELETE SET NULL and history
+    reads the frozen label + snapshot (the account-delete semantics, P6c).
+    Write-side rate limiting shares the POST /foods bucket."""
+    settings = get_settings()
+    key = f"custom-food:{user.id}"
+    if not CUSTOM_FOOD_LIMITER.allow(
+        key, settings.custom_food_rate_max, settings.rate_limit_window_seconds
+    ):
+        raise HTTPException(
+            status_code=429,
+            detail=error_envelope("rate_limited", "Too many requests"),
+            headers={
+                "Cache-Control": "no-store",
+                "Retry-After": str(
+                    CUSTOM_FOOD_LIMITER.retry_after(
+                        key, settings.rate_limit_window_seconds
+                    )
+                ),
+            },
+        )
+    try:
+        await foods.delete_custom(conn, user.id, food_id)
+    except foods.FoodError as exc:
+        raise translate_food_error(exc)
+    return Response(status_code=204)
