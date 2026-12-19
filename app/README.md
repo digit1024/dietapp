@@ -29,6 +29,29 @@ flutter build web --release        # → build/web, copied into server/static by
 flutter build apk --release
 ```
 
+**P3b APK-build status (2026-12-17):** the Android build could NOT run —
+verified on this host: Flutter 3.50.3 is installed (`~/.local/opt/flutter`),
+but `flutter doctor -v` reports `[✗] Android toolchain — Unable to locate
+Android SDK` (`ANDROID_HOME`/`ANDROID_SDK_ROOT` unset, no `~/Android`), and
+there is **no JDK at all** (`java`/`javac` absent, `/usr/lib/jvm` missing,
+`update-alternatives --list java` empty; `sdkmanager`/`adb` absent). Missing
+for a build: Android SDK (platform + build-tools), JDK 17, SDK licenses.
+Until the first build passes, the P3a **N8 manifest changes**
+(`android/app/src/main/AndroidManifest.xml`: the url_launcher `<queries>`
+intent visibility block) are only text/review-verified, NOT compile-verified.
+Exact commands once the hardware is provisioned:
+
+```bash
+# one-time: install Flutter stable + Android SDK + JDK 17, then
+flutter doctor -v                              # "Android toolchain" must be ✓
+flutter config --android-sdk "$HOME/Android/Sdk"
+yes | sdkmanager --licenses                    # unaccepted licenses fail gradle
+cd app
+flutter pub get
+flutter build apk --debug                      # first pass: proves N8 compiles
+flutter build apk --release                    # release signing = android key.properties
+```
+
 ## Server URL
 
 | Target | Base URL | Notes |
@@ -70,12 +93,15 @@ checking a self-hosted origin before signing in.
 | Tab | Route | Function |
 |-----|-------|----------|
 | Today | `/today` | Calorie ring, macro totals, meals grouped by type, swipe to delete, tap to edit |
-| Log | `/log` | Food search (debounced, portion + quantity) **or** manual entry |
+| Log | `/log` | Food search (debounced 400 ms, min 3 letters — server trigram contract; inline hint below), portion + quantity, barcode **scan** (Android camera / web keyboard entry) **or** manual entry |
 | Week | `/week` | 7-day calorie chart against the goal, averages, tap a bar to open that day |
 | Settings | `/settings` | Account, server URL, test connection, goals, API tokens, about |
 
-`/today?date=YYYY-MM-DD` opens a specific day (used by the Week drill-down) and
-`/goals` is the targets editor.
+`/today?date=YYYY-MM-DD` opens a specific day (used by the Week drill-down),
+`/goals` is the targets editor, and `/scan` runs the barcode journey — a hit
+pushes `/scan/review` (product review), a miss pushes `/scan/manual` (manual
+prefill). Android scans with the camera (with a keyboard-entry fallback that
+permission denial routes into automatically); web is keyboard-only by design.
 
 ## Layout
 
@@ -111,6 +137,17 @@ dart format --output=none --set-exit-if-changed .
 flutter test --exclude-tags e2e     # unit + widget, hermetic
 ```
 
+CI-vs-local analyze nuance (P5): CI runs the PINNED SDK and `flutter analyze`
+exits 0. A NEWER local toolchain (≥3.47-0.0.pre, like the dev box used for the
+OFF program) additionally reports ~77 `deprecated_member_use` INFOS purely
+because it deprecates the `package:flutter/material.dart` re-export itself —
+plain `flutter analyze` then exits 1 on version artifacts alone. The real gate
+is `flutter analyze --no-fatal-infos` (must exit 0; docs/STACK.md §9) and it
+must stay clean of any NON-deprecation issue: the last real lint
+(`prefer_initializing_formals` in `scan_provider.dart`) was fixed at P5 —
+verify the residue is ONLY `deprecated_member_use` before blaming the
+toolchain.
+
 E2E suites are tagged `e2e` and skipped by default (`dart_test.yaml`). They
 drive a real, Postgres-backed server and log in for a bearer token:
 
@@ -128,6 +165,21 @@ E2E_USERNAME=admin E2E_PASSWORD=dev-admin-password ./scripts/run_e2e.sh host
 E2E_USERNAME=admin E2E_PASSWORD=dev-admin-password \
   ./scripts/run_e2e.sh device <id> http://127.0.0.1:8000
 ```
+
+`run_e2e.sh host` runs BOTH tagged suites (`test/e2e_integration_test.dart`
+and the P3 `test/e2e_scan_test.dart` scan ladder). The scan suite probes a REAL
+OFF barcode, so the server should point at the OFF-seeded pipeline database:
+
+```bash
+# server against dietapp_off_dev (loaded + migrated to head by scripts/off/05_load.sh)
+cd server && DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp_off_dev \
+  ../.venv/bin/uvicorn app.main:app --port 8000
+```
+
+RELEASE CHECKLIST (P3b): **the e2e scan suite must run on a device before
+market launch — CI never runs it.** The standard gates exclude the `e2e` tag;
+the device run (`run_e2e.sh device`, camera journey included) is a manual
+release step.
 
 Seeded meals are named with the `E2E_` prefix and deleted in `tearDown`
 (including the ones the UI created). The food-search test skips itself when the

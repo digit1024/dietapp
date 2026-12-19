@@ -27,10 +27,13 @@ dietapp/
 │   │   ├── deps.py          # FastAPI dependencies: db_conn (async), current_user, require_admin, rate limits
 │   │   ├── models.py        # pydantic request/response schemas
 │   │   ├── aggregate.py    # pure business logic for the meals domain (async, per-user scoped)
-│   │   ├── foods.py         # pure business logic for the food-search domain (async)
+│   │   ├── foods.py         # OFF-aware food reads: search / detail / barcode / scan-miss (async)
+│   │   ├── portions.py      # canonical portions helpers (pure stdlib, shared by migration + scripts)
+│   │   ├── off_rules.py     # shared OFF read-path rules: D4 market map, barcode validation, image CDN, display-order SQL fragments (pure stdlib)
 │   │   ├── users.py         # pure business logic for accounts/auth/admin/audit (async)
 │   │   ├── user_settings.py # pure business logic for goals/preferences (async, self-scoped)
 │   │   ├── recipes.py       # pure business logic for reusable meal templates (async, private + global)
+│   │   ├── runtime_flags.py # persisted admin overrides for process switches (registration_enabled)
 │   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, settings.py, recipes.py, admin.py, errors.py
 │   │   └── main.py          # create_app() factory, lifespan (migrate+pool), middleware, SPA
 │   ├── alembic/             # migrations: async env.py + hand-written SQL versions/
@@ -69,8 +72,8 @@ in B7; they are not part of the repository.
 
 ```
 routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py / recipes.py / profile.py  →  db.py
-    ↓   ↓                     ↓          ↓
-models.py deps.py         security.py  security.py
+    ↓   ↓                     ↓          ↓                ↓
+models.py deps.py         security.py  security.py     off_rules.py (pure)
                ↓
            config.py
 ```
@@ -81,9 +84,11 @@ only `users`, `recipes`, `tokens`, `profile` and `fastapi`.
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `profile`, `tokens`, `fastapi` | Contain SQL. Contain business rules. |
-| `aggregate.py`, `foods.py` | `db`, `config`, stdlib | Import `fastapi`. Know about `Request`/`Response`. |
-| `recipes.py` | `aggregate` (shared `iso`/pagination/SUM_CAP helpers only), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
+| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `profile`, `tokens`, `runtime_flags`, `off_rules`, `fastapi` | Contain SQL. Contain business rules. |
+| `aggregate.py`, `foods.py` | `db`, `config`, `off_rules`, `user_settings` (default-constants only), stdlib | Import `fastapi`. Know about `Request`/`Response`. |
+| `recipes.py` | `aggregate` (shared `iso`/pagination/SUM_CAP helpers only), `off_rules` (display-order fragment), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
+| `off_rules.py`, `portions.py` | stdlib only | Import `fastapi`, `db`, or any other app module. They are the shared pure-rule layer — D4 language→market map, barcode/junk validation, OFF image-CDN derivation, portions canonicalisation, display-preference SQL fragments. `config.py` may defer-import only `off_rules` (the market-map merge), the same exception class as `__version__`. The scripts/off pipeline and migration 0007 keep textual copies pinned equal by `tests/test_off_rules.py` / `tests/test_off_normalize.py`. |
+| `runtime_flags.py` | `config`, `users` (`record_audit` only), `psycopg`, stdlib | Import `fastapi`. Know about `Request`/`Response`. Select or write user content. |
 | `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. Select from `user_settings` (the admin-never-sees-user-data invariant). |
 | `tokens.py` | `security`, `users` (per-request auth reload only), `aggregate` (shared `iso`/pagination helpers only), stdlib | Import `fastapi`. Trust a token's own role/status (a PAT carries none). Select anything but `personal_access_tokens`/`users`. |
 | `user_settings.py` | `aggregate` (shared `iso` helper only), `psycopg` (JSONB adapter), stdlib | Import `fastapi`. Be imported by `users.py` or `routers/admin.py`. Address any row but the caller's own. |
@@ -92,7 +97,7 @@ only `users`, `recipes`, `tokens`, `profile` and `fastapi`.
 | `security.py` | stdlib, `jwt` | Import `fastapi` or `db`. |
 | `deps.py` | `config`, `db`, `security`, `users`, `tokens`, `fastapi` | Contain business rules (the per-request account load is delegated to `users.load_for_auth`; PAT resolution to `tokens.authenticate_pat`). |
 | `models.py` | `pydantic`, stdlib `re`/`typing` | Import `fastapi`, `db`, or business modules. |
-| `config.py` | `pydantic_settings` | Import anything from the app except a deferred `__version__`. |
+| `config.py` | `pydantic_settings` | Import anything from the app except a deferred `__version__` and a deferred `off_rules` (pure stdlib — the LANG_MARKET default). |
 
 `deps.py` is allowed to import `users` because per-request authorisation
 *is* an infrastructure concern, but it must not re-implement it: the actual
@@ -102,10 +107,12 @@ is a one-way dependency (aggregate never imports users), so there is no cycle.
 
 `alembic/env.py` and the version scripts sit outside this table (they are
 migration tooling, not request-path code) and import `app.config` plus
-`app.db` — the latter only for `MigrationPrivilegeError` / `EXIT_PRIVILEGES`,
-so a missing database privilege can be reported the same way whichever entry
-point ran the migration. `app.db` imports alembic lazily *inside*
-`run_migrations()`, so there is still no import cycle.
+`app.db` — the latter for the worded-failure pair `MigrationPrivilegeError` /
+`MigrationDataError` and their exit codes `EXIT_PRIVILEGES` / `EXIT_DATA`, so
+a missing database privilege or data a migration refuses to rewrite is
+reported the same way whichever entry point ran the migration. `app.db`
+imports alembic lazily *inside* `run_migrations()`, so there is still no
+import cycle.
 
 Business functions are **pure-ish**: they take `(conn, settings, now=None, ...)`
 and return plain `dict`/`list`/scalars (temporal values serialised to their
@@ -300,8 +307,14 @@ POST /api/v1/me/tokens/revoke-all   (JWT or PAT) → {"revoked": <n>}
 > colliding with the diary; the UI calls them "meals", "my meals" and "shared
 > meals". The Flutter client ships the **Recipes** tab (My / Shared segments,
 > debounced name search, offset pagination, editor and log-to-diary) and an
-> admin panel for curating the shared library. Food i18n (B6) remains pending;
-> the legacy-tree removal (B7) is complete.
+> admin panel for curating the shared library. The B6 food-i18n plan was
+> superseded by the OFF integration (per-language rows now live in
+> `food_texts`, §6a); recipe ingredient lines still resolve their
+> `food_description` with the legacy display rule ('en' first, else lowest
+> lang — the `off_rules.legacy_display_order_sql` fragment, byte-identical to
+> the compat view the bridge migration 0008 retired in P3b) and migrate to
+> caller-language reads with the P3 journey.
+> The legacy-tree removal (B7) is complete.
 
 Two kinds share one table, distinguished by `recipes.owner_id`:
 
@@ -373,6 +386,154 @@ DELETE /api/v1/admin/recipes/{id}  (admin)   → global only (private id → 404
   to a missing id, on every method. Global recipes are readable by all but
   mutable only by an admin through the admin surface; a non-owner `PUT`/`DELETE`
   on a global recipe via `/recipes` is a 404.
+
+### Foods — OFF-aware reads (P2 contract freeze)
+
+```http
+GET  /api/v1/foods/search?q=&minCalories=&maxCalories=&page=&limit=&includeNutrients=
+GET  /api/v1/foods/meta                      (newest swapped import_runs row)
+GET  /api/v1/foods/{food_id}                 (any source from P2: off | fdc | custom)
+GET  /api/v1/foods/barcode/{code}            (exact OFF barcode lookup)
+POST /api/v1/foods/scan-miss   body {"code": "590…"}  → 202 {}
+```
+
+All five are bearer-auth routes (the global per-IP `/api` limiter applies);
+the server never queries Open Food Facts at runtime (D1) — everything
+answers from the imported tables. `/foods/meta` (P3) answers
+`{import_batch, product_count, loaded_at}` from the NEWEST `swapped`
+`import_runs` row (one SELECT; `rows_ready`/`finished_at` with
+`started_at` fallback); all-null before the first import — the client's
+recipe-hint chip stays silent and About shows no vintage line.
+
+- **Wire shape.** Search items, the detail body and the barcode body use ONE
+  builder. The legacy FDC column set comes FIRST and keeps its exact key
+  order (`id, fdc_id, ndb_number, description, food_class, food_category,
+  scientific_name, calories, protein, carbs, fat, [all_nutrients],
+  food_portions, nutrient_conversion_factors, data_type, publication_date,
+  is_historical_reference, created_at, updated_at` — `all_nutrients` only
+  when `includeNutrients`); the frozen additive block follows in order:
+  `language, source, source_id, brands, quantity_g, quantity_raw,
+  nutriscore_grade, nova_group, vegan, vegetarian, allergens,
+  portion_options, image_base, image_keys, image_urls, popularity,
+  provenance, markets`.
+  Old clients ignore the additions; a search item equals its `/foods/{id}`
+  body (pinned by tests).
+- **`fdc_id` nullability.** `fdc_id` stays the integer id for
+  `source='fdc'` rows (the same CASE-guarded back-cast the compat view
+  carried) and is **null for OFF/custom rows** — rows old clients never
+  saw. The Flutter model already parses it as `int?`
+  (`(j['fdc_id'] as num?)?.toInt()` in `app/lib/domain/models/food.dart`,
+  verified while read-only for this phase), so no compatibility shim
+  (faking `fdc_id = id`) is needed.
+- **`description` / `language` are per-request.** The display row is
+  resolved for the CALLER's language: user-lang → the product's main
+  language (`origin_data->>'main_lang'`, coalesced to `en` — which keeps
+  the legacy rule for FDC rows) → any real language → an `xx` row
+  last-resort only (`xx` is OFF's unknown-language placeholder and is NEVER
+  offered as a locale; P4 translations land as real-lang rows). `language`
+  names the row shown so P3 can label fallbacks (journey invariant #4).
+  The B1 "language never on the wire" rule is deliberately superseded here.
+- **`portion_options`** is the canonical portions list
+  (`[{key,label,grams,…}]`); keys are `100g`/`serving`/`package` (OFF
+  pipeline) and `usda` (FDC rows, the 0007 mapping) — renderers must know
+  all four (`off_rules.PORTION_KEYS`), values arrive only when the source
+  carried them, never fabricated.
+- **`image_base`, `image_keys`, `image_urls`.** OFF images are never
+  imported; the server derives the CDN FOLDER from the barcode (pad to 13
+  digits, then `^(...)(...)(...)(.*)$` — `316/893/001/0883`;
+  EAN-8 pads to `000/001/856/2712`; rule verified against the live CDN
+  2026-12-16 and the folder separator re-verified 2026-12-17 — a DASHED
+  folder variant 404s; older doc copies here wrote it dashed, fixed) and emits
+  it only when the row carries usable keys. Selected images exist ONLY as
+  `<key>.<rev>.<size>.jpg`, with the PER-IMAGE revision (product-level
+  `rev` does NOT work, re-measured 2026-12-17; rev-less 404, measured
+  2026-12-16). The P2 KNOWN GAP is CLOSED by the close-out round: 02_normalize
+  emits `foods.origin_data.image_files` = `[{key, rev}, ...]` (jsonb, same
+  whitelist, priority order and cap as `image_keys`; `image_keys text[]`
+  stays the cheap non-empty gate — a dedicated column was rejected: it
+  would bump the migration head 05_load pins, and origin_data already
+  hosts read-path fields like `main_lang`). The server turns base +
+  image_files into the additive `image_urls` slot map — frozen keys
+  `{front_400, front_200, nutrition_400, ingredients_400}`; a slot is a
+  full URL only when the product carries that prefix WITH a rev, else
+  null, and a product without any usable keys gets `image_urls: null`
+  like `image_base`. P3 renders the map directly and never concatenates
+  paths itself.
+  Wire shape (one live-verified product; the folder is the
+  slash-chunked 13-padded code, `...products/590/123/450/0001/`):
+
+```json
+"image_urls": {"front_400": "https://images.openfoodfacts.org/images/products/590/123/450/0001/front_pl.231.400.jpg",
+                 "front_200": "https://images.openfoodfacts.org/images/products/590/123/450/0001/front_pl.231.200.jpg",
+                 "nutrition_400": "https://images.openfoodfacts.org/images/products/590/123/450/0001/nutrition_pl.97.400.jpg",
+                 "ingredients_400": null}
+```
+
+- **`provenance`** is `{source, source_updated_at, import_batch}` —
+  `source_updated_at` is the source product's last-modified time in the
+  repo-wide UTC wire format, `import_batch` names the loaded dump batch
+  (`import_runs.batch`); both are null for FDC rows. Together with the
+  About/Settings vintage display (P3) this is the ODbL
+  currency/attribution story.
+- **`markets`** lists the product's `product_markets` countries, primary
+  market first — the barcode route's answer to "variant" codes (a 200-style
+  code resolves to exactly ONE product; the client renders where it sells,
+  the server never selects a variant).
+- **Search semantics** (ranking, the lazy tier chain, the
+  FDC-below-OFF popularity rule) are specified once in §6a "Food search";
+  the envelope (`total`/`items`/`pagination`) is unchanged, including
+  `total` = every product the chain can page through (all language tiers,
+  calorie-filtered, deduped by product). **P4b client contract**: a query
+  whose folded form contains no run of >=3 alphanumeric characters (2-char
+  fragments, 'ła'→'la', punctuation like '---' or '!!!') returns
+  `items=[], total=0` — the server short-circuits such trigram-less
+  patterns; the type-ahead therefore holds a MIN LENGTH OF 3 (P5 SHIPPED:
+  `FoodSearchController.isSearchable` gates sub-3 AND trigram-less input on
+  both search surfaces, an inline `SearchMinLengthNotice` explains instead —
+  test-pinned; `scripts/off/README` "Market enablement" (f)). One documented
+  class gap (P5 review N4): the CLIENT gate accepts letters/digits of any
+  script (`\p{L}\p{N}`), the SERVER trigram class is folded ASCII
+  `[a-z0-9]{3,}` — a purely non-Latin query (Cyrillic/CJK/Arabic…) passes the
+  client gate and returns empty server-side (fire-then-empty); benign — the
+  short-circuit keeps it ms-cheap — accepted over duplicating unaccent
+  client-side. Multi-word queries are word-order-insensitive token ANDs on
+  the same text row.
+- **Barcode route.** Validation runs BEFORE any DB probe via the shared
+  `off_rules.normalize_barcode` (digits, 8–14, N9 junk rule — the same rule
+  the P1 loader validates with, pinned equal by tests): malformed → 400
+  `invalid_barcode`, details carries the trimmed input. A well-formed
+  unknown code → 404 `unknown_barcode` with `details.code` = the normalized
+  code (D2: the miss→prefill screen shows exactly what was scanned).
+  Lookup is exact on `source='off' AND source_id` (partial index,
+  EXPLAIN-pinned): the scanned width first, then its 0-padded GTIN-13
+  equivalent (the dump stores UPC-A products padded), deterministic when
+  both rows exist — padding is to 13 ONLY, so an 11-digit stored row is
+  reachable at its exact width but NOT from an 8/10/12-digit probe.
+  A product WITHOUT any `food_texts` row is invisible by construction
+  (the display LATERAL collapses it, same as the legacy view) and answers
+  as 404 `unknown_barcode` — P3 must render 'not in database', never a
+  half-populated detail screen (pinned by tests).
+- **Scan-miss capture (N2).** Body violations → the standard 422
+  `validation_error` envelope; success inserts `(code, derived_market,
+  created_at)` — `derived_market` from the caller's language via D4 — and
+  NO user linkage (the table is anonymous by construction,
+  admin-aggregate-only, never user-visible). Response is 202 + bare `{}`
+  (bare domain objects; nothing to return). Per-user budget
+  `SCAN_MISS_RATE_MAX` over `RATE_LIMIT_WINDOW_SECONDS` → 429
+  `rate_limited` whose `Retry-After` is DERIVED (seconds until the
+  oldest recorded hit leaves the window, window fallback; P2 close-out,
+  replacing the under-promising constant 60) from a per-`user.id`
+  `SlidingWindowLimiter`, the PAT-mint pattern. 90-day retention runs
+  out-of-band: `scripts/off/07_prune_misses.sh` (cron scheduling lands in
+  P5). Repeats are the signal — every capture is a plain insert.
+- **Rate limiting** reuses the existing pattern: the global per-IP `/api`
+  bucket covers search/detail/barcode; only scan-miss gets its own bucket
+  (the only authenticated WRITE here). No per-token bucket exists or was
+  added.
+- The shared limiter EVICTS a key whose window has fully
+  expired (empty deques are freed under the lock), so one-shot
+  keys — attacker IPs, brute-forced usernames — cannot grow the
+  counter dict without bound.
 
 ### Naming
 
@@ -643,14 +804,125 @@ No ORM, no query builder. **Alembic** owns the schema.
 - **No string-built SQL.** Bound `%s` parameters everywhere; the only
   interpolated text is whitelisted column names (`MEAL_COLUMNS`) and the
   validated schema identifier.
-- **Food search:** `pg_trgm` + `unaccent`, *not* tsvector — postgres:17 ships
-  no `polish` text-search config, and a multi-language food DB outgrows any
-  single tsvector config. Normalisation is one IMMUTABLE SQL function
-  `fold(text) = unaccent(lower(x))` shared by three GIN `gin_trgm_ops`
-  expression indexes (description, food_category, scientific_name) and the
-  query itself. Relevance = `GREATEST(similarity(…))` over those fields,
-  `id` as deterministic tiebreak. LIKE wildcards in user input are escaped,
-  so hostile or odd queries match literally and can never 500.
+- **Food search (OFF-aware since P2; aliases since P4a):** `pg_trgm` +
+  `unaccent`, *not*
+  tsvector — postgres:17 ships no `polish` text-search config, and a
+  multi-language food DB outgrows any single tsvector config. Normalisation
+  is one IMMUTABLE SQL function `fold(text) = unaccent(lower(x))` shared by
+  the query and **the match surfaces**: the GIN
+  `ix_food_texts_name_trgm` over `fold(food_texts.name)` plus — P4a,
+  migration 0009 — the GIN `ix_search_aliases_term_trgm` over
+  `fold(search_aliases.term)` (+ `ix_search_aliases_lang`). The 0001 trio
+  (description/food_category/scientific_name) is gone with the 0007 rebuild;
+  the two partial origin_data GINs 0007 added backed only the retired
+  `foods_legacy` bridge; migration 0008 (P3b) dropped the view and them with
+  it. LIKE wildcards
+  in user input are escaped, so hostile or odd queries match literally and
+  can never 500. `generic_name` is a display field, not a match target — an
+  extra GIN for it is a documented P3+ option if search quality asks.
+
+  Ranking is per requesting user, over the product tables directly (the
+  legacy UNION path through `foods_legacy` was deleted in P2). **Lazy
+  segment chain** (plan §3, executed for the perf budget): tier 0 = products
+  matching BY NAME in the user's language (one statement: user-language
+  predicate pushed into the trigram scan, so `similarity()` runs only on the
+  survivors — 398 of 3,930 candidate rows for `jogurt` on the 3.3M-product
+  pl clone; per-query timings are pinned once, below, not inline). P4a adds
+  the **alias segment** between tier 0 and the tail: when a page reaches
+  past the user-language names, a second statement matches same-language
+  `search_aliases` rows (category words from the OFF taxonomy's official
+  translations) for products with NO user-language name match, ranked by
+  the same tail keys (similarity over the folded term). Aliases are
+  language-gated — a pl alias never matches for a de user — never extend
+  the any-language tail, and the tail's NOT EXISTS pair excludes BOTH
+  user-language surfaces, so the segments partition the candidates
+  disjointly and ids never repeat. (The tier-0-UNION variant was built and
+  MEASURED out of budget first: every search pays the full alias fan-out —
+  clone jogurt 43→179ms, no-match 9→56ms — so name-sufficient searches
+  must never touch `search_aliases`; the segment shape is the task's
+  "cheap second branch".) Ranking consequence, pinned by tests: an
+  alias-only product ranks after EVERY user-language name match and before
+  any other-language row. If a page
+  reaches past the alias segment too, the third statement continues with
+  the any-language
+  tail (its own order: the product's `main_lang` → any real language → an
+  `xx` row last — 'xx' is OFF's unknown-language placeholder, never a
+  locale), excluding products tier 0 already covers so the chain partitions
+  the candidates disjointly and ids never repeat. Within a tier:
+  **D4 market boost** (products with a `product_markets` row for the
+  language-implied market rank above the rest; an `en` — or unmapped — user
+  has no market and the EXISTS is not even in the SQL; the map lives in
+  `app/off_rules.LANG_MARKET`, deployment-extendable via `LANG_MARKET_MAP`
+  (JSON env: merge over defaults, explicit `null` removes a pairing —
+  enabling a market at P5 is one env entry, no code), and the per-request
+  language is read from `user_settings.preferences.language` with the
+  server default) → **`popularity DESC NULLS LAST`** → trigram
+  **`similarity` DESC** (within that tier's matching rows) → **id** (total
+  order, stable paging). `total` counts every candidate product across all
+  tiers OR the user-language alias leg (product-DISTINCT, calorie-filtered) —
+  unchanged contract semantics. FDC rows flow
+  through the same path with their legacy fields; they carry NULL
+  popularity, so for the same language tier an OFF product ranks ABOVE an
+  FDC one — intended (the curated product catalogue wins over the generic
+  supplement; N6 keeps FDC searchable as the fallback it is).
+
+  **Read-path perf (close-out pass, honest):** the figures below are the
+  verification tester's ENDPOINT-level numbers on a 4-core box, 3.3M
+  products, pl user, `q=jogurt` page 1 — they SUPERSEDE the P2-recorded
+  latencies, which did not reproduce on this hardware:
+
+  * search page 1: endpoint p95 ~80–100ms, SQL p95 ~46ms (the per-request
+    parsing/serialization tail is what pushes the endpoint past the ~70ms
+    budget on 4 cores; the SQL budget itself holds);
+  * barcode: endpoint p95 ~15–20ms, SQL <1ms (single indexed read);
+  * deep fallback-chain pages scale with the ANY-language candidate count
+    the rest statement similarity-sorts: ~180ms at 3.3k candidates,
+    ~400ms at 5.7k, ~1.0s at 23k.
+
+- **Search aliases (P4a), measured on the clone AND live after the
+  close-out reload** (same 4-core box, 3,315,834 products + **2,036,815**
+  aliases; per-(lang,term) top-K=1500 cap; tagifier mirrors OFF — accent
+  fold + apostrophe→hyphen, `taxonomy_miss` drift counter 30,006 legacy
+  tags): SQL `search_page` p50/p95 — `nabiał` 70/72 (the closed hole: total
+  2,997), `jogurt` 99/110 (P2: 43 — the alias-aware `total` leg is the
+  delta), `mleko` 41, `woda` 58, `twaróg` 15, no-match 8 (P2: 9 — zero tax,
+  segment never runs), barcode 3 (untouched). **Budget honesty, A/B-
+  attributed** (P2 names-only vs shipped, live DB): high-cardinality common
+  tokens pay the chain-count alias leg ON TOP of the pre-existing
+  deep-scale cost — `ser` 348→789ms, en `chocolate` 1540→2288, `pizza`
+  289→409, en `yogurt` 441→547 (tester: first-hit `ser` 847ms, straddle
+  pages ~330ms). The ≤~100ms claim therefore stands ONLY for pilot-shape
+  page-1 queries (names fill tier 0: nabial 70, jogurt ~100, mleko 41,
+  twaróg 15, no-match 8); 60k+-candidate tokens are the documented
+  deep-scale class, now with explicit +0.4-0.75s attribution. Trigramless
+  Levers if hot: per-term pre-aggregated counts, partial (lang, fold(term))
+  GIN, total-lazy paging — plan §8, none built.
+- **Token-AND + zero-trigram short-circuit (P4b close-out)**: every match
+  leg (names AND aliases, all six statements) splits the folded query on
+  non-alphanumerics and requires EVERY trigram-capable token (>=3 chars of
+  [a-z0-9]) to hit the SAME row — 'jogurt naturalny' ≡ 'naturalny jogurt'
+  (KPI replay on the clone: bigram queries with <5 results 18/117 → 12/117,
+  p50 54→30ms, p95 356→188ms; the named zero-hit phrases now return 34 and
+  9 products; single-word result sets and totals are unchanged). Tokens
+  shorter than 3 chars contribute nothing (they cannot ride the GIN);
+  sub-3-char fragments are dropped, never ANDed as seq-scan filters.
+  A pattern with NO trigram-capable token short-circuits the WHOLE search
+  to ([], 0) in the domain (before any candidate statement): the pre-P4b
+  seq-scans measured '---' 18.3s, '!!!' 17.5s, 'ze' 5.9s, 'a' 12.8s on the
+  clone and are now 3.4-4.5 ms each, total 0. Consequence — 1-2 char
+  queries return EMPTY by contract; since P5 the CLIENT also never fires
+  them (min-3 + trigram-capable gate with an inline notice, §4), so the
+  short-circuit stays an honest server defense rather than a user-visible
+  dead end; LIKE wildcards in user input can no longer reach any pattern
+  at all (they are token separators; `escape_like` stays as
+  defense-in-depth).
+
+  Budget interpretation carried over from P2, restated against the pilot:
+  at PL tier-0 volumes common tokens resolve inside tier 0 for the first
+  pages, so deep pages are rare and the shipped chain is interactive for
+  the pilot. If usage makes deep pages hot, the documented levers are a
+  partial `(lang, fold(name))` GIN (tier predicates become index-only) or
+  materializing the market boost — plan §8; neither is built.
 - **Privileges.** The production target is a locked-down shared instance, so
   the least-privilege shape must work: a DBA pre-creates `DB_SCHEMA` and
   pre-installs `pg_trgm`/`unaccent`, grants only `USAGE, CREATE ON SCHEMA`,
@@ -663,6 +935,11 @@ No ORM, no query builder. **Alembic** owns the schema.
   a DBA should run plus the role and database to run it for, and exits with
   `db.EXIT_PRIVILEGES` (2) — never a SQLAlchemy traceback with local file
   paths, never a silent limp to a runtime `function unaccent does not exist`.
+  A migration that *refuses to run on the stored data* uses the sibling
+  channel: the version script raises `db.MigrationDataError` with the problem
+  rows and the fix, `env.py` prints it and exits with `db.EXIT_DATA` (3) —
+  the transaction rolls back, so the database simply stays at its previous
+  revision (0007's upgrade/downgrade preflights are the live case).
   Full contract: docs/DEPLOY.md §2.
 - **Multi-user (live since B2).** `users` (bootstrap admin seeded at startup;
   login authenticates against the table), `meals.user_id NOT NULL` (**every**
@@ -684,9 +961,55 @@ No ORM, no query builder. **Alembic** owns the schema.
   rows).
   `admin_audit_log` records every account-changing admin action **and** every
   global-recipe mutation (`recipe.create`/`update`/`delete`, target NULL).
-  `foods.language` + `UNIQUE (fdc_id, language)` are still ahead of their
-  endpoint (the B6 translation pipeline). Do not document or assume behaviour
-  that does not exist yet.
+  `app_runtime_flags` (migration `0006`) is a small `key`/`value` table holding
+  the admin-controlled overrides for process switches — v1 stores exactly
+  `registration_enabled`, seeded from `REGISTRATION_ENABLED` once and updated by
+  `POST /api/v1/admin/registration`; it holds no user content
+  (`updated_by_user_id` is operator metadata, not an audit trail).
+  Since migration 0007 `foods` is a **source-neutral product table**
+  (`UNIQUE (source, source_id)`; `off`+barcode / `fdc`+fdcId / `custom`),
+  per-language names live in `food_texts` (`UNIQUE (food_id, lang)`, origin
+  `dump|translated|manual`), market membership in `product_markets`
+  (`country`, `is_primary`), category-synonym aliases in `search_aliases`
+  (migration `0009`, P4a: `(food_id, lang, term)` unique, `kind='category'`
+  CHECKed, terms from the OFF taxonomy's official translations — the tier-0
+  alias surface; see `scripts/off/README.md` "Search aliases"), the N2 miss
+  log in `scan_misses` (anonymous by
+  construction, 90-day TTL via `scripts/off/07_prune_misses.sh`, scheduled
+  in P5) and import bookkeeping in `import_runs`. The old
+  `foods.language` + `UNIQUE (fdc_id, language)` shape and the B6 plan built
+  on it are retired — translations land as `food_texts` rows. Migration
+  `0010` (owner ruling C, 2026-12-18) re-tagged the legacy-Sample seed
+  cohort — 12 rows carrying negative legacy `fdc_id`, renumbered by the
+  operator into the reserved band 999000001+ before the 0007 upgrade — from
+  `fdc` to an honest `custom`, keeping `origin_data.legacy_fdc_id` +
+  `retagged_reason` provenance; the read path already answers
+  `fdc_id: null` for `custom` products (data-only: no shape change, the
+  loader's CANONICAL pins hold from 0009 on). The
+  `foods_legacy` compat view exposed the old column set to not-yet migrated
+  readers during P1/P2; the bridge is retired in P3b — migration 0008 drops
+  the view and its three FDC-only indexes (the partial origin_data GINs and
+  the partial `ix_foods_source_fdc` btree, whose grep + pg_stat evidence the
+  0007→0008 migration docstrings record). No runtime reader ever used them
+  after P2.
+- **OFF import pipeline (`scripts/off`, outside the app runtime).** Stages
+  00–07 fetch the nightly Parquet dump, gate/normalise it, and COPY-swap it
+  into a DEDICATED database — bulk loads must NEVER touch `dietapp-db/dietapp`
+  (or `nextcloud-db`); production is only re-pointed at the pipeline at P5.
+  The P1 benchmark settled the production load mechanics: index-build order
+  **`pre`** wins for P5 (per the P1 report: build indexes on the staged
+  tables and adopt them inside the atomic swap, so the live tables are never
+  an index-less window for serving traffic, at a modest total-time cost vs
+  `post`), and `05_load.sh` keeps re-measuring both orders with
+  `--recreate` methodology. Data contract notes P2 honors (xx-as-placeholder,
+  the 29,440-products main_lang gap, the N9 junk-code rule, GTIN width
+  normalisation) live in `scripts/off/README.md`; the server-side rules are
+  single-sourced in `app/off_rules.py` with pinned-equal copies. The P2
+  image-rev gap is CLOSED in the close-out round (`pick_image_files` carries
+  the per-image `rev` into `origin_data.image_files`; the API now emits the
+  ready `image_urls` slot map, §4). Remaining flagged work: schedule
+  `07_prune_misses.sh` (90-day scan-miss TTL) on the P5 cron pass, and the
+  P4 follow-up list in `scripts/off/README.md`.
 - Aggregate in SQL (`SUM`, `COUNT`, `GROUP BY`) rather than fetching rows and
   reducing in Python. Never issue one query per item in a range (N+1).
 - **Derived values are not columns.** `meal_type` is computed at read time

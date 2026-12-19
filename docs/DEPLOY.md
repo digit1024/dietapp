@@ -203,6 +203,19 @@ python3 scripts/migrate_legacy_sqlite.py --username digit1024
 Both scripts migrate the schema to head themselves and honour
 `DATABASE_URL`/`--database-url`.
 
+### 5a. OFF refresh pipeline (P5)
+
+The Open Food Facts catalog is refreshed by ONE scheduled entry point —
+`scripts/off/run_refresh.sh` (fetch → slice → normalize → merge-existing load
+→ artifacts → scan-miss prune; flock-guarded, disk-preflighted, fail-fast per
+stage). The full operator documentation lives in **`scripts/off/README.md`**
+("Scheduler" + "OPERATOR RUNBOOK"): systemd timer/crontab samples, the weekly
+cadence decision, the first-deploy sequence on a real instance (0006→0009
+migration window ≈30–45 s of blocked food reads for the FDC transform —
+plan a short maintenance window), and the rollback ladder. Production runs
+target the APP database and must opt in explicitly:
+`run_refresh.sh --db <POSTGRES_DB> --allow-app-db`.
+
 ## 6. Managing user accounts
 
 Two ways to administer accounts, sharing one code path (`app.users` +

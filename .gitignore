@@ -55,6 +55,8 @@ desktop.ini
 
 # Local environment
 .local
+# Local-only deployment helpers (machine-specific; not committed).
+local/
 
 # Claude settings (if you want to keep these private)
 # .claude/
