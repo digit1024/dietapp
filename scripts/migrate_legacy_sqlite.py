@@ -11,17 +11,22 @@ single-user cut-over), this script:
     * attributes every diary row to a named account, creating it if necessary;
     * lets Postgres assign fresh meal ids (the target may already contain other
       users' meals, so preserving legacy ids would collide);
-    * migrates the food/ingredient reference with ``ON CONFLICT (fdc_id,
-      language) DO NOTHING`` so it is naturally idempotent;
+    * migrates the food reference into the post-0007 product shape: one
+      ``foods`` row per fdc_id (source='fdc', source_id=str(fdcId), macros,
+      canonical ``portions``, legacy extras in ``origin_data``) plus a
+      ``food_texts`` row per language. Idempotency moved with the data —
+      ``ON CONFLICT (source, source_id)`` + ``ON CONFLICT (food_id, lang)``
+      replace the old ``(fdc_id, language)`` conflict target, so the counted
+      "inserted" is exactly the number of new ``(fdc_id, language)`` pairs;
     * **decodes the legacy double-encoded JSON** in the three foods JSON
       columns (the SQLite TEXT held a JSON string whose content is itself a
-      JSON array) and stores real ``jsonb``.
+      JSON array) and stores real ``jsonb`` under ``origin_data``.
 
 Safety:
     * meals are guarded: a target user that already has meals aborts unless
       ``--force``, which deletes that user's meals first and reports the count;
     * foods are never deleted or altered — only missing ``(fdc_id, language)``
-      rows are inserted;
+      pairs are inserted;
     * ``--dry-run`` writes nothing at all (not even the schema);
     * every write runs in one transaction and is rolled back on any validation
       or verification failure, so the target is never left half-migrated.
@@ -68,12 +73,18 @@ MEAL_INSERT_COLUMNS = (
     "user_id", "date", "time", "meal_name", "quantity", "unit", "calories",
     "protein", "carbs", "fat", "fiber", "sugar", "notes", "created_at",
 )
+# Post-0007 write shape: the legacy (fdc_id, language) row becomes a foods
+# PRODUCT plus one food_texts row per language.
 FOOD_INSERT_COLUMNS = (
-    "fdc_id", "ndb_number", "description", "food_class", "food_category",
-    "scientific_name", "language", "calories", "protein", "carbs", "fat",
+    "source", "source_id", "calories", "protein", "carbs", "fat",
+    "portions", "origin_data", "created_at", "updated_at",
+)
+# Legacy fields kept inside origin_data (as decoded jsonb — the script already
+# decodes the double-encoded TEXT; canonical portions derive from it).
+ORIGIN_KEYS = (
+    "ndb_number", "food_class", "food_category", "scientific_name",
     "all_nutrients", "food_portions", "nutrient_conversion_factors",
-    "data_type", "publication_date", "is_historical_reference", "created_at",
-    "updated_at",
+    "data_type", "publication_date", "is_historical_reference",
 )
 FOOD_JSON_COLUMNS = ("all_nutrients", "food_portions", "nutrient_conversion_factors")
 
@@ -83,8 +94,14 @@ MEAL_INSERT_SQL = (
 )
 FOOD_INSERT_SQL = (
     f"INSERT INTO foods ({', '.join(FOOD_INSERT_COLUMNS)})"
-    f" VALUES ({', '.join('%s' for _ in FOOD_INSERT_COLUMNS)})"
-    " ON CONFLICT (fdc_id, language) DO NOTHING"
+    f" VALUES ('fdc', %s, %s, %s, %s, %s, CAST(%s AS jsonb), CAST(%s AS jsonb),"
+    " %s, %s)"
+    " ON CONFLICT (source, source_id) DO NOTHING RETURNING id"
+)
+FOOD_TEXT_INSERT_SQL = (
+    "INSERT INTO food_texts (food_id, lang, name)"
+    " VALUES (%s, %s, %s)"
+    " ON CONFLICT (food_id, lang) DO NOTHING"
 )
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -537,25 +554,40 @@ def insert_meals(conn, user_id: int, records) -> int:
     return len(records)
 
 
-def _food_values(record: dict, language: str):
+def _food_product_values(record: dict):
+    """Bound parameters for FOOD_INSERT_SQL (product row) of one legacy record."""
     from psycopg.types.json import Jsonb
 
-    values = []
-    for column in FOOD_INSERT_COLUMNS:
-        if column == "language":
-            values.append(language)
-        elif column in FOOD_JSON_COLUMNS:
-            value = record[column]
-            values.append(None if value is None else Jsonb(value))
-        else:
-            values.append(record[column])
-    return values
+    from app.portions import canonical_portions
+
+    origin = {key: record.get(key) for key in ORIGIN_KEYS}
+    return [
+        str(record["fdc_id"]),  # source_id
+        record["calories"],
+        record["protein"],
+        record["carbs"],
+        record["fat"],
+        Jsonb(canonical_portions(record["food_portions"])),  # portions
+        Jsonb(origin),  # origin_data (already decoded by map_foods)
+        record["created_at"],
+        record["updated_at"],
+    ]
 
 
 def insert_foods(conn, records, language: str) -> int:
+    """Insert product + text rows; returns the number of NEW
+    (fdc_id, language) pairs — the metric the old per-row insert counted."""
     inserted = 0
     for record in records:
-        cur = conn.execute(FOOD_INSERT_SQL, _food_values(record, language))
+        # _connect() returns plain tuple rows (this script never sets dict_row).
+        row = conn.execute(FOOD_INSERT_SQL, _food_product_values(record)).fetchone()
+        food_id = row[0] if row else conn.execute(
+            "SELECT id FROM foods WHERE source = 'fdc' AND source_id = %s",
+            (str(record["fdc_id"]),),
+        ).fetchone()[0]
+        cur = conn.execute(
+            FOOD_TEXT_INSERT_SQL, (food_id, language, record["description"])
+        )
         inserted += cur.rowcount or 0
     return inserted
 
@@ -590,18 +622,25 @@ def _totals_match(source, target) -> bool:
 
 
 def _food_stats(conn, language: str, records):
-    expected_ids = sorted({r["fdc_id"] for r in records})
+    # Post-0007 the (fdc_id, language) pair reads as product JOIN text row; the
+    # decoded jsonb arrays live under origin_data, so 'double-encoded' here
+    # means a legacy JSON *string* value inside origin_data (must stay 0).
+    expected_ids = sorted({str(r["fdc_id"]) for r in records})
     if not expected_ids:
         return 0, 0, 0
+    pair_filter = (
+        " FROM foods f JOIN food_texts t ON t.food_id = f.id"
+        " WHERE t.lang = %s AND f.source = 'fdc' AND f.source_id = ANY(%s)"
+    )
     present = conn.execute(
-        "SELECT COUNT(*) FROM foods WHERE language = %s AND fdc_id = ANY(%s)",
-        (language, expected_ids),
+        f"SELECT COUNT(*){pair_filter}", (language, expected_ids)
     ).fetchone()[0]
     double_encoded = conn.execute(
-        "SELECT COUNT(*) FROM foods WHERE language = %s AND fdc_id = ANY(%s)"
-        " AND (jsonb_typeof(all_nutrients) = 'string'"
-        " OR jsonb_typeof(food_portions) = 'string'"
-        " OR jsonb_typeof(nutrient_conversion_factors) = 'string')",
+        f"SELECT COUNT(*){pair_filter} AND ("
+        " jsonb_typeof(f.origin_data->'all_nutrients') = 'string'"
+        " OR jsonb_typeof(f.origin_data->'food_portions') = 'string'"
+        " OR jsonb_typeof(f.origin_data->'nutrient_conversion_factors')"
+        " = 'string')",
         (language, expected_ids),
     ).fetchone()[0]
     return len(expected_ids), present, double_encoded
@@ -654,13 +693,19 @@ def _dry_run(settings, dest_label, source_path, args, source_meals,
                 "SELECT COUNT(*) FROM meals WHERE user_id = %s", (user_id,)
             ).fetchone()[0]
         existing_foods = set()
-        if args.foods and food_records and _table_exists(
-            conn, settings.db_schema, "foods"
+        if (
+            args.foods and food_records
+            and _table_exists(conn, settings.db_schema, "foods")
+            and _table_exists(conn, settings.db_schema, "food_texts")
         ):
-            fdc_ids = sorted({r["fdc_id"] for r in food_records})
+            # (source_id, lang) pairs that already exist (post-0007 shape).
+            fdc_ids = sorted({str(r["fdc_id"]) for r in food_records})
             existing_foods = {
                 r[0] for r in conn.execute(
-                    "SELECT fdc_id FROM foods WHERE language = %s AND fdc_id = ANY(%s)",
+                    "SELECT f.source_id FROM foods f"
+                    " JOIN food_texts t ON t.food_id = f.id"
+                    " WHERE t.lang = %s AND f.source = 'fdc'"
+                    " AND f.source_id = ANY(%s)",
                     (args.language, fdc_ids),
                 ).fetchall()
             }
@@ -702,7 +747,7 @@ def _dry_run(settings, dest_label, source_path, args, source_meals,
             print(f"    {key:<30}: {value}")
 
     if args.foods:
-        would_skip = sum(1 for r in food_records if r["fdc_id"] in existing_foods)
+        would_skip = sum(1 for r in food_records if str(r["fdc_id"]) in existing_foods)
         print("\n-- foods " + "-" * 58)
         print(f"  would insert        : {len(food_records) - would_skip}")
         print(f"  would skip (exists) : {would_skip}")

@@ -1,0 +1,32 @@
+# GS1 prefix -> market map for the OFF pipeline (plan §4 stage 2, P5 rollout markets).
+# A product matches a market when its barcode starts with any numeric prefix in
+# [prefix_lo, prefix_hi] read as `width` leading digits (EAN-8, EAN-13 and UPC-A
+# all carry the country prefix left-aligned, so taking `width` chars from the
+# code is correct for every symbiology). Facet = the OFF countries_tags entry for
+# the same market (the union rule: countries_tags ∋ facet OR EAN prefix match).
+# US/CA genuinely share the 000-139 UPC range: products there get BOTH markets
+# and the priority column breaks the is_primary tie deterministically.
+# priority: lower = preferred as primary market when a product has no stronger
+# signal (main_countries_tags is EMPTY in the whole 2026-12 dump, measured).
+prefix_lo,prefix_hi,width,iso,facet,priority
+590,590,3,PL,en:poland,1
+400,440,3,DE,en:germany,2
+30,37,2,FR,en:france,3
+500,509,3,GB,en:united-kingdom,4
+000,139,3,US,en:united-states,5
+000,139,3,CA,en:canada,6
+84,84,2,ES,en:spain,7
+80,83,2,IT,en:italy,8
+871,879,3,NL,en:netherlands,9
+54,54,2,BE,en:belgium,10
+73,73,2,SE,en:sweden,11
+76,76,2,CH,en:switzerland,12
+90,91,2,AT,en:austria,13
+560,560,3,PT,en:portugal,14
+64,64,2,FI,en:finland,15
+57,57,2,DK,en:denmark,16
+70,70,2,NO,en:norway,17
+45,49,2,JP,en:japan,18
+93,93,2,AU,en:australia,19
+94,94,2,NZ,en:new-zealand,20
+539,539,3,IE,en:ireland,21

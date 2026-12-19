@@ -1,0 +1,6 @@
+# scripts/off pipeline deps ONLY — never add these to server/requirements*.
+# Run with: python -m pip install -r scripts/off/requirements.txt
+#           (data/off/venv already carries duckdb 2.0.1; reuse it.)
+# Postgres access in 05_load.sh goes through the repo's .venv (psycopg is
+# already a server dependency — nothing new).
+duckdb==2.0.1

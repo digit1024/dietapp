@@ -15,6 +15,8 @@ import pytest
 
 from conftest import DB_SCHEMA, TEST_DATABASE_URL, create_user, reset_db, sync_conn
 
+from app import off_rules
+
 SCRIPT = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "migrate_legacy_sqlite.py"
 
 DIARY_SCHEMA = """
@@ -219,19 +221,45 @@ def test_foods_json_decoded_and_conflict_deduped(cli, tmp_path, capsys):
     assert _run(cli, sqlite_path, "--no-meals") == 0
     capsys.readouterr()
 
+    # P3b re-pin (the foods_legacy bridge is retired by 0008): the script's
+    # write shape is asserted directly on its surviving homes. What the view
+    # surfaced — decoded jsonb, the int back-cast of fdc_id, the display-row
+    # language — are exactly ``origin_data->'…'`` (the view's own expression),
+    # the CHECK-guarded ``source_id`` cast, and the legacy display pick over
+    # food_texts built from the SAME off_rules fragment recipes.py uses. The
+    # wire-level legacy shape is pinned by the endpoint tests.
     with sync_conn() as conn:
         row = conn.execute(
-            "SELECT language, jsonb_typeof(all_nutrients) AS t,"
-            " all_nutrients->0->>'type' AS kind, jsonb_typeof(food_portions) AS p"
-            " FROM foods WHERE fdc_id = 300001"
+            "SELECT CASE WHEN source_id ~ '^[0-9]+$'"
+            "     THEN source_id::integer END AS fdc_id,"
+            " jsonb_typeof(origin_data->'all_nutrients') AS t,"
+            " (origin_data->'all_nutrients'->0->>'type') AS kind,"
+            " jsonb_typeof(origin_data->'food_portions') AS p,"
+            " (SELECT tt.lang FROM food_texts tt WHERE tt.food_id = foods.id"
+            f"   ORDER BY {off_rules.legacy_display_order_sql('tt')} LIMIT 1)"
+            " AS language"
+            " FROM foods WHERE source = 'fdc' AND source_id = '300001'"
         ).fetchone()
     assert row["language"] == "en"
+    assert row["fdc_id"] == 300001
     assert row["t"] == "array"
     assert row["kind"] == "FoodNutrient"
     assert row["p"] == "array"
     assert _count("foods") == 2
 
-    # Re-run: ON CONFLICT (fdc_id, language) DO NOTHING keeps the table stable.
+    # The canonical portions bridge: legacy {"id":…,"value":…} items carry no
+    # amount/size/gramWeight, so portions must be the empty-but-valid list
+    # (never fabricated grams) while the raw array survives in origin_data.
+    with sync_conn() as conn:
+        product = conn.execute(
+            "SELECT portions, origin_data->'food_portions' AS raw"
+            " FROM foods WHERE source = 'fdc' AND source_id = '300001'"
+        ).fetchone()
+    assert product["portions"] == []
+    assert product["raw"] == [{"id": 1, "value": 2}]
+
+    # Re-run: ON CONFLICT (source, source_id) + (food_id, lang) keep the
+    # tables stable.
     assert _run(cli, sqlite_path, "--no-meals") == 0
     out = capsys.readouterr().out
     assert "inserted             : 0" in out

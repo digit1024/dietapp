@@ -1,13 +1,25 @@
 #!/usr/bin/env python3
-"""Import USDA Food Data Central JSON into the Postgres foods table.
+"""Import USDA Food Data Central JSON into the Postgres food tables.
 
 Supports both the Foundation Foods and Survey (FNDDS) JSON distributions.
-Rows are inserted with ON CONFLICT (fdc_id, language) DO NOTHING, so re-running
-is safe. JSON columns are stored natively as JSONB; the trigram search indexes
-maintain themselves (no FTS mirror to sync).
+Since migration 0007 a food is a ``foods`` PRODUCT row (source='fdc',
+source_id=str(fdcId), macros per 100 g, canonical portions, origin_data
+extras) plus one ``food_texts`` row per language (name=description). Rows are
+inserted ON CONFLICT (source, source_id) on the product and ON CONFLICT
+(food_id, lang) on the text — the direct replacement of the old
+``ON CONFLICT (fdc_id, language)`` — so re-running is safe: "skipped" still
+counts ``(fdc_id, language)`` pairs already present, and importing the same
+USDA dump under a new ``--language`` adds only the missing text row.
 
 The target database is migrated to head first (same startup path the server
 uses), so the script works against an empty database.
+
+MACRO PRECEDENCE NOTE: when a product row already exists (imported earlier in
+another language), this script keeps the FIRST-SEEN macros/origin_data and
+merges the new text in — unlike migration 0007's in-place transform, which
+prefers the 'en' row explicitly. Both orders agree for single-language or
+en-first imports; importing the same fdcId twice with different macro values
+is a source-data bug either way.
 
 Usage:
     python3 scripts/import_foods.py /path/to/FoodData_Central_foundation_food_json.json
@@ -34,18 +46,12 @@ NUTRIENT_MAP = {
     "204": "fat",       # Total lipid (fat)
 }
 
-COLUMNS = (
-    "fdc_id",
+# Legacy FDC fields that live inside foods.origin_data since 0007.
+ORIGIN_KEYS = (
     "ndb_number",
-    "description",
     "food_class",
     "food_category",
     "scientific_name",
-    "language",
-    "calories",
-    "protein",
-    "carbs",
-    "fat",
     "all_nutrients",
     "food_portions",
     "nutrient_conversion_factors",
@@ -53,12 +59,17 @@ COLUMNS = (
     "publication_date",
     "is_historical_reference",
 )
-JSON_COLUMNS = ("all_nutrients", "food_portions", "nutrient_conversion_factors")
 
-INSERT_SQL = (
-    f"INSERT INTO foods ({', '.join(COLUMNS)})"
-    f" VALUES ({', '.join('%s' for _ in COLUMNS)})"
-    " ON CONFLICT (fdc_id, language) DO NOTHING"
+FOOD_INSERT_SQL = (
+    "INSERT INTO foods (source, source_id, calories, protein, carbs, fat,"
+    " portions, origin_data)"
+    " VALUES ('fdc', %s, %s, %s, %s, %s, CAST(%s AS jsonb), CAST(%s AS jsonb))"
+    " ON CONFLICT (source, source_id) DO NOTHING RETURNING id"
+)
+TEXT_INSERT_SQL = (
+    "INSERT INTO food_texts (food_id, lang, name)"
+    " VALUES (%s, %s, %s)"
+    " ON CONFLICT (food_id, lang) DO NOTHING"
 )
 
 BATCH_SIZE = 50
@@ -118,11 +129,41 @@ def build_record(food, fallback_data_type, language):
     }
 
 
-def row_values(record):
-    return [
-        Jsonb(record[c]) if c in JSON_COLUMNS else record[c]
-        for c in COLUMNS
-    ]
+def write_record(conn, record):
+    """Land one mapped USDA food as product + text rows.
+
+    Returns True when this (fdc_id, language) pair was new — the direct
+    equivalent of the old per-row INSERT count. An existing product keeps its
+    first-seen macros (translations of one product share them by design).
+    """
+    from app.portions import canonical_portions
+
+    source_id = str(record["fdc_id"])
+    origin = {key: record.get(key) for key in ORIGIN_KEYS}
+    portions = canonical_portions(record["food_portions"])
+
+    # Plain tuple rows here (the script never sets dict_row): id is column 0.
+    row = conn.execute(
+        FOOD_INSERT_SQL,
+        (
+            source_id,
+            record["calories"],
+            record["protein"],
+            record["carbs"],
+            record["fat"],
+            Jsonb(portions),
+            Jsonb(origin),
+        ),
+    ).fetchone()
+    if row is None:  # product exists (another language was imported first)
+        row = conn.execute(
+            "SELECT id FROM foods WHERE source = 'fdc' AND source_id = %s",
+            (source_id,),
+        ).fetchone()
+    cur = conn.execute(
+        TEXT_INSERT_SQL, (row[0], record["language"], record["description"])
+    )
+    return cur.rowcount > 0
 
 
 def import_foods(conn, foods, fallback_data_type, language):
@@ -130,31 +171,34 @@ def import_foods(conn, foods, fallback_data_type, language):
     for i, food in enumerate(foods, start=1):
         try:
             record = build_record(food, fallback_data_type, language)
+            if write_record(conn, record):
+                imported += 1
+            else:
+                skipped += 1
         except (KeyError, TypeError, ValueError) as exc:
             print(f"  ! skipping fdcId={food.get('fdcId')!r}: {exc}")
             errors += 1
-            continue
 
-        cur = conn.execute(INSERT_SQL, row_values(record))
-        if cur.rowcount:
-            imported += 1
-        else:
-            skipped += 1
-
+        # No `continue` on the error path: the commit boundary must fire on
+        # EVERY iteration index. A malformed LAST record used to skip the
+        # `i == len(foods)` commit, so the trailing partial batch (up to
+        # BATCH_SIZE-1 rows) was never committed — the in-transaction
+        # COUNT(*) below still saw it and reported success, then conn.close()
+        # rolled every uncommitted row away (B2 regression).
         if i % BATCH_SIZE == 0 or i == len(foods):
             conn.commit()
             print(f"  {i / len(foods) * 100:5.1f}%  imported={imported} skipped={skipped} errors={errors}")
     return imported, skipped, errors
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("json_path", help="path to the Food Data Central JSON file (required)")
     ap.add_argument("--language", default="en",
                     help="language tag for the imported rows (default: en)")
     ap.add_argument("--database-url",
                     help="Postgres DSN (default: the server's DATABASE_URL setting)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     source = pathlib.Path(args.json_path).expanduser()
     if not source.is_file():
