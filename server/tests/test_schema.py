@@ -37,9 +37,12 @@ EPHEMERAL_DB = f"dietapp_mig_probe_{os.getpid()}"
 EPHEMERAL_SCHEMA = "probe_schema"
 APP_TABLES = (
     "users", "meals", "user_settings", "foods", "admin_audit_log",
-    "recipes", "recipe_ingredients", "personal_access_tokens", "user_profile",
+    # 0012 (P6a): renamed from recipes / recipe_ingredients (pure rename).
+    "templates", "template_items", "personal_access_tokens", "user_profile",
     # 0006: persisted runtime switches (admin registration override).
     "app_runtime_flags",
+    # 0011 (P6a): composite meal items (history-frozen per-100 snapshots).
+    "meal_items",
     # 0007: OFF product schema (foods was rebuilt in place; these are new).
     "food_texts", "product_markets", "scan_misses", "import_runs",
     # 0009 (P4a): category-synonym search aliases.
@@ -272,8 +275,8 @@ def _constraints(table: str) -> dict:
     return {r["conname"]: r for r in rows}
 
 
-def test_recipes_table_shape(client):
-    cols = _columns("recipes")
+def test_templates_table_shape(client):
+    cols = _columns("templates")
     assert set(cols) == {
         "id", "owner_id", "name", "description", "servings",
         "created_by", "created_at", "updated_at",
@@ -284,24 +287,58 @@ def test_recipes_table_shape(client):
     assert cols["servings"]["is_nullable"] == "NO"
     assert cols["servings"]["data_type"] == "double precision"
 
-    constraints = _constraints("recipes")
-    # Deleting an owner removes their private recipes; deleting the creating
-    # admin keeps global-library history (created_by → NULL).
-    assert constraints["recipes_owner_id_fkey"]["confdeltype"] == "c"
-    assert constraints["recipes_created_by_fkey"]["confdeltype"] == "n"
-    assert "ck_recipes_servings_positive" in constraints
+    constraints = _constraints("templates")
+    # Deleting an owner removes their private templates; deleting the creating
+    # admin keeps global-library history (created_by → NULL). 0012 renamed the
+    # objects; the semantics (confdeltype) SURVIVED the rename — that survival
+    # is what this re-pinned test now proves.
+    assert constraints["templates_owner_id_fkey"]["confdeltype"] == "c"
+    assert constraints["templates_created_by_fkey"]["confdeltype"] == "n"
+    assert "ck_templates_servings_positive" in constraints
 
 
-def test_recipe_ingredients_table_shape(client):
-    cols = _columns("recipe_ingredients")
-    assert set(cols) == {"id", "recipe_id", "food_id", "grams", "position"}
-    for name in ("recipe_id", "food_id", "grams", "position"):
+def test_template_items_table_shape(client):
+    cols = _columns("template_items")
+    assert set(cols) == {"id", "template_id", "food_id", "grams", "position"}
+    for name in ("template_id", "food_id", "grams", "position"):
         assert cols[name]["is_nullable"] == "NO"
     assert cols["grams"]["data_type"] == "double precision"
 
-    constraints = _constraints("recipe_ingredients")
-    assert constraints["recipe_ingredients_recipe_id_fkey"]["confdeltype"] == "c"
-    assert "ck_recipe_ingredients_grams_positive" in constraints
+    constraints = _constraints("template_items")
+    assert constraints["template_items_template_id_fkey"]["confdeltype"] == "c"
+    assert "ck_template_items_grams_positive" in constraints
+
+
+def test_meal_items_table_shape(client):
+    """0011 contract: line fields, the grams CHECK band, the snapshot object
+    CHECK, and the two FK flavours (meal CASCADE / food SET NULL)."""
+    cols = _columns("meal_items")
+    assert set(cols) == {
+        "id", "meal_id", "position", "food_id", "label", "grams", "unit",
+        "macro_snapshot", "created_at",
+    }
+    for name in ("meal_id", "position", "label", "grams", "unit",
+                 "macro_snapshot", "created_at"):
+        assert cols[name]["is_nullable"] == "NO", name
+    assert cols["food_id"]["is_nullable"] == "YES"
+    assert cols["grams"]["data_type"] == "double precision"
+    assert cols["macro_snapshot"]["data_type"] == "jsonb"
+    assert cols["created_at"]["data_type"] == "timestamp with time zone"
+
+    constraints = _constraints("meal_items")
+    assert constraints["meal_items_meal_id_fkey"]["confdeltype"] == "c"
+    assert constraints["meal_items_food_id_fkey"]["confdeltype"] == "n"
+    assert "ck_meal_items_grams" in constraints
+    assert "ck_meal_items_snapshot_object" in constraints
+
+    # The deprecated mirrors: quantity/unit turned NULLABLE (a multi-item v2
+    # header has no single mirror); meal_name + calories stayed NOT NULL —
+    # every write path maintains them for the v1 wire (compat matrix).
+    meal_cols = _columns("meals")
+    assert meal_cols["quantity"]["is_nullable"] == "YES"
+    assert meal_cols["unit"]["is_nullable"] == "YES"
+    assert meal_cols["meal_name"]["is_nullable"] == "NO"
+    assert meal_cols["calories"]["is_nullable"] == "NO"
 
 
 def test_personal_access_tokens_table_shape(client):
@@ -579,13 +616,17 @@ def test_required_indexes_exist(client):
         "ix_product_markets_country",
         "ix_scan_misses_code",
         "ix_scan_misses_created_at",
-        "ix_recipe_ingredients_food",
+        "ix_template_items_food",
         "ix_admin_audit_log_actor",
         "ix_admin_audit_log_target",
         "ix_admin_audit_log_created",
-        "ix_recipes_owner",
-        "ix_recipe_ingredients_recipe",
+        "ix_templates_owner",
+        "ix_template_items_template",
         # 0009 (P4a): the category-alias surfaces tier 0 reads.
+        # 0011 (P6a): the meal-item access paths.
+        "ix_meal_items_meal",
+        "ix_meal_items_food",
+        "ix_meal_items_label_trgm",
         "ix_search_aliases_term_trgm",
         "ix_search_aliases_lang",
         "uq_search_aliases_food_id_lang_term",

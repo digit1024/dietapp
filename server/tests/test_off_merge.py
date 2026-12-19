@@ -15,7 +15,7 @@ Contract pinned here:
   scripts/import_foods.py, one custom row, one hand-seeded alias row,
   product_markets, multi-language food_texts) SURVIVE the swap under FRESH
   ids outside the stage-off id range, origin_data verbatim;
-* recipe_ingredients.food_id is re-anchored inside the same transaction:
+* template_items.food_id is re-anchored inside the same transaction:
   carried fdc/custom lines follow their product; an old OFF line moves to
   the new batch's row for the SAME barcode (source_id is the stable key —
   ids are not); a line whose OFF product VANISHED from the new dump keeps
@@ -206,14 +206,14 @@ def _display_name(conn, food_id):
     return row["name"] if row else None
 
 
-def _recipe_lines(conn, recipe_id):
+def _template_lines(conn, template_id):
     return conn.execute(
         "SELECT ri.position, ri.food_id, f.source, f.source_id,"
         f" (SELECT t.name FROM food_texts t WHERE t.food_id = f.id"
         f"  ORDER BY {off_rules.legacy_display_order_sql('t')} LIMIT 1) AS name"
-        f" FROM \"{SCRATCH_SCHEMA}\".recipe_ingredients ri"
+        f" FROM \"{SCRATCH_SCHEMA}\".template_items ri"
         f" JOIN \"{SCRATCH_SCHEMA}\".foods f ON f.id = ri.food_id"
-        " WHERE ri.recipe_id = %s ORDER BY ri.position", (recipe_id,)).fetchall()
+        " WHERE ri.template_id = %s ORDER BY ri.position", (template_id,)).fetchall()
 
 
 def _seed_user_pl(conn):
@@ -303,12 +303,12 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
                      " VALUES (%s, 'pl', 'Nabial', 'category')", (orig_ids["1001"],))
 
         recipe = conn.execute(
-            "INSERT INTO recipes (owner_id, name, servings) VALUES (%s,"
-            " 'P5 merge recipe', 2) RETURNING id", (uid,)).fetchone()["id"]
+            "INSERT INTO templates (owner_id, name, servings) VALUES (%s,"
+            " 'P5 merge template', 2) RETURNING id", (uid,)).fetchone()["id"]
 
         def line(food_id, position, grams=100.0):
-            conn.execute("INSERT INTO recipe_ingredients"
-                         " (recipe_id, food_id, grams, position) VALUES (%s,%s,%s,%s)",
+            conn.execute("INSERT INTO template_items"
+                         " (template_id, food_id, grams, position) VALUES (%s,%s,%s,%s)",
                          (recipe, food_id, grams, position))
 
         line(orig_ids["1001"], 0)
@@ -340,7 +340,7 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
         assert (_display_name(conn, carried["manual-domowy-1"]["id"])
                 == display_before["custom"])
         # recipe lines followed the CARRIED ids (same products, new ids)
-        ids_after_a = [r["food_id"] for r in _recipe_lines(conn, recipe)]
+        ids_after_a = [r["food_id"] for r in _template_lines(conn, recipe)]
         assert ids_after_a == [carried["1001"]["id"], carried["manual-domowy-1"]["id"]]
         # the hand-seeded FDC alias row rode along
         assert conn.execute("SELECT count(*) AS n FROM search_aliases WHERE food_id = %s",
@@ -355,7 +355,7 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
         assert notes["merge"]["preserved_fdc"] == 3
         assert notes["merge"]["preserved_custom"] == 1
         assert notes["merge"]["carried_off_vanished"] == 0
-        assert notes["merge"]["recipe_lines_rewritten"] == 2
+        assert notes["merge"]["template_lines_rewritten"] == 2
         assert notes["checks_ok"] is True
 
         # recipe lines ON OFF PRODUCTS: X1 (reanchor case) + X2 (vanish case)
@@ -365,6 +365,29 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
                           (VANISHED_CODE,)).fetchone()["id"]
         line(x1, 2, 50.0)
         line(x2, 3, 75.0)
+
+        # P6a DIARY lines (meal_items): frozen-snapshot history riding the
+        # swap. Four cases across batch B: an fdc ref (CARRIED -> remap), the
+        # reanchor barcode (remap), the carried-vanished X2 (remap) and the
+        # UNreferenced vanished X5 (NOT carried -> the ref must read NULL,
+        # never mis-point onto whatever id 5 became).
+        x5 = conn.execute("SELECT id FROM foods WHERE source = 'off'"
+                          " AND source_id = %s", (DROPPED_CODE,)).fetchone()["id"]
+        meal = conn.execute(
+            "INSERT INTO meals (user_id, date, time, meal_name, calories)"
+            " VALUES (%s, '2026-12-01', '08:00', 'merge diary', 10)"
+            " RETURNING id", (uid,)).fetchone()["id"]
+        diary_targets = {}
+        for pos, (label, fid) in enumerate((
+                ("yog", carried["1002"]["id"]), ("x1", x1), ("x2", x2), ("x5", x5))):
+            conn.execute(
+                "INSERT INTO meal_items (meal_id, position, food_id, label,"
+                " grams, unit, macro_snapshot)"
+                " VALUES (%s, %s, %s, %s, 100, 'g',"
+                " '{\"calories\": 100}')", (meal, pos, fid, label))
+            diary_targets[label] = fid
+        conn.execute("UPDATE meals SET quantity = 1, unit = 'g' WHERE id = %s",
+                     (meal,))  # v1-shape mirror parity is irrelevant here
 
     # ---- batch B (the REFRESH case): reanchor / carry-vanished / replace ------
     codes_b = [(c, f"Produkt {c}") for c in B_CODES]
@@ -388,7 +411,7 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
         assert conn.execute("SELECT 1 FROM foods WHERE source_id = %s",
                             (DROPPED_CODE,)).fetchone() is None  # gone, by design
 
-        lines = _recipe_lines(conn, recipe)
+        lines = _template_lines(conn, recipe)
         assert len(lines) == 4  # recipe ingredient COUNT preserved
         by_pos = {r["position"]: r for r in lines}
         # 0/1: fdc/custom re-carried; display names byte-identical
@@ -413,14 +436,37 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
         assert notes["merge"]["preserved_custom"] == 1
         assert notes["merge"]["carried_off_vanished"] == 1  # X2
         assert notes["merge"]["reanchored_off"] == 1        # X1 (id MOVED 1 -> 4)
-        assert notes["merge"]["recipe_lines_rewritten"] == 2  # X1 + X2 lines moved
+        assert notes["merge"]["template_lines_rewritten"] == 2  # X1 + X2 lines moved
+        # P6a diary refs: exactly ONE unresolvable link NULLed (X5, not
+        # carried — the snapshot IS the history), the other three followed
+        # their products (fdc carry, barcode reanchor, X2 carry).
+        assert notes["merge"]["diary_refs_nulled"] == 1
         assert notes["checks_ok"] is True
+
+        # re-point the diary refs by label and read them back
+        diary_rows = conn.execute(
+            "SELECT i.label, i.food_id, f.source, f.source_id, t.name"
+            " FROM meal_items i LEFT JOIN foods f ON f.id = i.food_id"
+            " LEFT JOIN LATERAL (SELECT t2.name FROM food_texts t2"
+            "   WHERE t2.food_id = f.id"
+            "   ORDER BY (t2.lang = 'en') DESC, t2.lang LIMIT 1) t ON TRUE"
+            " ORDER BY i.position").fetchall()
+        d = {r["label"]: r for r in diary_rows}
+        assert d["yog"]["source"] == "fdc" and d["yog"]["source_id"] == "1002"
+        assert d["x1"]["source_id"] == REANCHOR_CODE
+        assert d["x1"]["name"] == "Produkt zmienny"   # follows the NEW row
+        assert d["x2"]["source"] == "off" and d["x2"]["source_id"] == VANISHED_CODE
+        assert d["x5"]["food_id"] is None             # NULL, not mis-pointed
+        # the snapshot never moved
+        assert all(r for r in conn.execute(
+            "SELECT macro_snapshot->>'calories' = '100' FROM meal_items"
+        ).fetchall())
 
     # ---- idempotence: same batch re-runs are a no-op / converge ---------------
     with _conn() as conn:
         snapshot = conn.execute(
             "SELECT id, source, source_id FROM foods ORDER BY id").fetchall()
-        snap_lines = [r["food_id"] for r in _recipe_lines(conn, recipe)]
+        snap_lines = [r["food_id"] for r in _template_lines(conn, recipe)]
     capsys.readouterr()  # flush batch-B output so the skip assertion is exact
     assert _load(tmp_path, "--merge-existing") == 0  # no --force: skipped
     assert "already swapped — skipping" in capsys.readouterr().out
@@ -431,7 +477,7 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
         again = conn.execute(
             "SELECT id, source, source_id FROM foods ORDER BY id").fetchall()
         assert again == snapshot  # deterministic carry ids: byte-stable re-run
-        assert [r["food_id"] for r in _recipe_lines(conn, recipe)] == snap_lines
+        assert [r["food_id"] for r in _template_lines(conn, recipe)] == snap_lines
 
     # ---- verify-only parity stays green with carry rows in place --------------
     capsys.readouterr()
@@ -440,7 +486,8 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
     assert all(checks["index_parity"].values())
     assert all(checks["check_parity"].values())
     assert (checks["orphan_texts"] == checks["orphan_markets"]
-            == checks["orphan_aliases"] == checks["dangling_recipe_refs"] == 0)
+            == checks["orphan_aliases"] == checks["dangling_template_refs"]
+            == checks["dangling_diary_refs"] == 0)
 
     # ---- same batch, pre index-order reload (both orders must merge) ---------
     capsys.readouterr()
@@ -448,7 +495,7 @@ def test_merge_existing_carries_preserves_and_reanchors(scratch_db, tmp_path, ca
     with _conn() as conn:
         assert conn.execute(
             "SELECT id, source, source_id FROM foods ORDER BY id").fetchall() == snapshot
-        assert [r["food_id"] for r in _recipe_lines(conn, recipe)] == snap_lines
+        assert [r["food_id"] for r in _template_lines(conn, recipe)] == snap_lines
 
     # ---- FDC/custom wire shape unchanged after the merge -----------------------
     custom_item = _search_first_item(uid, "Domowy")
@@ -476,10 +523,10 @@ def test_merge_recarries_across_generations_and_evicts_when_unreferenced(
         phantom_id = conn.execute(
             "SELECT id FROM foods WHERE source = 'off' AND source_id = %s",
             (VANISHED_CODE,)).fetchone()["id"]
-        recipe = conn.execute("SELECT id FROM recipes ORDER BY id LIMIT 1"
+        recipe = conn.execute("SELECT id FROM templates ORDER BY id LIMIT 1"
                               ).fetchone()["id"]
-        line3 = conn.execute("SELECT food_id FROM recipe_ingredients"
-                             " WHERE recipe_id = %s AND position = 3",
+        line3 = conn.execute("SELECT food_id FROM template_items"
+                             " WHERE template_id = %s AND position = 3",
                              (recipe,)).fetchone()["food_id"]
         assert line3 == phantom_id
 
@@ -491,8 +538,8 @@ def test_merge_recarries_across_generations_and_evicts_when_unreferenced(
         ph = conn.execute("SELECT id FROM foods WHERE source = 'off'"
                           " AND source_id = %s", (VANISHED_CODE,)).fetchone()
         assert ph is not None  # survived the third merge
-        assert conn.execute("SELECT food_id FROM recipe_ingredients"
-                            " WHERE recipe_id = %s AND position = 3",
+        assert conn.execute("SELECT food_id FROM template_items"
+                            " WHERE template_id = %s AND position = 3",
                             (recipe,)).fetchone()["food_id"] == ph["id"]
         assert _display_name(conn, ph["id"]) == f"Produkt {VANISHED_CODE}"
         notes = json.loads(conn.execute(
@@ -505,14 +552,14 @@ def test_merge_recarries_across_generations_and_evicts_when_unreferenced(
         # 2 carried aliases = fdc1001's hand-seeded row + the phantom's
         # stage-alias row carried with it at generation B
         assert notes["merge"]["carry_child_counts"]["search_aliases"] == 2
-        assert conn.execute("SELECT count(*) AS n FROM recipe_ingredients"
+        assert conn.execute("SELECT count(*) AS n FROM template_items"
                             ).fetchone()["n"] == 4
         assert len(conn.execute("SELECT id FROM foods WHERE source = 'off'"
                                 ).fetchall()) == n_c + 1  # stage + phantom
 
     # ---- eviction: un-reference the line, THEN the next refresh may drop it --
     with _conn() as conn:
-        conn.execute("DELETE FROM recipe_ingredients WHERE recipe_id = %s"
+        conn.execute("DELETE FROM template_items WHERE template_id = %s"
                      " AND position = 3", (recipe,))
     assert _write_batch(tmp_path, "off-synD-20261220",
                         [(c, f"Produkt {c}") for c in B_CODES])
@@ -526,7 +573,7 @@ def test_merge_recarries_across_generations_and_evicts_when_unreferenced(
         assert notes["merge"]["carried_off_vanished"] == 0
         assert notes["merge"]["preserved_fdc"] == 3  # fdc/custom untouched
         assert notes["merge"]["preserved_custom"] == 1
-        assert conn.execute("SELECT count(*) AS n FROM recipe_ingredients"
+        assert conn.execute("SELECT count(*) AS n FROM template_items"
                             ).fetchone()["n"] == 3
         # (the phantom's old id may be REUSED by another row in the fresh
         # stage/carry — ids are not stable keys, which is exactly why the

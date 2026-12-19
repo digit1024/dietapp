@@ -483,7 +483,9 @@ class _FakeLoad:
     def scalar(self, sqltext, params=None):
         if "to_regclass" in sqltext:
             return self.stale_old
-        if "recipe_ingredients" in sqltext:
+        if "meal_items" in sqltext:  # P6a diary-line count (added to preflight)
+            return self.scalars.get("diary", 0)
+        if "template_items" in sqltext:
             return self.scalars["recipes"]
         if "IS DISTINCT FROM" in sqltext:
             return self.scalars["non_off"]
@@ -491,6 +493,17 @@ class _FakeLoad:
 
     def x(self, sqltext, params=None):
         self.writes.append(sqltext)
+
+
+def test_preflight_refuses_diary_carrying_target(capsys):
+    """P6a: a target holding meal_items is non-off diary data — the plain
+    swap must refuse it exactly like fdc/custom rows (merge mode handles it)."""
+    load = _FakeLoad({"non_off": 0, "recipes": 0, "diary": 5})
+    with pytest.raises(SystemExit) as exc:
+        offload.preflight_target(load)
+    assert exc.value.code != 0
+    assert "5 meal_items rows" in capsys.readouterr().err
+    assert load.writes == []
 
 
 def test_preflight_passes_off_only_target(capsys):
@@ -524,7 +537,8 @@ def test_preflight_merge_flag_lifts_only_the_refusal(capsys):
     load = _FakeLoad({"non_off": 7, "recipes": 3})
     offload.preflight_target(load, merge=True)  # must NOT raise
     out = capsys.readouterr().out
-    assert "merge-existing: target holds 7 non-off foods rows and 3 " in out
+    assert ("merge-existing: target holds 7 non-off foods rows, 3 "
+            "template_items rows and 0 meal_items rows") in out
     assert load.writes == []  # preflight itself still writes nothing
     # N5 residue cleanup rides along unchanged in merge mode
     load = _FakeLoad({"non_off": 1, "recipes": 0}, stale_old=True)
@@ -750,7 +764,10 @@ def test_loader_swaps_the_alias_table_too():
     loader_src = (SCRIPT.parent / "05_load.py").read_text(encoding="utf-8")
     # Head pin moved with 0010 (data-only re-tag; object set unchanged): the
     # loader accepts 0009 AND 0010 and still refuses anything else.
-    assert 'if head not in ("0009", "0010"):' in loader_src
+    # P6a: 0011/0012 accepted after review (swap-table object sets unchanged;
+    # the loader's template/meal-item handling was renamed in lockstep — the
+    # refusal stands for any FUTURE shape-changing head).
+    assert 'if head not in ("0009", "0010", "0011", "0012"):' in loader_src
 
 
 def test_migration_0009_matches_the_loader_pins():

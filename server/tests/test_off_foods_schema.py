@@ -314,7 +314,7 @@ def test_0007_transform_merge_and_downgrade_cycle(probe_url):
             t: conn.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"]
             for t in ("foods", "food_texts", "product_markets")
         }
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
     with _probe_conn(probe_url) as conn:
         assert conn.execute(
             "SELECT count(*) AS n FROM information_schema.views"
@@ -432,7 +432,7 @@ def test_0007_transform_merge_and_downgrade_cycle(probe_url):
     # 8. Re-upgrade over REAL data: the transform is re-runnable end to end,
     #    landing at 0009 — bridge still retired (0008), aliases table added
     #    (0009), cleanly, over real data.
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
     with _probe_conn(probe_url) as conn:
         again = conn.execute(
             "SELECT id, calories FROM foods WHERE source = 'fdc' AND source_id = '777'"
@@ -445,7 +445,7 @@ def test_0007_transform_merge_and_downgrade_cycle(probe_url):
         assert counted["n"] == 3
         assert conn.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone()["version_num"] == "0010"  # head (0010 is data-only)
+        ).fetchone()["version_num"] == "0010"  # head AT PLAN TIME (0010 is data-only; P6a's 0011/0012 walks live in test_migration_p6a.py — these files stage rows under the PRE-P6a object names)
         assert conn.execute(
             "SELECT count(*) AS n FROM information_schema.views"
             " WHERE table_schema = %s AND table_name = 'foods_legacy'",
@@ -722,7 +722,7 @@ def test_downgrade_preflight_aborts_with_words_and_rolls_back(probe_url, capsys)
 
     settings = Settings(database_url=probe_url, db_schema=PROBE_SCHEMA)
     cfg = _alembic_config(settings)
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
     command.downgrade(cfg, "0007")  # 0008's recreate: view + FDC indexes back
 
     with _probe_conn(probe_url) as conn:
@@ -837,7 +837,7 @@ def test_upgrade_preflight_rejects_unexpressable_fdc_ids(probe_url, capsys):
             )
 
     with pytest.raises(SystemExit) as raised:
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0010")
     assert raised.value.code == EXIT_DATA
     err = capsys.readouterr().err
     assert "3 legacy food row(s)" in err
@@ -855,7 +855,7 @@ def test_upgrade_preflight_rejects_unexpressable_fdc_ids(probe_url, capsys):
         ).fetchone()["c"] == 3
         conn.execute("DELETE FROM foods")  # operator's repair
 
-    command.upgrade(cfg, "head")  # and now the migration runs clean
+    command.upgrade(cfg, "0010")  # and now the migration runs clean
     with _probe_conn(probe_url) as conn:
         assert conn.execute(
             "SELECT version_num FROM alembic_version"

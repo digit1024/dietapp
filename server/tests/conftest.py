@@ -186,7 +186,8 @@ def reset_db() -> None:
     with sync_conn() as conn:
         conn.execute(
             "TRUNCATE users, meals, foods, user_settings, admin_audit_log,"
-            " recipes, recipe_ingredients, personal_access_tokens, user_profile,"
+            " templates, template_items, meal_items, personal_access_tokens,"
+            " user_profile,"
             " food_texts, product_markets, scan_misses, import_runs,"
             " search_aliases"
             " RESTART IDENTITY CASCADE"
@@ -306,7 +307,13 @@ def sample_meal(**overrides):
 def seed_meals(meals, owner_id: int | None = None):
     """Insert meals straight into Postgres, owned by `owner_id` (default: the
     seeded admin). Returns wire-shaped dicts (serialised through the domain
-    layer's own row mapper)."""
+    layer's own row mapper).
+
+    P6a: these are deliberately FLAT-ONLY rows (no meal_items) — the exact
+    pre-P6 storage shape — so the inherited suite continuously exercises the
+    summary read's FLAT FALLBACK arm. API-written v1 bodies DO get an item
+    (the compatibility shim); composite seeding goes through
+    `seed_meal_v2`/the endpoints."""
     from app import aggregate
 
     with sync_conn() as conn:
@@ -322,6 +329,65 @@ def seed_meals(meals, owner_id: int | None = None):
             ).fetchone()
             created.append(aggregate._meal_dict(row))
         return created
+
+
+def seed_meal_items(meal_id: int, items, created_at=None):
+    """Insert meal_items rows directly (migration-rehearsal and ranking tests).
+    `items`: dicts of label/grams/unit[/food_id/snapshot]; the snapshot follows
+    the 0011 backfill convention when not given explicitly: per-100-of-unit =
+    flat * 100 / grams."""
+    import json as _json
+
+    from app import aggregate
+
+    with sync_conn() as conn:
+        row = conn.execute("SELECT created_at, meal_name FROM meals WHERE id = %s",
+                           (meal_id,)).fetchone()
+        stamp = created_at or row["created_at"]
+        for position, item in enumerate(items):
+            grams = float(item["grams"])
+            snapshot = item.get("snapshot")
+            if snapshot is None:
+                macros = {
+                    key: (None if item.get(key) is None
+                          else float(item[key]) * 100.0 / grams)
+                    for key in aggregate.SNAPSHOT_MACRO_KEYS
+                }
+                snapshot = _json.loads(aggregate._snapshot_json(
+                    macros, source=item.get("source", "legacy"),
+                    origin=item.get("origin", "legacy"),
+                ))
+            conn.execute(
+                "INSERT INTO meal_items (meal_id, position, food_id, label, grams,"
+                " unit, macro_snapshot, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, CAST(%s AS jsonb), %s)",
+                (meal_id, position, item.get("food_id"), item["label"], grams,
+                 item.get("unit", "g"), _json.dumps(snapshot), stamp),
+            )
+        return meal_id
+
+
+def sample_item(food_id=None, grams=100, label=None, **macros):
+    """A valid v2 meal-item payload (per-100 macros for free-text items)."""
+    item = {"grams": grams}
+    if food_id is not None:
+        item["food_id"] = food_id
+    if label is not None:
+        item["label"] = label
+    for key in ("calories", "protein", "carbs", "fat", "fiber", "sugar"):
+        if key in macros:
+            item[key] = macros.pop(key)
+    item.update(macros)  # unit and any remaining keys pass through
+    return item
+
+
+def sample_meal_v2(date="2024-01-15", time="12:30", items=None, **overrides):
+    """A valid POST /meals v2 payload."""
+    meal = {"date": date, "time": time,
+            "items": items if items is not None else [sample_item(grams=100, label="Free text",
+                                                                  calories=400)]}
+    meal.update(overrides)
+    return meal
 
 
 def seed_foods(rows):

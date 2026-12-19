@@ -128,7 +128,7 @@ def test_live_path_legacy_seed_renumber_retag_cycle(probe_url):
         assert conn.execute(
             "SELECT count(*) AS n FROM foods WHERE fdc_id <= 0").fetchone()["n"] == 0
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
 
     with _probe_conn(probe_url) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version"). \
@@ -174,7 +174,7 @@ def test_replay_idempotent_and_downgrade_restores(probe_url):
     with _probe_conn(probe_url) as conn:
         _seed_legacy(conn)
         assert _renumber(conn) == 3
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
 
     with _probe_conn(probe_url) as conn:
         before = conn.execute(
@@ -205,7 +205,7 @@ def test_replay_idempotent_and_downgrade_restores(probe_url):
         assert "legacy_fdc_id" not in restored["origin_data"]
         assert "retagged_reason" not in restored["origin_data"]
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
     with _probe_conn(probe_url) as conn:
         assert conn.execute(
             "SELECT count(*) AS n FROM foods WHERE source = 'custom' "
@@ -230,7 +230,7 @@ def test_band_row_without_sample_marker_refuses(probe_url, capsys):
          "origin_data": '{"data_type": "Foundation"}'},
     ])
     with pytest.raises(SystemExit) as ei:
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0010")
     assert ei.value.code == EXIT_DATA
     assert "Cannot upgrade 0010" in capsys.readouterr().err
 
@@ -242,7 +242,7 @@ def test_band_row_without_sample_marker_refuses(probe_url, capsys):
             (str(_BASE + 500),)).fetchone()["source"] == "fdc"
 
         conn.execute("DELETE FROM foods")  # the operator's repair
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
     with _probe_conn(probe_url) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version") \
             .fetchone()["version_num"] == "0010"
@@ -258,7 +258,7 @@ def test_custom_collision_refuses_then_runs_after_repair(probe_url, capsys):
         {"source": "custom", "source_id": band, "origin_data": "{}"},
     ])
     with pytest.raises(SystemExit) as ei:
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "0010")
     assert ei.value.code == EXIT_DATA
     assert "collide" in capsys.readouterr().err
 
@@ -266,7 +266,7 @@ def test_custom_collision_refuses_then_runs_after_repair(probe_url, capsys):
         assert conn.execute("SELECT version_num FROM alembic_version") \
             .fetchone()["version_num"] == "0009"
         conn.execute("DELETE FROM foods WHERE source = 'custom'")
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "0010")
     with _probe_conn(probe_url) as conn:
         assert conn.execute(
             "SELECT source FROM foods WHERE source_id = %s",
@@ -276,7 +276,7 @@ def test_custom_collision_refuses_then_runs_after_repair(probe_url, capsys):
 def test_empty_target_is_a_noop(probe_url):
     settings = _settings(probe_url)
     cfg = _alembic_config(settings)
-    command.upgrade(cfg, "head")  # never had a legacy cohort at all
+    command.upgrade(cfg, "0010")  # never had a legacy cohort at all
     with _probe_conn(probe_url) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version") \
             .fetchone()["version_num"] == "0010"

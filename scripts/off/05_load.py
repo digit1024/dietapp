@@ -9,22 +9,22 @@ Mechanism (plan §4 stage 6):
   0. Preflight (B1/N5): stale *_old tables from an interrupted run are
      dropped with a warning (the swap txn is atomic; *_old can only be
      post-swap debris, never a rollback copy — import_runs + load_*.json are
-     the history). A target holding non-off foods or recipe_ingredients data
+     the history). A target holding non-off foods or template_items data
      is REFUSED unless --merge-existing is given (P1 behaviour — no escape
      flag on the refusal path). With --merge-existing (the P5 production
      mode) the same swap transaction additionally:
        a. builds a TEMP carry_map (old_id -> new_id): EVERY live product
           with source IS DISTINCT FROM 'off' (fdc/custom) is carried with a
-          fresh id above max(foods_stage.id); live OFF products that recipe
+          fresh id above max(foods_stage.id); live OFF products that template
           lines still reference are RE-ANCHORED by (source='off',
           source_id) onto the new batch (the barcode is the stable key —
           ids are not), and referenced-but-vanished OFF products (their code
-          is gone from the new dump) are carried VERBATIM so no user recipe
+          is gone from the new dump) are carried VERBATIM so no user template
           line is ever silently rewritten or deleted;
        b. copies the carried rows (foods incl. origin_data verbatim,
           food_texts, product_markets, search_aliases) into the *_stage
           tables under the mapped ids;
-       c. after the rename, remaps recipe_ingredients.food_id in ONE set
+       c. after the rename, remaps template_items.food_id in ONE set
           UPDATE ... FROM carry_map (no per-row loops) — before COMMIT, so
           a crash rolls the whole merge back.
      Unreferenced old OFF rows are replaced wholesale — that IS the point
@@ -142,12 +142,12 @@ def preflight_target(load, merge=False):
 
     B1 rationale (id-collision mis-direction, documented by the reviewer):
     the swap replaces the live tables wholesale and re-attaches
-    recipe_ingredients' FK by ROW ID only. On a target that already holds
-    fdc/custom foods, every recipe line pointing at product id N passes the
+    template_items' FK by ROW ID only. On a target that already holds
+    fdc/custom foods, every template line pointing at product id N passes the
     re-added FK constraint yet silently points at whatever OFF product was
     emitted with id N after the swap — valid data, wrong product, no error
     anywhere. --merge-existing (P5) is the implementation of the production
-    merge: the swap carries the non-off rows and re-anchors every recipe
+    merge: the swap carries the non-off rows and re-anchors every template
     reference (carried ids + barcode match) inside the same transaction.
     Without the flag the refusal stands (P1 behaviour, pinned by tests).
     """
@@ -165,16 +165,19 @@ def preflight_target(load, merge=False):
             load.x(f"DROP TABLE IF EXISTS {stale}")
     non_off = load.scalar(
         f'SELECT count(*) FROM "{S}".foods WHERE source IS DISTINCT FROM %s', ("off",))
-    recipes = load.scalar(f'SELECT count(*) FROM "{S}".recipe_ingredients')
-    if non_off or recipes:
+    tplines = load.scalar(f'SELECT count(*) FROM "{S}".template_items')
+    diary = load.scalar(f'SELECT count(*) FROM "{S}".meal_items')
+    if non_off or tplines or diary:
         if not merge:
             oc.die("refusing to swap over non-off data without --merge-existing; "
                    "see scripts/off/README.md §Merge-existing mode "
-                   f"(target holds {non_off:,} non-off foods rows and {recipes:,} "
-                   "recipe_ingredients rows; nothing was changed)")
-        oc.log(f"merge-existing: target holds {non_off:,} non-off foods rows and "
-               f"{recipes:,} recipe_ingredients rows — they will be carried/re-anchored "
-               "inside the swap txn (nothing is refused)")
+                   f"(target holds {non_off:,} non-off foods rows, {tplines:,} "
+                   f"template_items rows and {diary:,} meal_items rows; "
+                   "nothing was changed)")
+        oc.log(f"merge-existing: target holds {non_off:,} non-off foods rows, "
+               f"{tplines:,} template_items rows and {diary:,} meal_items rows — "
+               "they will be carried/re-anchored/remapped inside the swap txn "
+               "(nothing is refused)")
 
 
 def index_sql(S, table, canon, kind, cols, suffix=""):
@@ -291,7 +294,7 @@ def build_carry_map(load):
         the stable identity across refreshes; ids are not);
       * a referenced old OFF product VANISHED from the new dump -> 'carry'
         (row + texts + markets + aliases preserved verbatim) so the user's
-        recipe line survives instead of dangling or mis-pointing.
+        template line survives instead of dangling or mis-pointing.
     Unreferenced old OFF rows are deliberately NOT carried: wholesale
     replacement of the OFF surface is the refresh design.
     """
@@ -301,11 +304,20 @@ def build_carry_map(load):
            " new_id bigint NOT NULL, kind text NOT NULL) ON COMMIT DROP")
 
     def reanchor():
+        # P6a: DIARY lines re-anchor by barcode too (a logged OFF line should
+        # keep following its product across refreshes); only TEMPLATE lines
+        # CARRY vanished products (live-computed surface — a dangling line is
+        # corruption), diary refs to vanished ones read NULL (the item's
+        # label+snapshot IS the history; products stay deletable, the 0011
+        # ON DELETE SET NULL invariant extended to refreshes).
         load.x(f'''
             INSERT INTO carry_map (old_id, new_id, kind)
             SELECT DISTINCT f.id, s.id, 'reanchor'
               FROM "{S}".foods f
-              JOIN (SELECT DISTINCT food_id FROM "{S}".recipe_ingredients) r
+              JOIN (SELECT food_id FROM "{S}".template_items
+                    UNION
+                    SELECT food_id FROM "{S}".meal_items
+                     WHERE food_id IS NOT NULL) r
                 ON r.food_id = f.id
               JOIN "{S}".foods_stage s
                 ON s.source = 'off' AND s.source_id = f.source_id
@@ -325,7 +337,7 @@ def build_carry_map(load):
                  WHERE f.source IS DISTINCT FROM 'off'
                 UNION ALL
                 SELECT f.id FROM "{S}".foods f
-                  JOIN (SELECT DISTINCT food_id FROM "{S}".recipe_ingredients) r
+                  JOIN (SELECT DISTINCT food_id FROM "{S}".template_items) r
                     ON r.food_id = f.id AND f.source = 'off'
               ) src
               LEFT JOIN carry_map m ON m.old_id = src.old_id
@@ -393,23 +405,54 @@ def carry_rows(load):
                                       + load.merge["carried_off_vanished"])
 
 
-def remap_recipe_refs(load):
-    """Docstring §0 step c: re-point recipe lines inside the swap txn — ONE
+def remap_diary_refs(load):
+    """P6a §0 step c (diary half): inside the swap txn, re-point meal_items
+    through carry_map; any ref NOT landing on a mapped new id is NULLed —
+    after the rename the OLD ids no longer exist, so an unremapped match on
+    the new foods is the B1 mis-direction hazard and must never survive
+    (history reads work from label + snapshot; NULL is the deleted-product
+    state 0011 already defines)."""
+    S = load.S
+
+    def do():
+        # Mark the rows whose ref IS a map key BEFORE rewriting (ids alone
+        # cannot tell a legitimate remap from a numeric collision with a
+        # carry id — the B1 hazard; the map key is the only proof).
+        load.x("CREATE TEMP TABLE diary_remapped (mid bigint PRIMARY KEY)"
+               " ON COMMIT DROP")
+        load.x(f'INSERT INTO diary_remapped'
+               f' SELECT i.id FROM "{S}".meal_items i'
+               " JOIN carry_map m ON m.old_id = i.food_id")
+        load.x(f'UPDATE "{S}".meal_items i'
+               " SET food_id = m.new_id FROM carry_map m"
+               " WHERE i.food_id = m.old_id")
+        cur = load.conn.execute(
+            f'UPDATE "{S}".meal_items SET food_id = NULL'
+            " WHERE food_id IS NOT NULL"
+            "   AND id NOT IN (SELECT mid FROM diary_remapped)")
+        return cur.rowcount
+    nulled = load.timed("merge:diary_remap", do)
+    load.merge["diary_refs_nulled"] = nulled
+    oc.log(f"  merge: diary refs remapped (unresolvable -> NULL: {nulled:,})")
+
+
+def remap_template_refs(load):
+    """Docstring §0 step c: re-point template lines inside the swap txn — ONE
     set-based UPDATE ... FROM the temp map (the table is tiny; no loops)."""
     S = load.S
     changed = load.scalar(
-        f'SELECT count(*) FROM "{S}".recipe_ingredients ri'
+        f'SELECT count(*) FROM "{S}".template_items ri'
         " JOIN carry_map m ON m.old_id = ri.food_id WHERE m.new_id <> m.old_id")
 
     def do():
         cur = load.conn.execute(
-            f'UPDATE "{S}".recipe_ingredients ri'
+            f'UPDATE "{S}".template_items ri'
             " SET food_id = m.new_id FROM carry_map m WHERE ri.food_id = m.old_id")
         return cur.rowcount
-    matched = load.timed("merge:recipe_remap", do)
-    load.merge["recipe_lines_matched"] = matched
-    load.merge["recipe_lines_rewritten"] = changed
-    oc.log(f"  merge: recipe lines remapped ({changed:,} moved of "
+    matched = load.timed("merge:template_remap", do)
+    load.merge["template_lines_matched"] = matched
+    load.merge["template_lines_rewritten"] = changed
+    oc.log(f"  merge: template lines remapped ({changed:,} moved of "
            f"{matched:,} matched)")
 
 
@@ -466,10 +509,10 @@ def swap(load, order, merge=False):
         if merge:
             # Close the B1 race at its source: SHARE ROW EXCLUSIVE on foods
             # blocks concurrent product INSERTs (they take ROW SHARE on the
-            # table for the FK check) and recipe-line INSERTs (the FK needs
+            # table for the FK check) and template-line INSERTs (the FK needs
             # SRE on foods) for the whole txn, so the carry can never miss a
-            # row that lands mid-swap. LOCK ORDER: recipe_ingredients FIRST —
-            # the app's recipe-line INSERT takes its table lock before the
+            # row that lands mid-swap. LOCK ORDER: template_items FIRST —
+            # the app's template-line INSERT takes its table lock before the
             # foods FK lock, and Postgres detects a cycle only by cancelling
             # one side: matching the app's (child, parent) order lets our LOCK
             # statement simply queue BEHIND an in-flight insert instead of
@@ -480,19 +523,25 @@ def swap(load, order, merge=False):
             # min) — and the rename phase inside it (~25 s) runs under
             # ACCESS EXCLUSIVE, so concurrent READS on the swapped tables
             # QUEUE too for that part (README §P5 pass record).
-            conn.execute(f'LOCK TABLE "{S}".recipe_ingredients, "{S}".foods'
+            conn.execute(f'LOCK TABLE "{S}".template_items,'
+                         f' "{S}".meal_items, "{S}".foods'
                          " IN SHARE ROW EXCLUSIVE MODE")
             build_carry_map(load)
             carry_rows(load)
         live = {r[0] for r in conn.execute(
             "SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
             " WHERE n.nspname = %s AND c.relkind = 'r'", (S,)).fetchall()}
-        # recipe_ingredients' FK is bound to the live foods OID: it must be
+        # template_items' FK is bound to the live foods OID: it must be
         # detached before the rename (and re-attached in add_fks so P5 never
-        # ships a schema quietly orphaning recipe lines — dangling refs die
+        # ships a schema quietly orphaning template lines — dangling refs die
         # loudly there instead of at the next user read).
-        conn.execute(f'ALTER TABLE "{S}".recipe_ingredients'
-                     ' DROP CONSTRAINT IF EXISTS recipe_ingredients_food_id_fkey')
+        conn.execute(f'ALTER TABLE "{S}".template_items'
+                     ' DROP CONSTRAINT IF EXISTS template_items_food_id_fkey')
+        # meal_items' FK (ON DELETE SET NULL) is likewise bound to the live
+        # foods OID: detach before the rename; remap_diary_refs NULLs every
+        # unmappable ref inside the txn so the re-add (add_fks) validates.
+        conn.execute(f'ALTER TABLE "{S}".meal_items'
+                     ' DROP CONSTRAINT IF EXISTS meal_items_food_id_fkey')
         for t in TABLES:
             if t not in live:
                 continue
@@ -531,7 +580,8 @@ def swap(load, order, merge=False):
                         conn.execute(
                             f'ALTER INDEX "{S}"."{canon}_stage" RENAME TO "{canon}"')
         if merge:
-            remap_recipe_refs(load)
+            remap_template_refs(load)
+            remap_diary_refs(load)
             verify_carry_inside_swap(load)
         conn.execute(
             f"SELECT setval('\"{S}\".foods_id_seq',"
@@ -572,10 +622,17 @@ def add_fks(load):
         load.timed(f"fk:{child}", do)
 
     def reanchor():
-        load.x(f'ALTER TABLE "{S}".recipe_ingredients'
-               ' ADD CONSTRAINT recipe_ingredients_food_id_fkey'
+        load.x(f'ALTER TABLE "{S}".template_items'
+               ' ADD CONSTRAINT template_items_food_id_fkey'
                f' FOREIGN KEY (food_id) REFERENCES "{S}".foods(id)')
-    load.timed("fk:recipe_ingredients", reanchor)
+    load.timed("fk:template_items", reanchor)
+
+    def reanchor_diary():
+        load.x(f'ALTER TABLE "{S}".meal_items'
+               ' ADD CONSTRAINT meal_items_food_id_fkey'
+               f' FOREIGN KEY (food_id) REFERENCES "{S}".foods(id)'
+               ' ON DELETE SET NULL')
+    load.timed("fk:meal_items", reanchor_diary)
 
 
 def drop_old(load):
@@ -611,8 +668,12 @@ def post_checks(load):
     out["orphan_aliases"] = load.scalar(
         f'SELECT count(*) FROM "{S}".search_aliases a'
         f' LEFT JOIN "{S}".foods f ON f.id = a.food_id WHERE f.id IS NULL')
-    out["dangling_recipe_refs"] = load.scalar(
-        f'SELECT count(*) FROM "{S}".recipe_ingredients ri'
+    out["dangling_diary_refs"] = load.scalar(
+        f'SELECT count(*) FROM "{S}".meal_items i'
+        " LEFT JOIN foods f ON f.id = i.food_id"
+        " WHERE i.food_id IS NOT NULL AND f.id IS NULL")
+    out["dangling_template_refs"] = load.scalar(
+        f'SELECT count(*) FROM "{S}".template_items ri'
         f' LEFT JOIN "{S}".foods f ON f.id = ri.food_id WHERE f.id IS NULL')
     out["fk_enforced"] = bool(conn.execute(
         "SELECT count(*) FROM pg_constraint c"
@@ -724,7 +785,7 @@ def main(argv=None):
     ap.add_argument("--verify-only", action="store_true", help="post-load checks only")
     ap.add_argument("--merge-existing", action="store_true",
                     help="P5 production mode: carry the target's fdc/custom products "
-                         "through the swap and re-anchor recipe references (default off "
+                         "through the swap and re-anchor template references (default off "
                          "keeps the P1 hard refusal)")
     ap.add_argument("--relabel", default="", help="suffix for the output json filenames")
     args = ap.parse_args(argv)
@@ -745,16 +806,24 @@ def main(argv=None):
     load = Load(conn, args.schema, work)
 
     head = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-    if head not in ("0009", "0010"):
+    if head not in ("0009", "0010", "0011", "0012"):
         # 05_load.sh already migrates a fresh DB to head, so a mismatch here
         # means the pins below may describe a different object set — refuse.
         # 0008 (P3b) retired foods_legacy + its FDC-only indexes; 0009 (P4a)
         # adds search_aliases. CANONICAL matches the 0009 head shape. 0010
         # (legacy-Sample re-tag) is DATA-ONLY — no index/constraint/view
-        # changes — so the same CANONICAL pins stay exact at 0010; a future
+        # changes — so the same CANONICAL pins stay exact at 0010.
+        # P6a review (0011/0012 accepted here deliberately): 0011 adds the
+        # meal_items objects (diary-side; the four SWAPPED tables keep their
+        # exact index/constraint sets) and 0012 is a pure RENAME of the
+        # recipes pair outside TABLES — every object listed in CANONICAL /
+        # EXPECTED_CHECKS is unchanged through 0012 (tests/test_off_merge.py
+        # walks the swap on a head-migrated scratch). The script's OWN
+        # template_items references (swap FK detach/re-anchor, remap, LOCK)
+        # were renamed with 0012's constraint names in lockstep. A future
         # shape-changing head still lands in the refusal below.
         oc.die(f"target DB is at revision {head}, expected migration head "
-               "0009 or 0010 "
+               "0009..0012 "
                "(canonical object shape); the CANONICAL/pin constants in this "
                "script must be re-derived when a later migration changes them")
 
@@ -799,7 +868,8 @@ def main(argv=None):
         carry_aliases = load.merge.get("carried_search_aliases_rows", 0) if load.merge else 0
         ok = (checks["orphan_texts"] == 0 and checks["orphan_markets"] == 0
               and checks["orphan_aliases"] == 0
-              and checks["dangling_recipe_refs"] == 0
+              and checks["dangling_template_refs"] == 0
+              and checks["dangling_diary_refs"] == 0
               and checks["barcode_uses_partial_index"]
               and all(checks["index_parity"].values())
               and all(checks["check_parity"].values())
@@ -829,7 +899,8 @@ def main(argv=None):
                     ("orphan_texts", checks["orphan_texts"] == 0),
                     ("orphan_markets", checks["orphan_markets"] == 0),
                     ("orphan_aliases", checks["orphan_aliases"] == 0),
-                    ("dangling_recipe_refs", checks["dangling_recipe_refs"] == 0),
+                    ("dangling_template_refs", checks["dangling_template_refs"] == 0),
+                    ("dangling_diary_refs", checks["dangling_diary_refs"] == 0),
                     ("barcode_uses_partial_index", checks["barcode_uses_partial_index"]),
                     ("index_parity", all(checks["index_parity"].values())),
                     ("check_parity", all(checks["check_parity"].values())),
