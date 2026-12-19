@@ -3,8 +3,9 @@
 Covers what the endpoint tests cannot see: Alembic runs cleanly from empty
 (and is idempotent), everything lands in the configured schema — never
 public — the pool pins search_path and statement_timeout on every connection,
-and the B1 schema decisions (users seeding, meals.user_id, foods.language +
-(fdc_id, language) uniqueness, JSONB columns, required indexes) hold.
+and the schema decisions (users seeding, meals.user_id, the 0007 food product
+split — foods UNIQUE(source, source_id) + food_texts UNIQUE(food_id, lang)
+replacing (fdc_id, language) — JSONB columns, required indexes) hold.
 """
 
 import os
@@ -39,6 +40,10 @@ APP_TABLES = (
     "recipes", "recipe_ingredients", "personal_access_tokens", "user_profile",
     # 0006: persisted runtime switches (admin registration override).
     "app_runtime_flags",
+    # 0007: OFF product schema (foods was rebuilt in place; these are new).
+    "food_texts", "product_markets", "scan_misses", "import_runs",
+    # 0009 (P4a): category-synonym search aliases.
+    "search_aliases",
 )
 
 
@@ -441,33 +446,98 @@ def test_user_profile_allows_reserved_recomp_value(client):
 
 
 def test_food_language_defaults_to_en(client):
+    """0007 moved the language tag to ``food_texts.lang`` — the DB default
+    keeps the legacy ``foods.language NOT NULL DEFAULT 'en'`` behaviour for
+    any writer that omits it."""
     [food_id] = seed_foods([{"fdc_id": 7001, "description": "Language default probe"}])
     with sync_conn() as conn:
-        row = conn.execute("SELECT language FROM foods WHERE id = %s", (food_id,)).fetchone()
-    assert row["language"] == "en"
+        seeded = conn.execute(
+            "SELECT lang FROM food_texts WHERE food_id = %s", (food_id,)
+        ).fetchone()
+        # A bare product (no seed_foods language mapping) + a text row inserted
+        # WITHOUT lang: the column default must fill 'en', like the old table.
+        custom = conn.execute(
+            "INSERT INTO foods (source, source_id) VALUES ('custom', 'lang-probe')"
+            " RETURNING id"
+        ).fetchone()
+        bare = conn.execute(
+            "INSERT INTO food_texts (food_id, name) VALUES (%s, 'Probe text')"
+            " RETURNING lang",
+            (custom["id"],),
+        ).fetchone()
+    assert seeded["lang"] == "en"
+    assert bare["lang"] == "en"
 
 
 def test_fdc_id_is_unique_per_language(client):
-    seed_foods([{"fdc_id": 7002, "description": "English row"}])
-    # Same fdc_id in another language is legal by design: the B6 translation
-    # pipeline stores one row per (fdc_id, language).
-    seed_foods([{"fdc_id": 7002, "description": "Wiersz polski", "language": "pl"}])
-    # Same fdc_id in the SAME language violates uq_foods_fdc_id_language.
+    """Post-0007 the invariants split: foods UNIQUE(source, source_id) makes a
+    product unique, and food_texts UNIQUE(food_id, lang) is what the legacy
+    UNIQUE(fdc_id, language) enforced — one text row per language, never two."""
+    [en_id] = seed_foods([{"fdc_id": 7002, "description": "English row"}])
+    # Same fdc_id in another language is legal by design: it merges into the
+    # SAME product (0007 groups translations) and contributes a second text
+    # row — the successor of the old per-language foods row.
+    [pl_id] = seed_foods([{"fdc_id": 7002, "description": "Wiersz polski", "language": "pl"}])
+    assert pl_id == en_id
+    with sync_conn() as conn:
+        langs = {
+            r["lang"]
+            for r in conn.execute(
+                "SELECT lang FROM food_texts WHERE food_id = %s", (en_id,)
+            ).fetchall()
+        }
+    assert langs == {"en", "pl"}
+    # Same fdc_id in the SAME language still violates uniqueness (now on
+    # uq_food_texts_food_id_lang rather than uq_foods_fdc_id_language).
     with pytest.raises(psycopg.errors.UniqueViolation):
         seed_foods([{"fdc_id": 7002, "description": "Duplicate en row"}])
 
 
-def test_json_columns_are_jsonb(client):
+def test_foods_source_source_id_is_unique(client):
+    """foods UNIQUE(source, source_id): two sources may reuse an id, the same
+    source may not."""
+    seed_foods([{"fdc_id": 7003, "description": "FDC 7003"}])
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        seed_foods([{"fdc_id": 7003, "description": "FDC 7003 again"}])
     with sync_conn() as conn:
-        rows = conn.execute(
-            "SELECT column_name, data_type FROM information_schema.columns"
-            " WHERE table_schema = %s AND table_name = 'foods'",
+        conn.execute(
+            "INSERT INTO foods (source, source_id) VALUES ('off', '7003')"
+        )  # same source_id, different source — legal
+
+
+def test_json_columns_are_jsonb(client):
+    """0007 moved the JSON blobs but not their types: foods.portions and
+    foods.origin_data are jsonb. P3b re-pin: the old gate also read the three
+    legacy blob columns' types through the foods_legacy view — the view is
+    retired with 0008, and the read path now exposes exactly
+    ``origin_data->'…'`` (the view's own expressions), so the surviving
+    invariant is jsonb-preservation INSIDE origin_data on a real seeded
+    product, plus the view's absence from the catalog."""
+    types = _columns("foods")
+    assert types["portions"]["data_type"] == "jsonb"
+    assert types["origin_data"]["data_type"] == "jsonb"
+    [food_id] = seed_foods([{
+        "fdc_id": 620001,
+        "description": "Jsonb probe",
+        "all_nutrients": [{"id": 1051, "name": "Water"}],
+        "food_portions": [{"id": 9, "amount": 1, "size": "1 cup", "gramWeight": 214.0}],
+        "nutrient_conversion_factors": [{"type": ".CalorieConversionFactor"}],
+    }])
+    with sync_conn() as conn:
+        kinds = conn.execute(
+            "SELECT jsonb_typeof(origin_data->'all_nutrients') AS a,"
+            " jsonb_typeof(origin_data->'food_portions') AS p,"
+            " jsonb_typeof(origin_data->'nutrient_conversion_factors') AS n"
+            " FROM foods WHERE id = %s",
+            (food_id,),
+        ).fetchone()
+        bridge = conn.execute(
+            "SELECT count(*) AS c FROM information_schema.views"
+            " WHERE table_schema = %s AND table_name = 'foods_legacy'",
             (DB_SCHEMA,),
-        ).fetchall()
-    types = {r["column_name"]: r["data_type"] for r in rows}
-    assert types["all_nutrients"] == "jsonb"
-    assert types["food_portions"] == "jsonb"
-    assert types["nutrient_conversion_factors"] == "jsonb"
+        ).fetchone()
+    assert kinds == {"a": "array", "p": "array", "n": "array"}
+    assert bridge["c"] == 0, "0008 retired the compat view"
 
 
 def test_meal_temporal_columns_use_native_types(client):
@@ -492,21 +562,46 @@ def test_required_indexes_exist(client):
                 "SELECT indexname FROM pg_indexes WHERE schemaname = %s", (DB_SCHEMA,)
             ).fetchall()
         }
+    # 0007: the old foods language/category/description-trigram indexes died
+    # with their columns; the searched text now lives on food_texts. P3b
+    # (0008): the compat VIEW and its three FDC-only backings (the two partial
+    # origin_data expression GINs + the partial ix_foods_source_fdc btree) are
+    # retired too — every remaining hot path is covered by the name GIN, the
+    # source='off' barcode partial and the (source, source_id) unique key.
+    # The recipe FK index finally exists too (0003 lacked it).
     assert {
         "ix_meals_user_date",
         "ix_meals_date",
-        "idx_foods_language",
-        "idx_foods_category",
         "idx_foods_calories",
-        "ix_foods_description_trgm",
-        "ix_foods_category_trgm",
-        "ix_foods_scientific_name_trgm",
+        "ix_foods_source_id_off",
+        "ix_food_texts_name_trgm",
+        "ix_food_texts_display_pick",
+        "ix_product_markets_country",
+        "ix_scan_misses_code",
+        "ix_scan_misses_created_at",
+        "ix_recipe_ingredients_food",
         "ix_admin_audit_log_actor",
         "ix_admin_audit_log_target",
         "ix_admin_audit_log_created",
         "ix_recipes_owner",
         "ix_recipe_ingredients_recipe",
+        # 0009 (P4a): the category-alias surfaces tier 0 reads.
+        "ix_search_aliases_term_trgm",
+        "ix_search_aliases_lang",
+        "uq_search_aliases_food_id_lang_term",
     } <= names
+    for gone in (
+        "idx_foods_language",
+        "idx_foods_category",
+        "ix_foods_description_trgm",
+        "ix_foods_category_trgm",
+        "ix_foods_scientific_name_trgm",
+        # dropped with the foods_legacy view by 0008:
+        "ix_foods_source_fdc",
+        "ix_foods_category_legacy_trgm",
+        "ix_foods_scientific_name_legacy_trgm",
+    ):
+        assert gone not in names, gone
 
 
 # ---------------------------------------------------------------------------

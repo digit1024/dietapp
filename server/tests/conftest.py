@@ -84,7 +84,6 @@ os.environ["DB_POOL_MAX_SIZE"] = "4"
 import psycopg  # noqa: E402
 from psycopg import sql as pg_sql  # noqa: E402
 from psycopg.rows import dict_row  # noqa: E402
-from psycopg.types.json import Jsonb  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 
@@ -106,6 +105,9 @@ ADMIN_USER = os.environ["ADMIN_USER"]
 ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 DB_SCHEMA = get_settings().db_schema
 
+# The legacy FDC dict keys the inherited tests describe foods with; seed_foods
+# maps this vocabulary onto the post-0007 tables (it is also the exact old
+# column set, so it doubles as the compat contract reminder).
 FOOD_COLUMNS = (
     "fdc_id",
     "ndb_number",
@@ -124,7 +126,23 @@ FOOD_COLUMNS = (
     "publication_date",
     "is_historical_reference",
 )
-JSON_COLUMNS = ("all_nutrients", "food_portions", "nutrient_conversion_factors")
+# origin_data mirrors the FDC-only legacy columns 0007 moved off foods (jsonb
+# fields keep the value EXACTLY as given, so a raw JSON string stays a JSON
+# string inside origin_data — reproducing the double-encoded rows the compat
+# reader (app.foods' projection; the foods_legacy view itself retired with
+# 0008) must still tolerate).
+ORIGIN_KEYS = (
+    "ndb_number",
+    "food_class",
+    "food_category",
+    "scientific_name",
+    "all_nutrients",
+    "food_portions",
+    "nutrient_conversion_factors",
+    "data_type",
+    "publication_date",
+    "is_historical_reference",
+)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -168,7 +186,9 @@ def reset_db() -> None:
     with sync_conn() as conn:
         conn.execute(
             "TRUNCATE users, meals, foods, user_settings, admin_audit_log,"
-            " recipes, recipe_ingredients, personal_access_tokens, user_profile"
+            " recipes, recipe_ingredients, personal_access_tokens, user_profile,"
+            " food_texts, product_markets, scan_misses, import_runs,"
+            " search_aliases"
             " RESTART IDENTITY CASCADE"
         )
 
@@ -305,33 +325,60 @@ def seed_meals(meals, owner_id: int | None = None):
 
 
 def seed_foods(rows):
-    """Insert foods and return the generated ids.
+    """Insert foods in the post-0007 shape and return the product ids.
 
-    JSON columns accept Python objects (stored natively as JSONB) or raw
-    strings (stored as JSON *strings*, reproducing the legacy double-encoded
+    Callers still pass the legacy FDC-shaped dicts (FOOD_COLUMNS keys): each
+    row lands as a ``foods`` product (source='fdc', source_id=str(fdc_id),
+    macros, canonical portions, origin_data extras) plus a ``food_texts`` row
+    (lang, name=description) — the exact transform migration 0007 applies.
+    Rows sharing an fdc_id merge into ONE product (multiple language texts),
+    so DUPLICATE PROTECTION moved with the data: re-seeding the same
+    (fdc_id, language) violates uq_food_texts_food_id_lang with the same
+    UniqueViolation the old uq_foods_fdc_id_language raised.
+
+    JSON blobs accept Python objects (stored natively) or raw strings (stored
+    as JSON *strings* inside origin_data, reproducing the legacy double-encoded
     rows the reader must tolerate). No FTS mirror to maintain: the trigram
-    indexes update themselves.
+    index on food_texts.name updates itself.
     """
-    columns = FOOD_COLUMNS + ("language",)
+    from app.portions import canonical_portions, decode_json_value
+
     with sync_conn() as conn:
         ids = []
         for row in rows:
-            values = []
-            for col in columns:
-                value = row.get(col)
-                if col in JSON_COLUMNS:
-                    value = None if value is None else Jsonb(value)
-                elif col == "is_historical_reference":
-                    value = bool(value) if value is not None else False
-                elif col == "language":
-                    value = value or "en"
-                values.append(value)
-            inserted = conn.execute(
-                f"INSERT INTO foods ({', '.join(columns)})"
-                f" VALUES ({', '.join('%s' for _ in columns)}) RETURNING id",
-                values,
+            source_id = str(row["fdc_id"])
+            product = conn.execute(
+                "SELECT id FROM foods WHERE source = 'fdc' AND source_id = %s",
+                (source_id,),
             ).fetchone()
-            ids.append(inserted["id"])
+            if product is None:
+                origin = {key: row.get(key) for key in ORIGIN_KEYS}
+                origin["is_historical_reference"] = bool(
+                    origin["is_historical_reference"]
+                )
+                portions = canonical_portions(
+                    decode_json_value(row.get("food_portions"))
+                )
+                product = conn.execute(
+                    "INSERT INTO foods (source, source_id, calories, protein,"
+                    " carbs, fat, portions, origin_data)"
+                    " VALUES ('fdc', %s, %s, %s, %s, %s, CAST(%s AS jsonb),"
+                    " CAST(%s AS jsonb)) RETURNING id",
+                    (
+                        source_id,
+                        row.get("calories"),
+                        row.get("protein"),
+                        row.get("carbs"),
+                        row.get("fat"),
+                        json.dumps(portions),
+                        json.dumps(origin),
+                    ),
+                ).fetchone()
+            conn.execute(
+                "INSERT INTO food_texts (food_id, lang, name) VALUES (%s, %s, %s)",
+                (product["id"], row.get("language") or "en", row.get("description")),
+            )
+            ids.append(product["id"])
         return ids
 
 
@@ -343,3 +390,87 @@ def seed_foods_raw(json_columns_as_text: dict, **row):
     payload.update({k: json.loads(v) if isinstance(v, str) else v
                     for k, v in json_columns_as_text.items()})
     return seed_foods([payload])[0]
+
+
+# --- OFF-shaped seeding (P2 read-path tests) ----------------------------------
+
+# The foods columns a test may set directly on an OFF product (everything the
+# pipeline COPYs; id/source are managed here).
+_OFF_FOOD_COLUMNS = (
+    "brands", "quantity_g", "quantity_raw", "calories", "protein", "carbs",
+    "fat", "fiber", "sugar", "salt", "nutriscore_grade", "nova_group",
+    "vegan", "vegetarian", "allergens", "stores", "categories", "portions",
+    "image_keys", "popularity", "completeness", "source_rev",
+    "source_updated_at", "import_batch",
+)
+
+
+def seed_off_product(code: str, texts, markets=(), origin: dict | None = None,
+                     **fields):
+    """Insert ONE OFF-shaped product and return its id.
+
+    texts: mapping lang -> name (optionally lang -> (name, ingredients_text)).
+    markets: country codes; the FIRST is marked is_primary (the pipeline's
+        facet winner — a PL user's boost key is just `country`, primary only
+        orders the `markets` hint). `main_lang` is a top-level kwarg and lands
+        in origin_data (02_normalize writes it there, not a column) — exactly
+        what the P2 tier/display SQL reads.
+    Only columns the real loader fills are accepted, so a test cannot
+    accidentally invent a shape the pipeline would never produce.
+    """
+    origin_data = dict(origin or {})
+    if "main_lang" in fields:
+        origin_data["main_lang"] = fields.pop("main_lang")
+    unknown = set(fields) - set(_OFF_FOOD_COLUMNS)
+    if unknown:
+        raise TypeError(f"seed_off_product: unknown columns {sorted(unknown)}")
+
+    cols, vals = ["source", "source_id"], ["off", code]
+    for key in _OFF_FOOD_COLUMNS:
+        if key in fields:
+            cols.append(key)
+            vals.append(json.dumps(fields[key]) if key == "portions"
+                        else fields[key])
+    cols.append("origin_data")
+    vals.append(json.dumps(origin_data))
+    placeholders = ", ".join(
+        "CAST(%s AS jsonb)" if c in ("portions", "origin_data") else "%s"
+        for c in cols
+    )
+    with sync_conn() as conn:
+        food = conn.execute(
+            f'INSERT INTO foods ({", ".join(cols)}) VALUES ({placeholders})'
+            " RETURNING id",
+            vals,
+        ).fetchone()
+        food_id = food["id"]
+        for lang, value in (texts or {}).items():
+            name, ingredients = (value, None) if isinstance(value, str) else value
+            conn.execute(
+                "INSERT INTO food_texts (food_id, lang, name, ingredients_text)"
+                " VALUES (%s, %s, %s, %s)",
+                (food_id, lang, name, ingredients),
+            )
+        for i, country in enumerate(markets):
+            conn.execute(
+                "INSERT INTO product_markets (food_id, country, is_primary)"
+                " VALUES (%s, %s, %s)",
+                (food_id, country, i == 0),
+            )
+        return food_id
+
+
+def set_preference(username: str, **preferences) -> None:
+    """Merge preferences into the user's settings row DIRECTLY (SQL).
+
+    The API's PreferencesIn allowlist only carries `language: en|pl` today —
+    de/fr/uk users exist only after P5 opens those enum entries, so tests for
+    the D4 derivation set the stored value the same way the endpoint would,
+    bypassing a client-side vocabulary the server rules do not share."""
+    with sync_conn() as conn:
+        conn.execute(
+            "UPDATE user_settings SET preferences ="
+            " COALESCE(preferences, '{}'::jsonb) || %s::jsonb"
+            " WHERE user_id = (SELECT id FROM users WHERE username = %s)",
+            (json.dumps(preferences), username),
+        )

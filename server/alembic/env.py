@@ -16,10 +16,15 @@ Two things make this env.py special:
    there, which would make the documented least-privilege deployment (a DBA
    pre-creates the schema and grants only schema-level privileges) unstartable.
 
-3. A missing database privilege is reported as an operator-actionable message
-   plus exit code ``app.db.EXIT_PRIVILEGES`` — never as a SQLAlchemy traceback.
-   See ``_ensure_schema`` here and ``_ensure_extension`` in
-   ``versions/0001_initial_schema.py``.
+3. Two failure kinds have an operator fix, not a debugger's: a missing
+   database privilege and data a migration refuses to express. Both are
+   reported as the worded message the version code raised, plus their own
+   exit code (``app.db.EXIT_PRIVILEGES`` / ``app.db.EXIT_DATA``) — never as a
+   SQLAlchemy traceback. See ``_ensure_schema`` here and
+   ``_ensure_extension`` in ``versions/0001_initial_schema.py`` for the
+   privilege path, and ``versions/0007_off_foods.py``'s preflights for the
+   data path (``app.db.MigrationPrivilegeError`` /
+   ``app.db.MigrationDataError`` are the handled classes).
 
 Migrations are hand-written SQL (op.execute) — there is no ORM metadata to
 autogenerate from; the app queries through raw psycopg (docs/STACK.md §6).
@@ -38,10 +43,11 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.config import get_settings
 
-# MigrationPrivilegeError is defined in app.db (which owns migrations); env.py
-# importing it is the reverse of the usual direction but there is no cycle —
-# app.db imports alembic lazily, inside run_migrations().
-from app.db import EXIT_PRIVILEGES, MigrationPrivilegeError
+# MigrationPrivilegeError / MigrationDataError are defined in app.db (which owns
+# migrations); version scripts raise them and env.py turns them into operator
+# messages. env.py importing app.db is the reverse of the usual direction but
+# there is no cycle — app.db imports alembic lazily, inside run_migrations().
+from app.db import EXIT_DATA, EXIT_PRIVILEGES, MigrationDataError, MigrationPrivilegeError
 
 config = context.config
 if config.config_file_name is not None:
@@ -178,6 +184,15 @@ def run_migrations_online() -> None:
         # lifespan's app.db.run_migrations.
         print(f"\n{exc}\n", file=sys.stderr)
         raise SystemExit(EXIT_PRIVILEGES) from None
+    except MigrationDataError as exc:
+        # The migration refused to run on the stored data; the rows and the
+        # fix are named in the message, and the rolled-back transaction left
+        # the database at its previous revision. Same operator treatment as
+        # the privilege error: clean message + distinct exit code, never a
+        # traceback — whichever direction (upgrade or downgrade) was asked
+        # for, and whichever entry point ran it.
+        print(f"\n{exc}\n", file=sys.stderr)
+        raise SystemExit(EXIT_DATA) from None
 
 
 if context.is_offline_mode():

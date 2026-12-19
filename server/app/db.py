@@ -39,6 +39,11 @@ MIGRATION_LOCK_KEY = 7_240_001
 # tell it apart from a migration that is actually broken.
 EXIT_PRIVILEGES = 2
 
+# Distinct exit code for "the stored data cannot pass a migration's guard", so
+# an orchestrator can tell a data fix-up apart from a privilege gap (2) and a
+# genuinely broken migration (generic 1). See MigrationDataError.
+EXIT_DATA = 3
+
 _pool: AsyncConnectionPool | None = None
 
 
@@ -50,6 +55,20 @@ class MigrationPrivilegeError(RuntimeError):
     nothing else. alembic/env.py prints it and exits with EXIT_PRIVILEGES
     instead of letting a ~100-line SQLAlchemy traceback (full of local file
     paths) be the only thing in `docker logs`.
+    """
+
+
+class MigrationDataError(RuntimeError):
+    """A migration refuses to run because the STORED DATA cannot be expressed
+    in the shape it targets.
+
+    Operator-actionable exactly like MigrationPrivilegeError — the message
+    names the problem rows and what to fix, and alembic/env.py prints it and
+    exits with EXIT_DATA rather than a traceback (repo-wide rule for worded
+    migration failures: the class lives here, next to the precedent, so every
+    version script raises the same handled types). Because alembic runs each
+    migration step inside its transaction, a refusal leaves the database
+    fully at the source revision: nothing was changed.
     """
 
 
