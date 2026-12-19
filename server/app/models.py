@@ -214,14 +214,36 @@ class PatListOut(BaseModel):
 
 
 class RegisterIn(BaseModel):
-    """POST /api/v1/register — only served when REGISTRATION_ENABLED is true
-    (docs/REGISTRATION.md). `captcha_token` is the client half of the captcha
-    EXTENSION POINT; users.verify_captcha currently accepts everything."""
+    """POST /api/v1/register — only served while self-registration is enabled
+    (docs/REGISTRATION.md; the env default is a seed, an admin toggle wins).
+    `captcha_token` is the client half of the captcha EXTENSION POINT;
+    users.verify_captcha currently accepts everything."""
 
     username: str = Field(pattern=USERNAME_RE.pattern)
     password: str = Field(min_length=1)
     email: Optional[str] = Field(default=None, max_length=254, pattern=EMAIL_RE.pattern)
     captcha_token: Optional[str] = None
+
+
+class RegistrationStatusOut(BaseModel):
+    """`GET /api/v1/registration/status` — and the admin GET/POST response.
+
+    Deliberately ONE boolean. The status route is public, so it answers "is
+    self-registration available?" and nothing else: no actor, no timestamp, no
+    reason for the change. It is always served, whether the switch is on or off.
+    """
+
+    enabled: bool
+
+
+class RegistrationToggleIn(BaseModel):
+    """POST /api/v1/admin/registration — the admin's desired state.
+
+    Omitted/typed-wrong `enabled` is a 422; the router then persists the value
+    and audits the change.
+    """
+
+    enabled: bool
 
 
 class AdminUserCreateIn(BaseModel):

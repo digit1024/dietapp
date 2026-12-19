@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.routing import APIRoute
 from starlette.routing import Match
 
-from .. import users
+from .. import runtime_flags, users
 from ..config import get_settings
 from ..deps import (
     clear_login_failures,
@@ -11,7 +11,13 @@ from ..deps import (
     login_throttle_blocked,
     record_login_failure,
 )
-from ..models import LoginIn, PasswordChangeIn, RegisterIn, TokenOut
+from ..models import (
+    LoginIn,
+    PasswordChangeIn,
+    RegisterIn,
+    RegistrationStatusOut,
+    TokenOut,
+)
 from ..security import create_token
 from ..users import User
 from .errors import error_envelope, translate_user_error
@@ -20,7 +26,7 @@ router = APIRouter()
 
 
 class _RegistrationRoute(APIRoute):
-    """A route that does not EXIST while REGISTRATION_ENABLED is false.
+    """A route that does not EXIST while self-registration is disabled.
 
     Refusing the request from inside the handler is not enough: the route would
     still answer with its own status code and envelope, still be listed in
@@ -30,23 +36,26 @@ class _RegistrationRoute(APIRoute):
     is in this deployment — which is 404 or 405 depending on the method and on
     whether the SPA catch-all is mounted.
 
-    The flag is read per request rather than at import time, so flipping it (in
-    tests, or by a config reload) takes effect without rebuilding the app.
+    The flag is resolved per request through runtime_flags — the SAME resolver
+    the public status route and the admin toggle use — so an admin flip takes
+    effect immediately, without rebuilding the app. Resolution is the in-process
+    cached override (seeded from the env default), never a query: this runs
+    before a connection is borrowed.
     """
 
     def matches(self, scope):
-        if not get_settings().registration_enabled:
+        if not runtime_flags.registration_enabled():
             return Match.NONE, {}
         return super().matches(scope)
 
     @property
     def include_in_schema(self) -> bool:  # type: ignore[override]
-        # FastAPI reads this when create_app() includes the router (it snapshots
-        # the value into the route table and the generated schema). Deriving it
-        # from the same flag that gates matching keeps the published spec and
-        # the router consistent: a disabled /register is absent from both. The
-        # flag is per-process config, so a change means a restart anyway.
-        return get_settings().registration_enabled
+        # FastAPI reads this when it generates /openapi.json. Deriving it from
+        # the same resolver that gates matching keeps the published spec and the
+        # router consistent: a disabled /register is absent from both. The
+        # admin toggle clears FastAPI's cached schema so the advertisement is
+        # regenerated from the new value (routers/admin.py).
+        return runtime_flags.registration_enabled()
 
     @include_in_schema.setter
     def include_in_schema(self, value: bool) -> None:
@@ -130,16 +139,39 @@ async def change_password(
     return {"password_changed": True}
 
 
+@router.get("/registration/status", response_model=RegistrationStatusOut)
+async def registration_status():
+    """Public availability probe for self-registration (docs/REGISTRATION.md).
+
+    Always served, whatever the switch currently says: the client needs a
+    truthful answer to choose between the signup form and the "administrator
+    disabled registration" state. It reveals ONLY the boolean — never who
+    changed it, when, or why — and `Cache-Control: no-store` comes from the /api
+    middleware so a flip is visible immediately.
+
+    The value comes from the shared resolver (runtime_flags), never from
+    get_settings() directly: the env variable is only the startup default, and
+    an admin override wins.
+    """
+    return {"enabled": runtime_flags.registration_enabled()}
+
+
 @registration_router.post("/register", status_code=201)
 async def register(body: RegisterIn, conn=Depends(db_conn)):
     """Create a `pending` account that cannot log in until an admin approves
     it (docs/REGISTRATION.md).
 
-    This route only exists while `REGISTRATION_ENABLED` is true — see
-    `_RegistrationRoute`. The captcha and email-confirmation steps are still
+    This route only exists while self-registration is enabled — see
+    `_RegistrationRoute`. The switch is resolved from runtime_flags, so it is
+    the admin override when one is stored and the REGISTRATION_ENABLED env
+    default otherwise. The captcha and email-confirmation steps are still
     extension points (`users.verify_captcha`,
     `users.queue_email_confirmation`) and both must be implemented before the
-    flag is turned on for a public deployment.
+    switch is turned on for a public deployment.
+
+    While disabled this handler is unreachable AND the route is invisible: it
+    answers exactly like an unknown path, so `/register` never discloses the
+    disabled state. That disclosure belongs to GET /registration/status alone.
     """
     settings = get_settings()
     try:

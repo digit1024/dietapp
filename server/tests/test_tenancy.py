@@ -188,6 +188,8 @@ EXPECTED_ADMIN_ROUTES = {
     ("POST", "/api/v1/admin/users/{user_id}/quota"),
     ("POST", "/api/v1/admin/users/{user_id}/password"),
     ("GET", "/api/v1/admin/audit-log"),
+    ("GET", "/api/v1/admin/registration"),
+    ("POST", "/api/v1/admin/registration"),
     ("GET", "/api/v1/admin/recipes"),
     ("POST", "/api/v1/admin/recipes"),
     ("PUT", "/api/v1/admin/recipes/{recipe_id}"),

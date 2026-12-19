@@ -41,9 +41,12 @@ STATUSES = ("pending", "active", "suspended")
 MIN_PASSWORD_LENGTH = 8
 WEAK_PASSWORD_MESSAGE = f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
 
-# Every account-changing admin action writes one admin_audit_log row with one
-# of these action tokens. The audit-read endpoint and the tests treat this
-# tuple as the authoritative vocabulary.
+# Every admin action writes one admin_audit_log row with one of these action
+# tokens. The audit-read endpoint and the tests treat this tuple as the
+# authoritative vocabulary. Most actions change an account; the runtime-flag
+# toggles (registration.enable / registration.disable) have a NULL target — no
+# account is affected, but switching a public capability is an administrative
+# act and is attributable after the fact all the same.
 AUDIT_ACTIONS = (
     "user.create",
     "user.approve",
@@ -52,6 +55,8 @@ AUDIT_ACTIONS = (
     "user.set_role",
     "user.set_quota",
     "user.reset_password",
+    "registration.enable",
+    "registration.disable",
 )
 
 
@@ -297,11 +302,13 @@ def _duplicate_field(exc: pg_errors.UniqueViolation) -> str:
     return "username"
 
 
-async def record_audit(conn, actor_id: int | None, action: str, target_user_id: int,
+async def record_audit(conn, actor_id: int | None, action: str, target_user_id: int | None,
                        detail: str | None = None) -> None:
     """Append one admin_audit_log row. `actor_id` is NULL for operations that
     did not come from an API admin session (e.g. scripts/manage_users.py).
-    `detail` must never contain a password, hash, or token."""
+    `target_user_id` is NULL when no account is affected (global-recipe and
+    runtime-flag changes). `detail` must never contain a password, hash, or
+    token."""
     await conn.execute(
         "INSERT INTO admin_audit_log (actor_user_id, action, target_user_id, detail)"
         " VALUES (%s, %s, %s, %s)",
@@ -472,7 +479,8 @@ def verify_captcha(token: str | None, settings) -> bool:
     """EXTENSION POINT — captcha verification. DO NOT SHIP REGISTRATION
     PUBLIC WITHOUT IMPLEMENTING THIS (docs/REGISTRATION.md §3).
 
-    Registration is flag-gated (REGISTRATION_ENABLED=false by default) and
+    Registration is gated by the runtime switch (`app/runtime_flags.py`; its
+    default is `REGISTRATION_ENABLED=false`) and
     no captcha provider is wired up yet. When one is chosen (Cloudflare
     Turnstile, hCaptcha, or a self-hosted challenge), implement it HERE:
     verify `token` server-side against the provider's siteverify endpoint
@@ -501,9 +509,10 @@ def queue_email_confirmation(row: dict) -> None:
 async def register(conn, *, username: str, password: str, email: str | None = None,
                    captcha_token: str | None = None, settings=None) -> dict:
     """Public self-registration: creates a `pending` account that cannot log
-    in until an admin approves it. Only reachable when REGISTRATION_ENABLED
-    is true (checked by the router); see docs/REGISTRATION.md for the full
-    intended flow and what is stubbed."""
+    in until an admin approves it. Only reachable while the self-registration
+    runtime switch resolves to true (checked by the router through
+    app/runtime_flags); see docs/REGISTRATION.md for the full intended flow and
+    what is stubbed."""
     if not verify_captcha(captcha_token, settings):
         raise CaptchaRejected("captcha verification failed")
     row = await create_user(conn, username=username, password=password, email=email,

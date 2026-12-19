@@ -434,6 +434,8 @@ def test_audit_vocabulary_is_pinned():
         "user.set_role",
         "user.set_quota",
         "user.reset_password",
+        "registration.enable",
+        "registration.disable",
     )
 
 

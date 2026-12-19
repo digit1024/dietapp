@@ -37,6 +37,8 @@ EPHEMERAL_SCHEMA = "probe_schema"
 APP_TABLES = (
     "users", "meals", "user_settings", "foods", "admin_audit_log",
     "recipes", "recipe_ingredients", "personal_access_tokens", "user_profile",
+    # 0006: persisted runtime switches (admin registration override).
+    "app_runtime_flags",
 )
 
 
@@ -94,6 +96,30 @@ def test_migrations_from_empty_create_everything_in_the_configured_schema(epheme
         fold = conn.execute("SELECT probe_schema.fold('Mięso')").fetchone()[0]
     assert {"pg_trgm", "unaccent"} <= ext
     assert fold == "mieso"
+
+
+def test_runtime_flags_are_seeded_from_the_env_default(ephemeral_db):
+    """0006 persists the env default as the initial `registration_enabled` row.
+
+    REGISTRATION_ENABLED is only the startup seed; every resolver (status route,
+    admin route, flag-gated /register) reads the row afterwards, so a fresh
+    install must actually store it.
+    """
+    settings = Settings(database_url=ephemeral_db, db_schema=EPHEMERAL_SCHEMA)
+    run_migrations(settings)
+
+    with psycopg.connect(ephemeral_db, autocommit=True) as conn:
+        conn.execute(pg_sql.SQL("SET search_path TO {}, public").format(
+            pg_sql.Identifier(EPHEMERAL_SCHEMA)))
+        row = conn.execute(
+            "SELECT value, updated_by_user_id FROM app_runtime_flags"
+            " WHERE key = 'registration_enabled'"
+        ).fetchone()
+
+    assert row is not None
+    assert row[0] == get_settings().registration_enabled
+    # A seeded row has no acting admin: it was not toggled by an admin session.
+    assert row[1] is None
 
 
 def test_migrations_are_idempotent_and_downgradeable(ephemeral_db):

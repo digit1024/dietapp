@@ -21,6 +21,7 @@ from .routers import admin, auth, foods, meals, recipes
 from .routers import profile as profile_router
 from .routers import settings as settings_router
 from .routers import tokens as tokens_router
+from .runtime_flags import load_runtime_flags
 
 log = logging.getLogger("dietapp.main")
 
@@ -104,6 +105,13 @@ async def lifespan(app: FastAPI):
     try:
         async with get_pool().connection() as conn:
             await ensure_admin_user(conn, settings)
+            # Runtime overrides (app_runtime_flags, migration 0006) are read
+            # AFTER migrations and pool init: an admin toggle persisted before
+            # the restart wins over the REGISTRATION_ENABLED env default, which
+            # is only the seed for a database that has no row yet. Every route
+            # (public status, admin, flag-gated /register) resolves through the
+            # in-process cache this fills.
+            await load_runtime_flags(conn)
         yield
     finally:
         await close_pool()
@@ -143,8 +151,11 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router, prefix="/api/v1", tags=["auth"])
     # Self-registration is flag-gated at the ROUTING layer (auth._RegistrationRoute):
-    # while REGISTRATION_ENABLED is false the route does not exist, so it answers
-    # exactly like any unknown path and is absent from the schema below.
+    # while the runtime flag resolves to false the route does not exist, so it
+    # answers exactly like any unknown path and is absent from the schema below.
+    # The flag is the stored admin override when present, else the
+    # REGISTRATION_ENABLED default. GET /registration/status (on auth.router) is
+    # the ONLY public disclosure of the state and always exists.
     app.include_router(auth.registration_router, prefix="/api/v1", tags=["auth"])
     app.include_router(meals.router, prefix="/api/v1", tags=["meals"])
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])

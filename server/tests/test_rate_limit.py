@@ -18,9 +18,22 @@ from conftest import ADMIN_PASSWORD, ADMIN_USER, create_user, login_headers
 
 from fastapi.testclient import TestClient
 
+from app import runtime_flags
 from app.config import get_settings
 from app.deps import SlidingWindowLimiter, _client_ip, reset_rate_limits
 from app.main import app
+
+
+def _enable_registration(monkeypatch, enabled: bool = True) -> None:
+    """Turn on the runtime switch the /register route resolves per request.
+
+    Registration is gated by app.runtime_flags now (the env value is only the
+    startup seed), so patching a settings object no longer creates the route.
+    `monkeypatch.setitem` removes the override at teardown.
+    """
+    monkeypatch.setitem(
+        runtime_flags._overrides, runtime_flags.REGISTRATION_ENABLED, enabled
+    )
 
 
 def test_limiter_allows_up_to_the_limit():
@@ -166,7 +179,8 @@ def test_registration_shares_the_login_budget_under_its_own_key(client, monkeypa
     # deps.RateLimitMiddleware gives POST /register the login budget under a
     # "register:<ip>" key, so an account-factory flood cannot eat the real
     # login budget and vice versa.
-    _with_settings(monkeypatch, registration_enabled=True, login_rate_limit_max=2)
+    _with_settings(monkeypatch, login_rate_limit_max=2)
+    _enable_registration(monkeypatch)
     reset_rate_limits()
 
     for i in range(2):

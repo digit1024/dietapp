@@ -83,9 +83,14 @@ class Settings(BaseSettings):
 
     # Self-service registration (POST /api/v1/register) is scaffolded but
     # DISABLED by default: while false the route answers 404 like any unknown
-    # path. See docs/REGISTRATION.md for the intended end-state flow and the
-    # captcha / email-confirmation extension points that must be implemented
-    # before this is ever turned on for a public deployment.
+    # path. This env value is only the STARTUP DEFAULT: migration 0006 seeds
+    # app_runtime_flags.registration_enabled from it once, and after that a
+    # persisted admin override (POST /api/v1/admin/registration) WINS across
+    # restarts — so flipping this variable alone will not re-enable registration
+    # on a deployment whose override has since been written. See
+    # docs/REGISTRATION.md for the intended end-state flow and the captcha /
+    # email-confirmation extension points that must be implemented before this
+    # is ever turned on for a public deployment.
     registration_enabled: bool = False
 
     # First-run onboarding (docs/ONBOARDING.md). The gate is a CLIENT redirect

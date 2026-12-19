@@ -19,11 +19,15 @@ global change writes one admin_audit_log row (target_user_id NULL).
 Every account-changing action writes one admin_audit_log row inside the same
 transaction (users.py). All routes require the DB-verified admin role via
 require_admin — never the token's role claim.
+
+The self-registration control (GET/POST /admin/registration) is a deployment
+switch, not account data: it stores the runtime override and audits the change
+with a NULL target. It reads and writes nothing about any user.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from .. import recipes, users
+from .. import recipes, runtime_flags, users
 from ..deps import db_conn, require_admin
 from ..models import (
     AdminPasswordResetIn,
@@ -33,6 +37,8 @@ from ..models import (
     RecipeListOut,
     RecipeOut,
     RecipeUpdate,
+    RegistrationStatusOut,
+    RegistrationToggleIn,
     RoleIn,
     SuspendIn,
 )
@@ -146,6 +152,65 @@ async def reset_password(
 @router.get("/audit-log")
 async def audit_log(page: int = 1, limit: int = 20, conn=Depends(db_conn)):
     return await users.list_audit(conn, page, limit)
+
+
+# ---------------------------------------------------------------------------
+# Self-registration control (runtime flag). A deployment-wide switch: it
+# persists an override and writes one audit row with a NULL target. No user
+# content is read or written here.
+# ---------------------------------------------------------------------------
+
+
+def _invalidate_openapi_schema(app) -> None:
+    """Make the next /openapi.json regenerate from the CURRENT switch value.
+
+    ``/register`` advertises itself through a live ``include_in_schema``
+    property, but FastAPI memoises the generated spec AND snapshots route
+    inclusion when it first flattens the included routers. Dropping
+    ``app.openapi_schema`` alone is therefore not always enough: bump the route
+    version of each included router (``_mark_routes_changed``) so that snapshot
+    is rebuilt from the new value. Both attributes are private FastAPI
+    internals, hence the defensive ``getattr`` — if a future release renames
+    them the toggle still persists and the route gating (``APIRoute.matches``,
+    resolved per request) still takes effect immediately; only the
+    advertisement could lag.
+    """
+    app.openapi_schema = None
+    candidates = [getattr(app, "router", None)]
+    candidates += [getattr(route, "original_router", None) for route in app.routes]
+    for router in candidates:
+        mark_changed = getattr(router, "_mark_routes_changed", None)
+        if callable(mark_changed):
+            mark_changed()
+
+
+@router.get("/registration", response_model=RegistrationStatusOut)
+async def get_registration_flag():
+    """The resolved self-registration state (stored override, else env default).
+
+    Read-only and account-free; the same resolver the public status route and
+    the flag-gated /register route use.
+    """
+    return {"enabled": runtime_flags.registration_enabled()}
+
+
+@router.post("/registration", response_model=RegistrationStatusOut)
+async def set_registration_flag(
+    body: RegistrationToggleIn,
+    request: Request,
+    actor: User = Depends(require_admin),
+    conn=Depends(db_conn),
+):
+    """Enable or disable self-registration immediately; audited as
+    `registration.enable` / `registration.disable` (target_user_id NULL).
+
+    The override and its audit row commit in one transaction; the in-memory
+    value is replaced only after the commit, so a failed write leaves every
+    reader (public status, this route, /register) on the previous state.
+    """
+    enabled = await runtime_flags.set_registration_enabled(conn, actor.id, body.enabled)
+    _invalidate_openapi_schema(request.app)
+    return {"enabled": enabled}
 
 
 # ---------------------------------------------------------------------------

@@ -38,8 +38,7 @@ from conftest import (
     user_id_of,
 )
 
-from app import user_settings
-from app.config import get_settings
+from app import runtime_flags, user_settings
 from app.deps import reset_rate_limits
 from app.main import app
 from app.models import PreferencesIn
@@ -535,12 +534,10 @@ def test_cli_created_user_has_working_settings(client, cli, feed_password):
 def test_registered_pending_then_approved_user_has_working_settings(
     client, auth, monkeypatch
 ):
-    import app.routers.auth as auth_router
-
-    monkeypatch.setattr(
-        auth_router,
-        "get_settings",
-        lambda: get_settings().model_copy(update={"registration_enabled": True}),
+    # Registration is gated by the runtime switch (the env value is only the
+    # startup seed); setting the in-process override creates the route.
+    monkeypatch.setitem(
+        runtime_flags._overrides, runtime_flags.REGISTRATION_ENABLED, True
     )
     r = client.post(
         "/api/v1/register", json={"username": "signup1", "password": "signup-pass-1"}
