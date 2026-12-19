@@ -466,6 +466,13 @@ DELETE /api/v1/admin/templates/{id}(admin)   → global only (private id → 404
   per-serving share exceeds the item grams bound, or an ingredient pointing at
   a stamped custom product invisible to the LOGGER, is a 422
   (`validation_error` / `invalid_food`) — fail closed, nothing written.
+- **Per-user template-write budget (P6c, F-1 closure).** POST/PUT
+  `/api/v1/templates` share the `TEMPLATE_WRITE_LIMITER` key
+  `template-write:<uid>` — `TEMPLATE_WRITE_RATE_MAX` (default 30) per
+  `RATE_LIMIT_WINDOW_SECONDS`, derived `Retry-After`, 429 `rate_limited`;
+  `POST /templates/{id}/log` deliberately rides the diary path (legit logging
+  is frequent), the admin global surface is not budgeted (single operator).
+  Pinned by `tests/test_templates.py` (per-user isolation, verb sharing).
 - **Quota** (private templates only; global rows never count): the effective
   limit is `users.max_private_recipes` when non-null, else
   `MAX_PRIVATE_RECIPES_DEFAULT` (default 500) — the column/field name predates
@@ -659,6 +666,7 @@ template-hint chip stays silent and About shows no vintage line.
 ```http
 POST /api/v1/foods                       custom food (see below)      → 201
 GET  /api/v1/foods/search?…&includeHistory=true                        → +history
+GET  /api/v1/foods/history               (P6c) query-free recall      → {recent_items, past_meals, templates}
 ```
 
 - **Custom foods (POST /foods).** Body `{name, calories (required, per 100 g),
@@ -698,7 +706,12 @@ GET  /api/v1/foods/search?…&includeHistory=true                        → +hi
   `HISTORY_*`): `recent_items` = distinct (label, unit, grams, food_id)
   signatures of the caller's logged lines ranked
   exact-fold-match → frequency → recency (each entry carries the frozen
-  snapshot, so quick-add needs no second call); `past_meals` = the caller's
+  snapshot, so quick-add needs no second call). **The order is literal and
+  deliberate: FREQUENCY first, recency only breaks ties** — a signature used
+  15 times on day 20 of the window outranks one used 3 times yesterday. The
+  final tie-break is fully deterministic (`label, food_id, grams`) so equal
+  rows never reorder between calls (pinned in
+  `tests/test_history_fusion.py`); `past_meals` = the caller's
   meals grouped by header name (header OR any item label token-matches q),
   each with its NEWEST instance id + items-derived totals — the Re-log
   target for `POST /meals/{id}/relog`; `templates` = own + shared templates
@@ -707,6 +720,17 @@ GET  /api/v1/foods/search?…&includeHistory=true                        → +hi
   query + `trigram_tokens` rule (single source), so a trigram-less query
   yields empty sections, never a seq-scan. Ranking lives ONLY in
   `aggregate.history_*` / the templates domain; the search router composes.
+- **Query-free history (GET /foods/history, P6c).** The composer shows its
+  recent chips BEFORE the first keystroke; with history fused into the search
+  that needed a client-side cache hack. This endpoint answers the SAME three
+  section shapes (identical keys, same 30-day window, same rules) with no
+  `q`: `tokens=None` means MATCH-ALL (rank = frequency → recency → label;
+  the exact-match tier is a query concept and is absent), and the item cap
+  widens to **12** (`HISTORY_OPEN_ITEMS_CAP`) because nothing competes with
+  a query tier. Auth required, strictly per-caller, never global. Both
+  surfaces compose from the ONE builder
+  (`templates.build_history_sections` → `aggregate.history_*`), so the
+  shapes cannot drift; the fusion caps stay 10/5/5 (frozen P6a contract).
 
 ### Naming
 
@@ -904,7 +928,13 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   `pat_` Personal Access Tokens above), pairing codes, the `api_keys` /
   `pairing_codes` tables, `API_KEY_REQUIRED` open-mode, and the
   `POST /api/v1/auth/pair` endpoint.
-- Rate limiting is mandatory, not optional: a global per-client-IP limit on
+- Rate limiting is mandatory, not optional. P6c: EVERY rate ceiling in
+  `config.Settings` (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS`,
+  `LOGIN_RATE_LIMIT_MAX`, `LOGIN_FAIL_THROTTLE_MAX`, `PAT_CREATE_RATE_MAX`,
+  `SCAN_MISS_RATE_MAX`, `CUSTOM_FOOD_RATE_MAX`, `TEMPLATE_WRITE_RATE_MAX`)
+  validates `ge=1` — a 0 budget would SILENTLY block every request in its
+  class, so an invalid value fails startup rather than shipping a self-DoS.
+  A global per-client-IP limit on
   `/api/v1`, a **stricter** per-IP limit on `POST /api/v1/login`, and a
   **per-username failed-login budget** (`LOGIN_FAIL_THROTTLE_MAX`) so a targeted
   brute force against one account is slowed even from many IPs (failures only;
@@ -1137,6 +1167,23 @@ No ORM, no query builder. **Alembic** owns the schema.
   indexes `ix_meal_items_meal (meal_id, position)`, `ix_meal_items_food`,
   `ix_meal_items_label_trgm` (GIN over `fold(label)`, the history-fusion
   probe)),
+  **History perf (P6c, N4 closed):** the recent-signature query used to take
+  its per-group snapshot via `(array_agg(macro_snapshot ORDER BY …))[1]`,
+  materializing the whole window's array per signature group. An intermediate
+  rewrite (ranked CTE + LIMIT-1 LATERAL probe) measured ~0.5 s MEDIAN in the
+  full-suite data state — the signature columns carry no equality index, so
+  the per-group probes degraded with accumulated rows. The shipped form is
+  ONE windowed pass: **DISTINCT ON (label, unit, food_id, grams) keeping the
+  freshest row's snapshot, with count(*)/max(created_at) OVER the same
+  partition** — a single ordered scan (Unique + WindowAgg in the plan), no
+  array build-up and no per-group re-scan. Pinned two ways in
+  `tests/test_history_fusion.py`: the SHIPPED SQL (shared builder
+  `aggregate.history_recent_sql`) contains `DISTINCT ON` and no `array_agg`;
+  its EXPLAIN shows `Unique` + `WindowAgg`. MEDIAN BUDGET (10k synthetic
+  meal lines, match-all, full-suite data state): **< 0.6 s median over 5
+  calls** of GET /foods/history — tightened from the P6a 1.0 s fusion smoke
+  bound with honest headroom over the measured worst; the fusion's own
+  median pin stays 1.0 s
   `personal_access_tokens` (B8a: per-user revocable API credentials for
   scripts/curl; only a display `token_prefix` and a SHA-256 `token_hash` are
   stored — never the plaintext; `ON DELETE CASCADE` with the account; indexes
