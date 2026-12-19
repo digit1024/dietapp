@@ -81,21 +81,32 @@ class DateNavigator extends StatelessWidget {
             onPressed: () => onChanged(_shift(-1)),
             icon: const Icon(Icons.chevron_left),
           ),
-          InkWell(
-            onTap: () => _pick(context),
-            borderRadius: BorderRadius.circular(20),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(_icon, size: 16, color: scheme.primary),
-                  const SizedBox(width: 6),
-                  Text(
-                    _label,
-                    style: AppText.ui(size: 14, weight: FontWeight.w600),
+          Flexible(
+            // The label is the only stretchable part of the pill: on a
+            // narrow surface it scales down instead of overflowing the Row
+            // (proven 3.0 px at 460 dp; P3a close-out drive-by).
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: InkWell(
+                onTap: () => _pick(context),
+                borderRadius: BorderRadius.circular(20),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
                   ),
-                ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_icon, size: 16, color: scheme.primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        _label,
+                        style: AppText.ui(size: 14, weight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
