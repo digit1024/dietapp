@@ -42,6 +42,32 @@ class AppCard extends StatelessWidget {
   }
 }
 
+/// Inline explanation shown by BOTH food-search surfaces when the typed query
+/// is below the server's trigram floor (P5 min-3 gate; docs/STACK.md §4 —
+/// such queries answer ([], 0) server-side, so the client must not fire them).
+/// The English copy is deliberate: the app has no l10n yet (and the sentence
+/// is language-agnostic — it speaks about letter COUNT, not a locale).
+class SearchMinLengthNotice extends StatelessWidget {
+  const SearchMinLengthNotice({super.key});
+
+  static const text = 'Type at least 3 letters to search.';
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Text(
+        text,
+        key: TestKeys.searchMinLengthHint,
+        style: AppText.ui(
+          size: 13,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 /// Small uppercase label introducing a section, with an optional trailing widget.
 class SectionTitle extends StatelessWidget {
   const SectionTitle(this.text, {super.key, this.trailing});
@@ -175,18 +201,21 @@ class _AnimatedCountState extends State<AnimatedCount>
   }
 }
 
-/// Placeholder for "nothing here (yet)".
+/// Placeholder for "nothing here (yet)". An optional [action] turns it into
+/// a call to action (P3: the search empty state offers the barcode scanner).
 class EmptyState extends StatelessWidget {
   const EmptyState({
     super.key,
     required this.title,
     this.icon = Icons.restaurant_outlined,
     this.message,
+    this.action,
   });
 
   final String title;
   final IconData icon;
   final String? message;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -207,6 +236,7 @@ class EmptyState extends StatelessWidget {
               style: AppText.ui(size: 13, color: scheme.onSurfaceVariant),
             ),
           ],
+          if (action != null) ...[const SizedBox(height: 16), action!],
         ],
       ),
     );

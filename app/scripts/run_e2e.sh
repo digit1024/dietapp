@@ -13,6 +13,20 @@ set -euo pipefail
 #   cd server && DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp \
 #     uvicorn app.main:app --port 8000
 #   E2E_PASSWORD=testpass ./scripts/run_e2e.sh host
+#
+# P3b runbook — the e2e scan suite needs OFF data (it probes a REAL barcode).
+# An FDC-only/app DB is empty of OFF rows, so seed the server from the
+# pipeline's dedicated dev database instead (dietapp_off_dev, migrated to head
+# by scripts/off/05_load.sh):
+#
+#   cd server && DATABASE_URL=postgresql://dietapp:<POSTGRES_PASSWORD>@localhost:5433/dietapp_off_dev \
+#     ../.venv/bin/uvicorn app.main:app --port 8000
+#   ./scripts/run_e2e.sh host              # then: integration + scan suites run
+#
+# RELEASE CHECKLIST (P3b): the e2e scan suite must run on a DEVICE before
+# market launch — CI never runs it (`flutter test` skips the e2e tag by
+# default; dart_test.yaml). Device side = this script's `device` mode for the
+# camera journey plus the host-mode scan ladder against the OFF-seeded server.
 
 MODE="${1:-host}"
 API_DEFAULT="http://127.0.0.1:8000"
@@ -41,7 +55,10 @@ if [[ "$MODE" == "host" ]]; then
   echo "Host e2e — API: $API_URL as $E2E_USER"
   check_health "$API_URL"
   # --run-skipped: the e2e tag is skipped by default (see dart_test.yaml).
-  flutter test test/e2e_integration_test.dart \
+  # P3b: the suite set is BOTH tagged files — the original integration ladder
+  # and the OFF scan ladder (e2e_scan_test.dart, seeded from dietapp_off_dev;
+  # it self-skips with a note when the server carries no OFF rows).
+  flutter test test/e2e_integration_test.dart test/e2e_scan_test.dart \
     --tags e2e --run-skipped \
     --dart-define=API_BASE_URL="$API_URL" \
     "${defines[@]}"

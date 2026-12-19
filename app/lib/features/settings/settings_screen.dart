@@ -8,10 +8,13 @@ import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
 import '../../data/repositories/auth_repository.dart';
+import '../../domain/models/food_meta.dart';
 import '../../domain/models/goals.dart';
 import '../../features/onboarding/profile_provider.dart';
+import '../../features/scan/scan_provider.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/off_attribution.dart';
 import '../../widgets/server_url_dialog.dart';
 import 'settings_provider.dart';
 
@@ -132,6 +135,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final auth = ref.watch(authStateProvider);
     final settings = ref.watch(settingsProvider);
     final profileState = ref.watch(profileProvider);
+    final meta = ref.watch(foodMetaProvider).asData?.value;
     final username =
         ref.watch(currentUsernameProvider).asData?.value ?? auth.username;
     // Role from the session when the login response carried it; otherwise
@@ -369,6 +373,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            // ODbL is a legal requirement for the imported product data (P3):
+            // the attribution ships wherever that data can surface.
+            OffAttributionCard(vintageLine: _vintageLine(meta)),
           ],
         ),
       ),
@@ -378,6 +386,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String _goalsSummary(Goals goals) =>
       '${goals.calorieGoal} kcal · P ${goals.proteinGoal.round()}g · '
       'C ${goals.carbsGoal.round()}g · F ${goals.fatGoal.round()}g';
+
+  /// About's data-vintage line (ODbL currency): batch name + load date + the
+  /// product count it carried. Null → no line (no import yet / meta offline).
+  String? _vintageLine(FoodMeta? meta) {
+    final batch = meta?.importBatch;
+    if (batch == null) return null;
+    final parts = <String>['Data vintage: $batch'];
+    final loaded = formatVintageDate(meta?.loadedAt);
+    if (loaded != null) parts.add('loaded $loaded');
+    final count = meta?.productCount;
+    if (count != null) parts.add('$count products');
+    return parts.join(' · ');
+  }
 
   String _themeLabel(String mode) => switch (mode) {
     'light' => 'Light',

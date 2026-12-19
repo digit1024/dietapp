@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dietapp/domain/models/food.dart';
+import 'package:dietapp/domain/models/food_meta.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -175,6 +176,191 @@ void main() {
       });
       expect(food.nutrientConversionFactors, isEmpty);
       expect(food.allNutrients, isEmpty);
+    });
+  });
+
+  // P2 additive fields: nullable, tolerant, never throws on a pre-P2 payload.
+  group('Food P2 additive fields', () {
+    test('parses a full enriched OFF product', () {
+      final food = Food.fromJson({
+        'id': 7,
+        'description': 'Fruit musli',
+        'fdc_id': null,
+        'language': 'pl',
+        'source': 'off',
+        'source_id': '5901234500001',
+        'brands': 'Kofita',
+        'quantity_g': 900.0,
+        'quantity_raw': '900 g',
+        'nutriscore_grade': 'A',
+        'nova_group': 4,
+        'vegan': true,
+        'vegetarian': null,
+        'allergens': ['en:gluten', 'en:nuts'],
+        'portion_options': [
+          {'key': '100g', 'label': null, 'grams': 100.0},
+          {'key': 'serving', 'label': '1 bowl', 'grams': 30.0},
+          {'key': 'package', 'label': '900 g', 'grams': null, 'raw': '900 g'},
+        ],
+        'image_base': 'https://images.openfoodfacts.org/images/products/x/',
+        'image_keys': ['front_pl'],
+        'image_urls': {
+          'front_400': 'https://x/front_pl.231.400.jpg',
+          'front_200': null,
+          'nutrition_400': null,
+          'ingredients_400': null,
+        },
+        'provenance': {
+          'source': 'off',
+          'source_updated_at': '2026-03-14T03:50:09',
+          'import_batch': 'off-7ab18f2f-20261216',
+        },
+        'markets': ['PL', 'DE'],
+      });
+
+      expect(food.fdcId, isNull);
+      expect(food.language, 'pl');
+      expect(food.source, 'off');
+      expect(food.sourceId, '5901234500001');
+      expect(food.brands, 'Kofita');
+      expect(food.quantityG, 900);
+      expect(food.quantityLabel, '900 g');
+      expect(food.nutriscoreGrade, 'a'); // lower-cased for uniform matching
+      expect(food.novaGroup, 4);
+      expect(food.vegan, isTrue);
+      expect(food.vegetarian, isNull); // unknown stays unknown
+      expect(food.allergens, ['en:gluten', 'en:nuts']);
+      expect(food.markets, ['PL', 'DE']);
+
+      expect(food.portionOptions, hasLength(3));
+      expect(food.portionOptions[1].chipLabel, 'Serving (30 g)');
+      expect(food.portionOptions[2].hasGrams, isFalse);
+      expect(food.portionOptions[0].chipLabel, '100 g');
+
+      expect(food.imageUrls['front_400'], 'https://x/front_pl.231.400.jpg');
+      expect(food.imageUrls['front_200'], isNull);
+      // front_200 absent → front_400 is the best render offered.
+      expect(food.frontImageUrl, 'https://x/front_pl.231.400.jpg');
+
+      expect(food.provenance?.importBatch, 'off-7ab18f2f-20261216');
+      expect(food.provenance?.sourceUpdatedAt, '2026-03-14T03:50:09');
+      expect(food.offProductUrl, contains('5901234500001'));
+    });
+
+    test('pre-P2 payloads degrade to nulls and empties', () {
+      final food = Food.fromJson({'id': 1, 'description': 'Chicken'});
+      expect(food.language, isNull);
+      expect(food.source, isNull);
+      expect(food.brands, isNull);
+      expect(food.quantityG, isNull);
+      expect(food.nutriscoreGrade, isNull);
+      expect(food.novaGroup, isNull);
+      expect(food.vegan, isNull);
+      expect(food.allergens, isEmpty);
+      expect(food.portionOptions, isEmpty);
+      expect(food.imageUrls, isEmpty);
+      expect(food.frontImageUrl, isNull);
+      expect(food.provenance, isNull);
+      expect(food.markets, isEmpty);
+      expect(food.offProductUrl, isNull);
+      expect(food.quantityLabel, isNull);
+    });
+
+    test('junk in the additive block never throws', () {
+      final food = Food.fromJson({
+        'id': 1,
+        'description': 'Weird',
+        'quantity_g': 'not a number',
+        'nova_group': 'four',
+        'vegan': 'yes',
+        'allergens': '"en:gluten"',
+        'portion_options': {'key': '100g'},
+        'image_urls': [1, 2],
+        'provenance': 'off',
+        'markets': null,
+        'brands': '   ',
+      });
+      expect(food.quantityG, isNull);
+      expect(food.novaGroup, isNull);
+      expect(food.vegan, isNull);
+      expect(food.allergens, isEmpty);
+      expect(food.portionOptions, isEmpty);
+      expect(food.imageUrls, isEmpty);
+      expect(food.provenance, isNull);
+      expect(food.markets, isEmpty);
+      expect(food.brands, isNull); // whitespace-only cleans to null
+    });
+
+    test('empty-string quantity_raw degrades to the grams fallback', () {
+      final food = Food.fromJson({'quantity_raw': '  ', 'quantity_g': 250});
+      expect(food.quantityLabel, '250 g');
+    });
+
+    test(
+      'F-4: non-string entries in allergens/markets drop, never stringify',
+      () {
+        final food = Food.fromJson({
+          'allergens': ['en:gluten', 42, null, '   ', true],
+          'markets': ['PL', 7, false],
+        });
+        expect(food.allergens, ['en:gluten']);
+        expect(food.markets, ['PL']);
+      },
+    );
+
+    test('F-5: stringified legacy numeric columns degrade, never throw', () {
+      final food = Food.fromJson({
+        'id': '12',
+        'description': 'Hand-edited row',
+        'fdc_id': '170245',
+        'calories': '184.0',
+        'protein': '29.1',
+        'carbs': '0',
+        'fat': '7.35',
+      });
+      expect(food.id, 0); // wrong type is no id, not a crashed list row
+      expect(food.fdcId, isNull);
+      expect(food.calories, isNull);
+      expect(food.protein, isNull);
+      expect(food.carbs, isNull);
+      expect(food.fat, isNull);
+      // Proper numerals still parse, ints included.
+      final real = Food.fromJson({'id': 12, 'carbs': 0});
+      expect(real.id, 12);
+      expect(real.carbs, 0.0);
+    });
+
+    test('N9: the OFF product URL is segment-built, junk cannot escape', () {
+      final ok = Food.fromJson({'source': 'off', 'source_id': '5901234500001'});
+      expect(
+        ok.offProductUrl,
+        'https://world.openfoodfacts.org/product/5901234500001',
+      );
+      final junk = Food.fromJson({'source': 'off', 'source_id': 'a/b?x=1#y'});
+      // Exactly ONE path segment: slash, question mark and hash are encoded,
+      // so a bad import can neither change the path nor graft a fragment.
+      expect(junk.offProductUrl, isNotNull);
+      final parsed = Uri.parse(junk.offProductUrl!);
+      expect(parsed.host, 'world.openfoodfacts.org');
+      expect(parsed.fragment, isEmpty);
+      expect(parsed.query, isEmpty);
+      expect(parsed.pathSegments, ['product', 'a/b?x=1#y']);
+    });
+  });
+
+  group('FoodMeta.fromJson', () {
+    test('parses the vintage triple and detects the empty answer', () {
+      final meta = FoodMeta.fromJson({
+        'import_batch': 'off-7ab18f2f-20261216',
+        'product_count': 1204,
+        'loaded_at': '2026-12-16T03:30:00',
+      });
+      expect(meta.importBatch, 'off-7ab18f2f-20261216');
+      expect(meta.productCount, 1204);
+      expect(meta.loadedAt, '2026-12-16T03:30:00');
+      expect(meta.isEmpty, isFalse);
+      expect(FoodMeta.fromJson({}).isEmpty, isTrue);
+      expect(FoodMeta.fromJson({'product_count': 'x'}).isEmpty, isTrue);
     });
   });
 }

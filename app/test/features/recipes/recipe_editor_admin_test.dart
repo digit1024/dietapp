@@ -36,7 +36,7 @@ void main() {
 
   Future<void> addIngredient(WidgetTester tester) async {
     await tapFinder(tester, find.byKey(TestKeys.recipeAddIngredient));
-    await tester.enterText(find.byKey(TestKeys.recipeFoodSearch), 'ri');
+    await tester.enterText(find.byKey(TestKeys.recipeFoodSearch), 'rice');
     await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
     await tapFinder(tester, find.byKey(TestKeys.recipeFoodResult(0)));

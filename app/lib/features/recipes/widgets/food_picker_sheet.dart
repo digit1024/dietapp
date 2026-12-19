@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/test_keys.dart';
 import '../../../domain/models/food.dart';
 import '../../../theme.dart';
+import '../../../widgets/common.dart';
 import '../../log_meal/log_meal_provider.dart';
 
 /// Opens the existing debounced food search as a bottom sheet and returns the
@@ -66,6 +67,8 @@ class _FoodPickerSheetState extends ConsumerState<_FoodPickerSheet> {
                 ref.read(foodSearchProvider.notifier).queryChanged(value),
           ),
           const SizedBox(height: 8),
+          if (search.belowMinLength && !search.loading && search.error == null)
+            const SearchMinLengthNotice(),
           if (search.loading)
             const Padding(
               padding: EdgeInsets.all(24),

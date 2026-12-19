@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/config/test_keys.dart';
 import 'widgets/food_search_panel.dart';
@@ -22,7 +23,19 @@ class _LogMealScreenState extends ConsumerState<LogMealScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       key: TestKeys.logScreen,
-      appBar: AppBar(title: const Text('Log meal')),
+      appBar: AppBar(
+        title: const Text('Log meal'),
+        actions: [
+          // Scan is a peer of search and manual entry, not a sub-mode: one
+          // action here opens the camera (Android) or the code dialog (web).
+          IconButton(
+            key: TestKeys.logScanAction,
+            tooltip: 'Scan barcode',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () => context.push('/scan'),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(

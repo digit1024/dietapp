@@ -1,0 +1,138 @@
+@Tags(['e2e'])
+library;
+
+import 'package:dietapp/core/api/api_client.dart';
+import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/data/repositories/food_repository.dart';
+import 'package:dietapp/domain/models/food.dart';
+import 'package:dietapp/features/scan/scan_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'helpers/app_harness.dart';
+import '../integration_test/helpers/api_test_helper.dart';
+import '../integration_test/helpers/test_app.dart';
+
+/// Real-server scan-journey e2e (P3), keyboard entry only — NO camera.
+///
+/// The live mobile_scanner camera needs a physical device/emulator and is
+/// exercised in `integration_test/` under P3b; faking it here would be
+/// dishonest. What CAN be proven off-device is the ladder against the real
+/// enriched `/foods/barcode` + `/foods/scan-miss` contract:
+///
+///   docker compose up -d db && (migrated, foods populated by
+///   ../scripts/import_foods.py) then run the server and
+///   `flutter test --tags e2e --run-skipped --dart-define=API_BASE_URL=…`
+///
+/// A barcode is taken from the live DB (an OFF row), so no value is invented.
+void main() {
+  final apiUrl = const String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://127.0.0.1:8000',
+  );
+
+  late ApiTestHelper api;
+  late FoodRepository foods;
+
+  setUpAll(() async {
+    api = ApiTestHelper(apiUrl);
+    await api.ensureHealthy();
+    await api.login();
+    foods = FoodRepository(ApiClient(buildDio(apiUrl, token: api.token)));
+  });
+
+  tearDown(() async {
+    await api.cleanupTestMeals();
+    await api.cleanupPrefixedMeals(ApiTestHelper.isoDate());
+  });
+
+  Future<void> pumpScan(WidgetTester tester) => pumpScreen(
+    tester,
+    // startWithKeyboard: the no-camera entry (identical to web).
+    const ScanScreen(startWithKeyboard: true),
+    foods: foods,
+    selectedDate: DateTime.now(),
+    surface: const Size(500, 1400),
+  );
+
+  testWidgets(
+    'a real OFF barcode resolves to the review card and logs a meal',
+    (tester) async {
+      // Find an OFF product the server actually has (source='off' + a code).
+      final probe = await _findOffBarcode(foods);
+      if (probe == null) {
+        // No OFF rows imported — there is no barcode to prove, so skip rather
+        // than fake one (the food table may legitimately be empty).
+        markTestSkipped('no Open Food Facts product on the server to scan');
+        return;
+      }
+      final (code, name) = probe;
+
+      await pumpScan(tester);
+      await tester.enterText(find.byKey(TestKeys.scanCodeField), code);
+      await tester.tap(find.byKey(TestKeys.scanSubmit));
+      await settle(tester, maxSeconds: 15);
+
+      // Ladder step 1: a hit opens the review card for the resolved product.
+      expect(find.byKey(TestKeys.reviewScreen), findsOneWidget);
+      expect(find.text(name), findsWidgets);
+
+      // Invariant: the journey ends in a logged meal (unit canonical 'g').
+      await tester.tap(find.byKey(TestKeys.reviewSave));
+      await settle(tester, maxSeconds: 15);
+      final summary = await api.getSummary(ApiTestHelper.isoDate());
+      final names = ((summary['meals'] as List?) ?? [])
+          .map((m) => (m as Map)['meal_name'])
+          .toList();
+      expect(names, contains(name));
+    },
+  );
+
+  testWidgets('a well-formed unknown barcode lands on the manual-prefill '
+      'screen (never a dead toast)', (tester) async {
+    // 4001234500008 is a valid GTIN-13 shape but deliberately absent.
+    const unknown = '4001234500008';
+    await pumpScan(tester);
+    await tester.enterText(find.byKey(TestKeys.scanCodeField), unknown);
+    await tester.enterText(
+      find.byKey(TestKeys.scanNameField),
+      '${ApiTestHelper.mealPrefix}ScannedBar',
+    );
+    await tester.tap(find.byKey(TestKeys.scanSubmit));
+    await settle(tester, maxSeconds: 15);
+
+    expect(find.byKey(TestKeys.missPrefillScreen), findsOneWidget);
+    expect(find.textContaining('not in our database'), findsOneWidget);
+    // The typed name seeded the prefill (D2).
+    expect(
+      fieldValue(tester, TestKeys.manualName),
+      '${ApiTestHelper.mealPrefix}ScannedBar',
+    );
+
+    await tester.enterText(find.byKey(TestKeys.manualCalories), '90');
+    await tester.tap(find.byKey(TestKeys.manualSubmit));
+    await settle(tester, maxSeconds: 15);
+
+    final summary = await api.getSummary(ApiTestHelper.isoDate());
+    final names = ((summary['meals'] as List?) ?? [])
+        .map((m) => (m as Map)['meal_name'])
+        .toList();
+    expect(names, contains('${ApiTestHelper.mealPrefix}ScannedBar'));
+  });
+}
+
+/// Ask the server for one OFF product and return (barcode, display name).
+/// Search items carry the same enriched shape as the detail body (STACK §4),
+/// so no second request is needed.
+Future<(String, String)?> _findOffBarcode(FoodRepository foods) async {
+  for (final q in const ['coca cola', 'nutella', 'red bull', 'water']) {
+    final result = await foods.search(q, limit: 20);
+    for (final Food item in result.items) {
+      final code = item.sourceId;
+      if (item.source == 'off' && code != null && code.length >= 8) {
+        return (code, item.description);
+      }
+    }
+  }
+  return null;
+}

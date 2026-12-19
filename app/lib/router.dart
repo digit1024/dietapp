@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/auth/auth_provider.dart';
+import 'domain/models/food.dart';
 import 'domain/models/recipe.dart';
 import 'features/admin/admin_screen.dart';
 import 'features/log_meal/log_meal_screen.dart';
@@ -14,6 +15,10 @@ import 'features/recipes/recipe_editor_screen.dart';
 import 'features/recipes/recipes_screen.dart';
 import 'features/registration/pending_approval_screen.dart';
 import 'features/registration/registration_screen.dart';
+import 'features/scan/barcode_miss_screen.dart';
+import 'features/scan/review_product_screen.dart';
+import 'features/scan/scan_context_lost_screen.dart';
+import 'features/scan/scan_screen.dart';
 import 'features/settings/goals_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
@@ -201,6 +206,34 @@ final routerProvider = Provider<GoRouter>((ref) {
             },
           ),
         ],
+      ),
+      // Scan journey (P3): root-level pushes so review/prefill sit above the
+      // shell's bottom nav; extras are in-session (a payload-less deep link
+      // lands on the honest "scan again" screen, never a broken card).
+      GoRoute(
+        path: '/scan',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, _) => const ScanScreen(),
+      ),
+      GoRoute(
+        path: '/scan/review',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, state) {
+          final extra = state.extra;
+          return extra is Food
+              ? ReviewProductScreen(food: extra)
+              : const ScanContextLostScreen();
+        },
+      ),
+      GoRoute(
+        path: '/scan/manual',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, state) {
+          final extra = state.extra;
+          return extra is ScanMissPayload
+              ? BarcodeMissScreen(payload: extra)
+              : const ScanContextLostScreen();
+        },
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>

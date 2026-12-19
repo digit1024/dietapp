@@ -2,6 +2,7 @@ import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/food.dart';
 import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/features/log_meal/log_meal_screen.dart';
+import 'package:dietapp/widgets/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -52,38 +53,49 @@ void main() {
     selectedDate: logged,
   );
 
-  testWidgets('waits for the 400ms debounce and needs two characters', (
-    tester,
-  ) async {
+  testWidgets('waits for the 400ms debounce and needs three letters '
+      '(P5 min-3 gate, no server round trip below)', (tester) async {
     await pumpLog(tester);
 
     await tester.enterText(find.byKey(TestKeys.logSearch), 'c');
     await tester.pump(const Duration(seconds: 1));
     verifyNever(() => foods.search(any()));
+    // …and the inline hint explains instead (English copy, no l10n yet).
+    expect(find.byKey(TestKeys.searchMinLengthHint), findsOneWidget);
+    expect(find.text(SearchMinLengthNotice.text), findsOneWidget);
 
     await tester.enterText(find.byKey(TestKeys.logSearch), 'ch');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 399));
     verifyNever(() => foods.search(any()));
 
+    // The gate is 3: even after the full debounce window, two letters fire
+    // NOTHING (the server would answer ([], 0) — wasted round trip + a
+    // misleading "Nothing found").
     await tester.pump(const Duration(milliseconds: 2));
     await tester.pumpAndSettle();
-    verify(() => foods.search('ch')).called(1);
+    verifyNever(() => foods.search(any()));
+
+    await tester.enterText(find.byKey(TestKeys.logSearch), 'chi');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    verify(() => foods.search('chi')).called(1);
+    expect(find.byKey(TestKeys.searchMinLengthHint), findsNothing);
   });
 
   testWidgets('restarts the debounce on every keystroke', (tester) async {
     await pumpLog(tester);
 
-    await tester.enterText(find.byKey(TestKeys.logSearch), 'ch');
-    await tester.pump(const Duration(milliseconds: 200));
     await tester.enterText(find.byKey(TestKeys.logSearch), 'chi');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(find.byKey(TestKeys.logSearch), 'chic');
     await tester.pump(const Duration(milliseconds: 200));
     verifyNever(() => foods.search(any()));
 
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
-    verify(() => foods.search('chi')).called(1);
-    verifyNever(() => foods.search('ch'));
+    verify(() => foods.search('chic')).called(1);
+    verifyNever(() => foods.search('chi'));
   });
 
   testWidgets('lists the matches with their relevance order and total', (

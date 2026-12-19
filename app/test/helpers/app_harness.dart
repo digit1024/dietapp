@@ -11,11 +11,13 @@ import 'package:dietapp/data/repositories/recipes_repository.dart';
 import 'package:dietapp/data/repositories/settings_repository.dart';
 import 'package:dietapp/data/repositories/tokens_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
+import 'package:dietapp/domain/models/food.dart';
 import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/domain/models/user_preferences.dart';
 import 'package:dietapp/domain/models/user_profile.dart';
 import 'package:dietapp/domain/models/user_settings.dart';
 import 'package:dietapp/features/onboarding/profile_provider.dart';
+import 'package:dietapp/features/scan/scan_screen.dart';
 import 'package:dietapp/features/settings/settings_provider.dart';
 import 'package:dietapp/features/today/today_provider.dart';
 import 'package:dietapp/features/trends/trends_provider.dart';
@@ -273,6 +275,26 @@ Future<void> pumpScreen(
         path: '/admin/recipes/:id',
         builder: (_, state) =>
             StubScreen('stub:/admin/recipes/${state.pathParameters['id']}'),
+      ),
+      // The scan journey routes (P3) a screen under test pushes to: the
+      // stubs echo the passed payload so a test can assert what was handed
+      // to the next screen, not only that navigation happened.
+      GoRoute(path: '/scan', builder: (_, _) => const StubScreen('stub:/scan')),
+      GoRoute(
+        path: '/scan/review',
+        builder: (_, state) => StubScreen(
+          state.extra is Food
+              ? 'stub:/scan/review/${(state.extra as Food).id}'
+              : 'stub:/scan/review/-',
+        ),
+      ),
+      GoRoute(
+        path: '/scan/manual',
+        builder: (_, state) => StubScreen(
+          state.extra is ScanMissPayload
+              ? 'stub:/scan/manual/${(state.extra as ScanMissPayload).code}'
+              : 'stub:/scan/manual/-',
+        ),
       ),
     ],
   );

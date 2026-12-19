@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../config.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/config/test_keys.dart';
+import '../../data/repositories/auth_repository.dart';
 import '../../domain/models/recipe.dart';
+import '../../features/scan/scan_provider.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/pager.dart';
@@ -88,6 +94,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
                   ref.read(recipeFilterProvider.notifier).queryChanged(value),
             ),
           ),
+          const _RecipesDataHint(),
           Expanded(
             child: recipesAsync.when(
               loading: () => const Center(
@@ -233,4 +240,115 @@ class _RecipeCard extends StatelessWidget {
 
   String _servings(double value) =>
       value == value.roundToDouble() ? value.toInt().toString() : '$value';
+}
+
+/// One-time "product data updated" hint (N1).
+///
+/// When the recipes list first sees a `/foods/meta` batch the user has not
+/// acknowledged, the chip explains that recipe totals were recalculated from
+/// fresh product data; the batch is then stored per user, so it appears once
+/// per import, not on every visit. A dismiss hides it immediately. Like every
+/// other `shared_preferences` use here this is a cache: losing it only shows
+/// the honest chip once more.
+class _RecipesDataHint extends ConsumerStatefulWidget {
+  const _RecipesDataHint();
+
+  @override
+  ConsumerState<_RecipesDataHint> createState() => _RecipesDataHintState();
+}
+
+class _RecipesDataHintState extends ConsumerState<_RecipesDataHint> {
+  String? _identity;
+  bool _cacheLoaded = false;
+  String? _acknowledged; // last-seen batch from the cache (null = none yet)
+  bool? _show; // null until the cache read and the meta answer have both landed
+
+  String _key(String username) => '${AppConfig.kOffBatch}.$username';
+
+  Future<void> _load(String username) async {
+    String? cached;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      cached = prefs.getString(_key(username));
+    } catch (_) {
+      cached = null;
+    }
+    if (!mounted || _identity != username) return;
+    setState(() {
+      _acknowledged = cached;
+      _cacheLoaded = true;
+    });
+    _recheck();
+  }
+
+  /// Decide ONCE per session mount: a batch the user has not acknowledged
+  /// shows the chip (and is immediately stored, so "one-time" holds across
+  /// visits); no data or nothing new stays silent.
+  void _recheck() {
+    if (!_cacheLoaded || _show != null) return;
+    final batch = ref.read(foodMetaProvider).asData?.value.importBatch;
+    if (batch == null) return; // unanswered (or empty) — never nag
+    final next = batch != _acknowledged;
+    if (next) unawaited(_store(batch));
+    setState(() => _show = next);
+  }
+
+  Future<void> _store(String batch) async {
+    final username = _identity;
+    if (username == null) return;
+    setState(() => _acknowledged = batch);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_key(username), batch);
+    } catch (_) {
+      // Cache write is best-effort (see class doc).
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final username = ref.watch(currentUsernameProvider).asData?.value ?? '';
+    if (username.isEmpty) return const SizedBox.shrink();
+    if (_identity != username) {
+      _identity = username;
+      _show = null;
+      _cacheLoaded = false;
+      _acknowledged = null;
+      _load(username);
+    }
+    // Keep the batch answer observed: the re-check runs when it lands.
+    if (_show == null && ref.watch(foodMetaProvider).hasValue) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _recheck();
+      });
+    }
+    if (_show != true) return const SizedBox.shrink();
+
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: AppCard(
+        key: TestKeys.recipesDataHint,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(Icons.auto_awesome, size: 18, color: scheme.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Product data updated — recipe totals recalculated',
+                style: AppText.ui(size: 13, weight: FontWeight.w600),
+              ),
+            ),
+            IconButton(
+              key: TestKeys.recipesDataHintDismiss,
+              tooltip: 'Dismiss',
+              onPressed: () => setState(() => _show = false),
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

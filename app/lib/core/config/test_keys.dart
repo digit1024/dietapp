@@ -156,12 +156,78 @@ abstract final class TestKeys {
   // Log meal (food search)
   static const logScreen = Key('log_screen');
   static const logSearch = Key('log_search');
+  static const logScanAction = Key('log_scan_action');
+
+  /// Scan entry action, placed on the Today and Log app bars (never on both
+  /// screens at once, so one key is fine — named for the Today placement too).
+  static const todayScanAction = Key('today_scan_action');
   static const logSaveMeal = Key('log_save_meal');
   static const logPortion = Key('log_portion');
   static const logQuantity = Key('log_quantity');
   static const logPreview = Key('log_preview');
 
+  /// Inline P5 gate notice: the query is below the trigram floor, so the
+  /// client does NOT search (server contract, docs/STACK.md §4).
+  static const searchMinLengthHint = Key('search_min_length_hint');
+
   static Key foodResult(int index) => Key('food_result_$index');
+
+  /// Enriched empty state of the food search (P3): scan shortcut included.
+  static const searchEmpty = Key('search_empty');
+  static const searchEmptyScan = Key('search_empty_scan');
+
+  /// Result-row leading thumbnail / its placeholder (P3).
+  static Key foodResultImage(int index) => Key('food_result_image_$index');
+  static Key foodResultImagePlaceholder(int index) =>
+      Key('food_result_image_ph_$index');
+
+  // Scan journey (P3). The camera host itself (mobile_scanner) is exercised
+  // by the `e2e` suites on a device; these keys cover the state machine UI
+  // that must also work keyboard-only.
+  static const scanScreen = Key('scan_screen');
+  static const scanTorch = Key('scan_torch');
+  static const scanDenied = Key('scan_denied');
+  static const scanSettings = Key('scan_settings');
+  static const scanOpenKeyboard = Key('scan_open_keyboard');
+  static const scanCodeField = Key('scan_code_field');
+  static const scanNameField = Key('scan_name_field');
+  static const scanSubmit = Key('scan_submit');
+  static const scanDecoding = Key('scan_decoding');
+  static const scanError = Key('scan_error');
+  static const scanRetry = Key('scan_retry');
+  static const scanInvalid = Key('scan_invalid');
+
+  // Review product card (barcode hit → pre-log step).
+  static const reviewScreen = Key('review_screen');
+  static const reviewImage = Key('review_image');
+  static const reviewImagePlaceholder = Key('review_image_placeholder');
+  static const reviewName = Key('review_name');
+  static const reviewBrand = Key('review_brand');
+  static const reviewQuantity = Key('review_quantity');
+  static const reviewNutri = Key('review_nutri');
+  static const reviewNova = Key('review_nova');
+  static const reviewLangFallback = Key('review_lang_fallback');
+  static const reviewProvenance = Key('review_provenance');
+  static const reviewOffLink = Key('review_off_link');
+  static const reviewGramsField = Key('review_grams_field');
+  static const reviewSave = Key('review_save');
+
+  static Key reviewPortionChip(String option) => Key('review_portion_$option');
+
+  // Barcode-miss → manual prefill (D2: never a dead toast).
+  static const missPrefillScreen = Key('miss_prefill_screen');
+  static const missNote = Key('miss_note');
+  static const missSubmit = Key('miss_submit');
+
+  // Recipes tab: one-time "totals recalculated" hint (N1).
+  static const recipesDataHint = Key('recipes_data_hint');
+  static const recipesDataHintDismiss = Key('recipes_data_hint_dismiss');
+
+  // Settings → About: ODbL attribution + data vintage (legal requirement).
+  static const settingsAttribution = Key('settings_attribution');
+  static const settingsAttributionOff = Key('settings_attribution_off');
+  static const settingsAttributionOdbl = Key('settings_attribution_odbl');
+  static const settingsDataVintage = Key('settings_data_vintage');
 
   // Log meal (manual entry)
   static const manualForm = Key('manual_meal_form');

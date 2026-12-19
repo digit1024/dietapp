@@ -45,4 +45,10 @@ class AppConfig {
   /// Prefix for the grandfathered-account "personalize targets" dismissal,
   /// keyed by the session token.
   static const kPersonalizeDismissed = 'dietapp.personalize.dismissed';
+
+  /// Prefix for the last-seen OFF import batch (P3 recipe-hint chip), keyed
+  /// by username like the dismissal above: acknowledging a recalculated import
+  /// is per user on a shared device. A cache, never authoritative — the
+  /// vintage always comes from `GET /api/v1/foods/meta`.
+  static const kOffBatch = 'dietapp.off.batch';
 }

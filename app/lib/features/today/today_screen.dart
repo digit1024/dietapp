@@ -65,6 +65,14 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       appBar: AppBar(
         title: const Text('Today'),
         actions: [
+          // Scan lives on the FAB's home too (the shell's "Log meal" FAB is
+          // not a scan button); one tap, camera on Android / dialog on web.
+          IconButton(
+            key: TestKeys.todayScanAction,
+            tooltip: 'Scan barcode',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () => context.push('/scan'),
+          ),
           UserBadge(
             key: TestKeys.todayUserBadge,
             username: username,

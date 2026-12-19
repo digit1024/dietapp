@@ -27,6 +27,14 @@ class FoodSearchState {
 
   bool get hasResults => results.isNotEmpty;
 
+  /// P5 min-3 gate: NON-EMPTY input that the controller must not send (the
+  /// server answers it with ([], 0) without querying — P4b short-circuit
+  /// contract, docs/STACK.md §4). True for both shapes: shorter than three
+  /// letters and trigram-less ('---': three chars, no matchable run). The
+  /// panels show [SearchMinLengthNotice] instead of firing.
+  bool get belowMinLength =>
+      query.trim().isNotEmpty && !FoodSearchController.isSearchable(query);
+
   FoodSearchState copyWith({
     String? query,
     List<Food>? results,
@@ -43,10 +51,29 @@ class FoodSearchState {
 }
 
 /// Riverpod 3: `StateProvider` was removed; use Notifier-based providers.
-/// Debounced full-text food search — 400 ms after typing stops, from 2 chars.
+/// Debounced full-text food search — 400 ms after typing stops. The server
+/// trigram contract (docs/STACK.md §4, P4b) answers sub-3-letter AND
+/// trigram-less queries ('---') with ([], 0) WITHOUT querying, so
+/// `isSearchable` mirrors both shapes client-side: firing them would be a
+/// wasted round trip whose empty answer then renders a misleading "Nothing
+/// found". The panels show [SearchMinLengthNotice] instead (P5 client gate,
+/// test-pinned).
 class FoodSearchController extends Notifier<FoodSearchState> {
   static const debounce = Duration(milliseconds: 400);
-  static const minQueryLength = 2;
+  static const minQueryLength = 3;
+
+  // The client-side mirror of the server's trigram floor: at least three
+  // LETTERS OR DIGITS in one run. Accented text passes here and passes the
+  // server too (fold() strips the accents before its [a-z0-9]{3,} check —
+  // 'żółw' folds to a matching run), while '---'/'...' have no run at all.
+  static final RegExp _trigramRun = RegExp(r'[\p{L}\p{N}]{3}', unicode: true);
+
+  /// Whether a raw input may hit the network at all (P5 gate).
+  static bool isSearchable(String value) {
+    final trimmed = value.trim();
+    return trimmed.length >= minQueryLength &&
+        _trigramRun.hasMatch(trimmed.toLowerCase());
+  }
 
   Timer? _timer;
   int _sequence = 0;
@@ -59,7 +86,10 @@ class FoodSearchController extends Notifier<FoodSearchState> {
 
   void queryChanged(String value) {
     _timer?.cancel();
-    if (value.trim().length < minQueryLength) {
+    if (!isSearchable(value)) {
+      // Bump the sequence: an already-in-flight longer query must not land
+      // its results under the now-too-short input.
+      _sequence++;
       state = FoodSearchState(query: value);
       return;
     }

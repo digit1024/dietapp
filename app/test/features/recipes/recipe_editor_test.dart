@@ -39,7 +39,7 @@ void main() {
     String grams = '200',
   }) async {
     await tapFinder(tester, find.byKey(TestKeys.recipeAddIngredient));
-    await tester.enterText(find.byKey(TestKeys.recipeFoodSearch), 'ri');
+    await tester.enterText(find.byKey(TestKeys.recipeFoodSearch), 'rice');
     await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
     await tapFinder(tester, find.byKey(TestKeys.recipeFoodResult(0)));
@@ -58,6 +58,28 @@ void main() {
     foods: foods,
     meals: meals,
   );
+
+  testWidgets('the ingredient picker shares the P5 min-3 gate', (tester) async {
+    // One controller, both surfaces: below three letters the picker sheet
+    // must not fire and must show the inline hint (no fake "Nothing found").
+    final recipes = FakeRecipesRepository(
+      privateRecipes: [sampleRecipe(id: 1, name: 'Oat bowl', servings: 2)],
+    );
+    await pumpEditor(tester, recipes, id: 1);
+    await tapFinder(tester, find.byKey(TestKeys.recipeAddIngredient));
+    await tester.enterText(find.byKey(TestKeys.recipeFoodSearch), 'ri');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    verifyNever(() => foods.search(any()));
+    expect(find.byKey(TestKeys.searchMinLengthHint), findsOneWidget);
+
+    await tester.enterText(find.byKey(TestKeys.recipeFoodSearch), 'rice');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    verify(() => foods.search('rice')).called(1);
+    expect(find.byKey(TestKeys.searchMinLengthHint), findsNothing);
+    expect(find.byKey(TestKeys.recipeFoodResult(0)), findsOneWidget);
+  });
 
   testWidgets(
     'edits a private recipe: adds and removes lines with live per-serving math',
