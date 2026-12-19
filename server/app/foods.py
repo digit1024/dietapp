@@ -1,27 +1,104 @@
-"""Food search domain — pure business logic (async, psycopg3 over Postgres).
+"""Food search domain — OFF-aware reads (async, psycopg3 over Postgres).
 
-Search replaces sqlite FTS5 with accent-folded, case-insensitive trigram
-matching: `fold(x) = unaccent(lower(x))` is an IMMUTABLE SQL wrapper created by
-the initial migration and backed by GIN `gin_trgm_ops` indexes, so `mieso`
-matches "Mięso mielone wołowe" and `losos` matches "Łosoś atlantycki" — no
-`polish` text-search config needed (postgres:17-alpine does not ship one, and a
-multi-language food DB outgrows any single tsvector config anyway).
+P2 of the OFF integration plan replaced the legacy ``foods_legacy`` path
+entirely. Search and the single-food reads now address the PRODUCT tables
+directly (``foods`` + ``food_texts`` + ``product_markets``), so millions of
+OFF rows and the (small) FDC supplement flow through ONE ranked pipeline,
+ordered per the requesting user's language (docs/STACK.md §6a "Food search
+(P2)") — executed as the LAZY TIER CHAIN of plan §3:
+
+* language tiers — matches in the user's own language (tier 0) are queried
+  FIRST and alone whenever the page fits; the any-language tail (its own
+  tiers: the product's main language — ``origin_data->>'main_lang'``,
+  coalesced to 'en' for FDC rows, reproducing the legacy display rule — then
+  any other real language, then an ``xx`` row last) continues the page when
+  tier 0 runs out. 'xx' is OFF's unknown-language placeholder, never a
+  locale (scripts/off/README known-data notes), and the chain resolves via
+  the text rows ACTUALLY PRESENT: a product whose main_lang has no name row
+  falls through to another language, matching the 29,440-products gap
+  measured in the 2026-12-16 dump;
+* P4a category ALIASES add a THIRD SEGMENT between tier 0 and the tail:
+  ``search_aliases`` rows (emitted by the pipeline from the OFF taxonomy's
+  official translations) make a product match when the query folds into a
+  same-language category word ("nabiał" → products tagged ``en:dairies``),
+  never through the tail or the barcode path. The segment answers exactly
+  the products tier 0 missed (its anti-join = the tail's exclusion pair),
+  ranks them with the SAME tail keys (similarity over the folded term), and
+  runs ONLY when a page reaches past the user-language names — name-
+  sufficient searches never touch the alias table (the union-into-tier-0
+  variant was built and measured out of budget: §6a "Search aliases (P4a)").
+  Within the user's language, alias-only products therefore rank after
+  every name-matched product and before any other-language row.
+* P4b TOKEN-AND matching (both surfaces): a folded query splits on
+  non-alphanumerics and EVERY trigram-capable token (>=3 chars of
+  [a-z0-9]) must hit the SAME row — 'jogurt naturalny' matches
+  'Naturalny jogurt' (order-free), each conjunct rides the GIN, and
+  similarity still ranks against the full folded string. A pattern with NO
+  trigram-capable token ('ab', 'ła'→'la', '---', '!!!') short-circuits the
+  whole search to ([], 0): pg_trgm cannot serve those conjuncts at all and
+  the pre-P4b seq-scan measured 6-18s on the clone. Contract for the
+  client: never fire searches below 3 alphanumeric characters (type-ahead
+  min length, STACK §4).
+* market boost — products carrying a ``product_markets`` row for the user's
+  implied market (D4, derived from their language) rank above the rest within
+  a tier; an English (or otherwise unmapped) user has NO market and the boost
+  disappears from the SQL entirely (not a NULL trick);
+* popularity — then ``popularity DESC NULLS LAST`` (FDC rows have NULL
+  popularity and therefore rank below equally-tiered OFF products; intended,
+  documented), then trigram relevance (similarity of the folded name within
+  THAT tier's matching rows — a tier's list is ranked by how well THAT
+  language's name matches), then ``f.id``. The id tiebreak makes the order
+  total, so paging stays stable and deterministic across requests; the tier
+  statements partition the product set DISJOINTLY (the tail excludes products
+  with a user-language match), so an id can never repeat across the chain;
+* total — the DISTINCT product count matching in ANY language
+  (calorie-filtered), unchanged from the legacy contract: the page continues
+  across tiers, and every page reports the same total.
+
+Why tier-by-tier instead of one unified window: measured on the 3.3M-product
+dev clone, a unified query pays similarity() on EVERY trigram-matched row
+(3,930 rows at 'jogurt'; 24,738 at 'yogurt' spilled a 13MB external sort) —
+pg_trgm undercounts common tokens ~10x, dragging the wide foods rows through
+the aggregate. The user-language predicate pushed into the scan collapses
+tier 0 to its 398 rows — see the block comment above ``_rank_tail`` for the
+statement shapes. (P2-era per-query ms claims replaced: the close-out pass
+pinned the endpoint-level figures and the budget reading in docs/STACK.md
+§6a — 4-core box, page-1 SQL p95 ~46ms / endpoint p95 ~80–100ms.)
+
+The wire shape keeps the legacy column set FIRST and byte-identical in key
+ORDER (the compat tests pin it): for ``source='fdc'`` products everything
+comes back from ``origin_data`` with the same CASE-guarded back-casts the
+retired ``foods_legacy`` view carried (malformed blobs degrade, never 500). OFF rows
+add the P2 enrichment fields; ``fdc_id`` is NULL for them (an old client
+never saw OFF rows before, and the Flutter ``Food.fdcId`` parses nullable —
+verified in app/lib/domain/models/food.dart, read-only for this phase).
 
 Same rules as aggregate.py: plain dicts in and out, no FastAPI, bound
 parameters only. LIKE wildcards in user input are escaped so hostile queries
-match literally and can never error or inject.
+match literally and can never error or inject. Trigram matching rides the
+existing ``ix_food_texts_name_trgm`` over ``fold(name)`` and — P4a — the 0009
+``ix_search_aliases_term_trgm`` over ``fold(term)`` (same ``fold()`` function,
+so query/index normalisation is shared by construction); language/market
+filters are query-time predicates (one index, no per-language partials —
+plan §3). ``generic_name`` and the legacy ``food_category``/
+``scientific_name`` strings are NOT searched anymore: the product-name
+expression is the single match surface from P2, and 0008 (P3b) retired the
+view whose old UNION branches matched the others.
 """
 
 import json
+import re
 from datetime import datetime
+from decimal import Decimal
 
+from . import off_rules
 from .aggregate import DEFAULT_LIMIT, clamp_pagination, iso
+from .config import get_settings
+from .user_settings import DEFAULT_PREFERENCES
 
-# Columns returned when the caller asks for nutrients. `all_nutrients` is a
-# large blob, so it is dropped from the projection otherwise. `language` is
-# intentionally NOT projected: the column exists for the B6 translation
-# pipeline, and the wire contract stays byte-identical to the sqlite API.
-COLUMNS = (
+# The legacy wire order, frozen (tests/test_off_foods_schema pins the list).
+# all_nutrients sits mid-list and appears ONLY when include_nutrients asked.
+LEGACY_KEYS_HEAD = (
     "id",
     "fdc_id",
     "ndb_number",
@@ -33,7 +110,8 @@ COLUMNS = (
     "protein",
     "carbs",
     "fat",
-    "all_nutrients",
+)
+LEGACY_KEYS_TAIL = (
     "food_portions",
     "nutrient_conversion_factors",
     "data_type",
@@ -42,25 +120,94 @@ COLUMNS = (
     "created_at",
     "updated_at",
 )
-NUTRIENTS_COLUMN = "all_nutrients"
 
-# Stored as JSONB. The original import script double-stringified some rows, so
-# legacy data may still hold a JSON *string* containing JSON; decoding keeps
-# the sqlite version's tolerance (see _parse_json_column).
+# JSONB columns whose stored value the legacy reader tolerated being double-
+# stringified (import-era junk). The back-casts read them straight out of
+# origin_data, so the decode path is unchanged from the pre-0007 reader.
 JSON_COLUMNS = ("all_nutrients", "food_portions", "nutrient_conversion_factors")
 
-# Fields the FTS5 index covered, and the trigram search must keep covering.
-# COALESCE keeps fold()/similarity() (both STRICT) away from NULLs.
-SEARCH_FIELDS = (
-    "f.description",
-    "COALESCE(f.food_category, '')",
-    "COALESCE(f.scientific_name, '')",
+# Additive P2 fields, in wire order (after the legacy block). Frozen contract;
+# see docs/STACK.md §4 "Foods — OFF-aware reads (P2)". image_base is computed
+# from (source_id, image_keys) in Python, never selected; image_urls (P2
+# close-out) is built from image_base + the selected {key, rev} pairs the
+# pipeline carries in origin_data.image_files — the image_files blob itself
+# stays internal like main_lang (off_rules.image_urls is the single builder).
+ADDITIONAL_KEYS = (
+    "language",
+    "source",
+    "source_id",
+    "brands",
+    "quantity_g",
+    "quantity_raw",
+    "nutriscore_grade",
+    "nova_group",
+    "vegan",
+    "vegetarian",
+    "allergens",
+    "portion_options",
+    "image_base",
+    "image_keys",
+    "image_urls",
+    "popularity",
+    "provenance",
+    "markets",
 )
 
 
-def _columns(include_nutrients: bool) -> str:
-    cols = COLUMNS if include_nutrients else [c for c in COLUMNS if c != NUTRIENTS_COLUMN]
-    return ", ".join(f"f.{c}" for c in cols)
+def escape_like(value: str) -> str:
+    """Escape LIKE wildcards so user input matches literally (default
+    backslash escape character)."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+# --- per-request user context (D4) --------------------------------------------
+
+
+def _lang_market_from(preferences) -> tuple[str, str | None]:
+    """(language, implied market) from a stored preferences JSONB. A
+    non-object blob (only hand-writable — the API cannot produce one) or a
+    missing row degrades to the server default language, exactly like the
+    settings read path itself (docs/STACK.md §4)."""
+    prefs = preferences if isinstance(preferences, dict) else {}
+    lang = prefs.get("language")
+    if not isinstance(lang, str) or not lang.strip():
+        lang = DEFAULT_PREFERENCES["language"]
+    market = off_rules.market_for_language(lang, get_settings().lang_market)
+    return lang.strip().lower(), market
+
+
+async def user_context(conn, user_id: int) -> tuple[str, str | None]:
+    """(language, implied market) of the requesting user (D4).
+
+    The language lives in ``user_settings.preferences`` under the ``language``
+    key (B3 vocabulary; server default 'en'). Admins get no privileged path:
+    every caller passes its OWN authenticated id. Search reads both this and
+    the folded query in one combined statement (``_fold_and_context``) to
+    save a round trip on the hot path.
+    """
+    cur = await conn.execute(
+        "SELECT preferences FROM user_settings WHERE user_id = %s", (user_id,)
+    )
+    row = await cur.fetchone()
+    return _lang_market_from(row["preferences"] if row else None)
+
+
+async def _fold_and_context(conn, user_id: int, q: str):
+    """One round trip: fold(q) through the SAME IMMUTABLE SQL function the
+    indexes are built on (query/index normalisation can never drift), plus
+    the user's stored preferences row. Returns (lang, market, folded)."""
+    cur = await conn.execute(
+        "SELECT fold(%s) AS folded,"
+        " (SELECT preferences FROM user_settings WHERE user_id = %s)"
+        "     AS preferences",
+        (q, user_id),
+    )
+    row = await cur.fetchone()
+    lang, market = _lang_market_from(row["preferences"])
+    return lang, market, row["folded"] or ""
+
+
+# --- row -> wire dict ----------------------------------------------------------
 
 
 def _parse_json_column(value):
@@ -68,8 +215,8 @@ def _parse_json_column(value):
 
     psycopg returns JSONB as parsed Python (dict/list/scalar); a row stored as
     a JSON *string* containing JSON arrives as `str` and is decoded here (up to
-    two levels, exactly as the sqlite TEXT version did). A value that is not
-    JSON at all degrades to None — a bad row never 500s the endpoint.
+    two levels, exactly as the sqlite version did). A value that is not JSON at
+    all degrades to None — a bad row never 500s the endpoint.
     """
     if value is None or value == "":
         return None
@@ -84,122 +231,697 @@ def _parse_json_column(value):
     return parsed
 
 
-def _food_dict(row) -> dict:
-    food = dict(row)
-    for col in JSON_COLUMNS:
-        if col in food:
-            food[col] = _parse_json_column(food[col])
-    food["is_historical_reference"] = bool(food.get("is_historical_reference"))
-    # Serialise timestamptz to the plain UTC string the TEXT column used to
-    # carry, keeping business-layer output free of datetime objects.
-    for col in ("created_at", "updated_at"):
-        if isinstance(food.get(col), datetime):
-            food[col] = iso(food[col])
-    return food
+def _plain_number(value):
+    """numeric/Decimal columns must not reach json.dumps (a Decimal is not
+    JSON-serialisable); the legacy FDC macros are double precision and arrive
+    as float — only the OFF-side numeric(quantity_g) needs the conversion."""
+    if isinstance(value, Decimal):
+        return float(value)
+    return value
 
 
-def escape_like(value: str) -> str:
-    """Escape LIKE wildcards so user input matches literally (default
-    backslash escape character)."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+# pg_trgm extracts trigrams from word-padded runs ([a-z0-9]{3,} after
+# fold()); without one, a LIKE '%pat%' probe cannot ride the GIN at all.
+TRIGRAM_RUN = re.compile(r"[a-z0-9]{3,}")
 
 
-async def _fold_query(conn, q: str) -> str:
-    """Fold the query through the same IMMUTABLE SQL function the indexes are
-    built on, so query and index normalisation can never drift apart."""
-    cur = await conn.execute("SELECT fold(%s) AS folded", (q,))
-    row = await cur.fetchone()
-    return row["folded"] or ""
+def _item_dict(row, markets: list[str]) -> dict:
+    """One joined foods/display row -> the wire dict in FROZEN key order:
+    the legacy column set first (byte-identical; all_nutrients appears only
+    when the SELECT carried it), then the additive P2 fields in
+    ``ADDITIONAL_KEYS`` order. The order is asserted from this list, not from
+    the SELECT list, so a column reorder upstream cannot silently shuffle it."""
+    conv: dict = {}
+    internal: dict = {}
+    for key, value in row.items():
+        if key in ("main_lang", "image_files"):
+            # internal-only: the tier-expression input and the image-rev
+            # source, never on the wire (off_rules.image_urls consumes the
+            # latter into the additive image_urls map).
+            internal[key] = value
+            continue
+        if key in JSON_COLUMNS:
+            conv[key] = _parse_json_column(value)
+        elif isinstance(value, datetime):
+            conv[key] = iso(value)
+        else:
+            conv[key] = _plain_number(value)
 
+    legacy_keys = list(LEGACY_KEYS_HEAD)
+    if "all_nutrients" in conv:
+        legacy_keys.append("all_nutrients")
+    legacy_keys.extend(LEGACY_KEYS_TAIL)
+    item = {key: conv[key] for key in legacy_keys}
+    item["is_historical_reference"] = bool(item.get("is_historical_reference"))
 
-def _match_clause() -> str:
-    return "(" + " OR ".join(f"fold({expr}) LIKE %s" for expr in SEARCH_FIELDS) + ")"
-
-
-def _rank_expr() -> str:
-    # Relevance: best trigram similarity across the searched fields. `id`
-    # breaks ties so paging is deterministic.
-    return (
-        "GREATEST("
-        + ", ".join(f"similarity(fold({expr}), %s)" for expr in SEARCH_FIELDS)
-        + ")"
+    item["language"] = conv["language"]
+    item["source"] = conv["source"]
+    item["source_id"] = conv["source_id"]
+    item["brands"] = conv["brands"]
+    item["quantity_g"] = conv["quantity_g"]
+    item["quantity_raw"] = conv["quantity_raw"]
+    item["nutriscore_grade"] = conv["nutriscore_grade"]
+    item["nova_group"] = conv["nova_group"]
+    item["vegan"] = conv["vegan"]
+    item["vegetarian"] = conv["vegetarian"]
+    item["allergens"] = conv["allergens"]
+    item["portion_options"] = _parse_json_column(conv["portions"])
+    item["image_base"] = off_rules.image_base(
+        conv["source_id"], bool(conv["image_keys"])
     )
+    item["image_keys"] = conv["image_keys"]
+    item["image_urls"] = off_rules.image_urls(
+        item["image_base"], internal.get("image_files")
+    )
+    item["popularity"] = conv["popularity"]
+    item["provenance"] = {
+        "source": conv["source"],
+        "source_updated_at": conv["source_updated_at"],
+        "import_batch": conv["import_batch"],
+    }
+    item["markets"] = markets
+    return item
 
 
-def _where_sql(min_calories, max_calories) -> str:
-    clause = f"WHERE {_match_clause()}"
-    if min_calories is not None:
-        clause += " AND f.calories >= %s"
-    if max_calories is not None:
-        clause += " AND f.calories <= %s"
-    return clause
+# --- the enriched projection ---------------------------------------------------
+
+# The legacy-view back-casts, VERBATIM in expression and order, plus the
+# additive P2 columns. ``d`` is the display-text LATERAL: exactly one
+# food_texts row per product, resolved with THIS user's fallback chain
+# (user lang → main lang → any → xx), deterministic inside a tier by lowest
+# lang — the same rule list as the candidate tiers, built from the SAME
+# off_rules fragment, so ranking and rendering can never drift apart.
+def _item_columns(include_nutrients: bool) -> str:
+    cols = [
+        "f.id",
+        # int back-cast ONLY for FDC rows: ck_foods_fdc_source_id guarantees
+        # that source_id is ≤9 pure digits there, so the cast can never fail.
+        # OFF barcodes are wider than int4 and were never FDC ids -> NULL.
+        "CASE WHEN f.source = 'fdc' AND f.source_id ~ '^[0-9]+$'"
+        "     THEN f.source_id::integer END AS fdc_id",
+        "CASE WHEN (f.origin_data->>'ndb_number') ~ '^-?[0-9]+$'"
+        "     THEN (f.origin_data->>'ndb_number')::integer END AS ndb_number",
+        "d.name AS description",
+        "f.origin_data->>'food_class' AS food_class",
+        "f.origin_data->>'food_category' AS food_category",
+        "f.origin_data->>'scientific_name' AS scientific_name",
+        "f.calories",
+        "f.protein",
+        "f.carbs",
+        "f.fat",
+    ]
+    if include_nutrients:
+        cols.append("f.origin_data->'all_nutrients' AS all_nutrients")
+    cols.extend(
+        [
+            "f.origin_data->'food_portions' AS food_portions",
+            "f.origin_data->'nutrient_conversion_factors'"
+            "     AS nutrient_conversion_factors",
+            "f.origin_data->>'data_type' AS data_type",
+            "f.origin_data->>'publication_date' AS publication_date",
+            # jsonb equality instead of a text cast: anything that is not the
+            # literal true decodes as false, exactly like the view.
+            "COALESCE(f.origin_data->'is_historical_reference' = 'true'::jsonb,"
+            "         false) AS is_historical_reference",
+            "f.created_at",
+            "f.updated_at",
+            # --- additive (P2 contract) ---
+            "d.lang AS language",
+            "f.source",
+            "f.source_id",
+            "f.brands",
+            "f.quantity_g",
+            "f.quantity_raw",
+            "f.nutriscore_grade",
+            "f.nova_group",
+            "f.vegan",
+            "f.vegetarian",
+            "f.allergens",
+            "f.portions",
+            "f.image_keys",
+            # jsonb, not ->>: a non-list stored value must arrive as a Python
+            # object image_urls can type-check (internal only, never on wire).
+            "f.origin_data->'image_files' AS image_files",
+            "f.popularity",
+            "f.source_updated_at",
+            "f.import_batch",
+            "f.origin_data->>'main_lang' AS main_lang",
+        ]
+    )
+    return ", ".join(cols)
 
 
-async def _ranked_ids(conn, pattern: str, folded: str, min_calories=None, max_calories=None,
-                      limit=None, offset=None):
-    """Ids of foods matching the folded LIKE pattern, in relevance order,
-    after calorie filters. Parameter order follows textual order: the WHERE
-    patterns first, then the ORDER BY rank expression."""
-    sql_text = f"SELECT f.id FROM foods f {_where_sql(min_calories, max_calories)}"
-    params: list = [pattern] * len(SEARCH_FIELDS)
-    if min_calories is not None:
-        params.append(min_calories)
-    if max_calories is not None:
-        params.append(max_calories)
-    sql_text += f" ORDER BY {_rank_expr()} DESC, f.id ASC"
-    params += [folded] * len(SEARCH_FIELDS)
-    if limit is not None:
-        sql_text += " LIMIT %s OFFSET %s"
-        params += [limit, offset or 0]
-    cur = await conn.execute(sql_text, params)
-    return [r["id"] for r in await cur.fetchall()]
+# One positional user-lang parameter is consumed HERE (inside the LATERAL's
+# ORDER BY). Callers bind it FIRST, then the id list.
+_DISPLAY_LATERAL = (
+    "JOIN LATERAL ("
+    " SELECT t.name, t.lang FROM food_texts t"
+    " WHERE t.food_id = f.id"
+    " ORDER BY "
+    + off_rules.user_display_order_sql("t.lang", "f.origin_data->>'main_lang'")
+    + ", t.lang LIMIT 1"
+    ") d ON TRUE"
+)
 
 
-async def _fetch_by_ids(conn, ids, include_nutrients: bool) -> list[dict]:
+async def _fetch_items(conn, ids, include_nutrients: bool, lang: str) -> list[dict]:
+    """Full wire rows for the given product ids, in the ids' order.
+
+    Two statements total (no N+1): the enriched projection for the page, and
+    one product_markets fan-in for the whole page's ids (primary market
+    first, then alphabetical). ANY(...) does not preserve order; the page's
+    relevance order is restored in Python. A product that lost its last
+    text row between the two statements (a concurrent bulk reload — dev-only
+    until P5) simply drops out, exactly like the legacy view join always did.
+    """
     if not ids:
         return []
+    sql = (
+        f"SELECT {_item_columns(include_nutrients)}"
+        " FROM foods f "
+        + _DISPLAY_LATERAL
+        + " WHERE f.id = ANY(%s)"
+    )
+    cur = await conn.execute(sql, [lang, list(ids)])
+    by_id = {r["id"]: dict(r) for r in await cur.fetchall()}
+
     cur = await conn.execute(
-        f"SELECT {_columns(include_nutrients)} FROM foods f WHERE f.id = ANY(%s)",
+        "SELECT food_id, country FROM product_markets WHERE food_id = ANY(%s)"
+        " ORDER BY food_id, is_primary DESC, country",
         (list(ids),),
     )
-    by_id = {r["id"]: _food_dict(r) for r in await cur.fetchall()}
-    # ANY(...) does not preserve order; restore the relevance order.
-    return [by_id[i] for i in ids if i in by_id]
+    markets: dict[int, list[str]] = {}
+    for r in await cur.fetchall():
+        markets.setdefault(r["food_id"], []).append(r["country"])
+
+    return [_item_dict(by_id[i], markets.get(i, [])) for i in ids if i in by_id]
 
 
-async def search_foods(conn, q: str, min_calories=None, max_calories=None, page: int = 1,
-                       limit: int = DEFAULT_LIMIT, include_nutrients: bool = False) -> list[dict]:
-    page, limit = clamp_pagination(page, limit)
-    folded = await _fold_query(conn, q)
-    if not folded:
-        return []  # nothing foldable in the query → empty result, never a 500
-    pattern = f"%{escape_like(folded)}%"
-    ids = await _ranked_ids(conn, pattern, folded, min_calories, max_calories,
-                            limit, (page - 1) * limit)
-    if not ids:
-        return []
-    return await _fetch_by_ids(conn, ids, include_nutrients)
+# --- the ranked candidate statements (lazy segment chain) --------------------
+#
+# Measured on the 3,315,834-product dev clone (docs/STACK.md §6a, close-out
+# perf pass: page-1 SQL p95 ~46ms / endpoint p95 ~80–100ms on a 4-core box):
+# a SINGLE unified window query must trigram-similarity EVERY text row
+# matching the pattern — 'jogurt' matches 3,930 rows across all languages and
+# the flat shape cost ~75ms of SQL (a 13MB external sort spill at 'yogurt'
+# scale, 24,738 rows). Pushing the USER-LANGUAGE predicate into the candidate
+# scan instead collapses tier 0 to its 398 rows — similarity runs only on the
+# survivors. That is the fallback
+# CHAIN of the plan (§3), executed segment-by-segment: tier 0 is queried
+# first and alone answers the page whenever it holds; the P4a alias segment
+# continues the page when the user-language names run out; the any-language
+# tail (its own 1/2/3 tiers) runs last. Every later segment excludes the
+# earlier ones via NOT EXISTS, so the segments partition the candidate set
+# DISJOINTLY and `total` counts the FULL chain (deduped products across every
+# segment), keeping the legacy count semantics.
+#
+# Order-within-a-segment is the P2 contract: implied-market hit DESC,
+# popularity DESC NULLS LAST, similarity DESC, food_id ASC (deterministic,
+# stable paging). Similarity is measured over the matching rows OF THAT
+# SEGMENT — the unified form's cross-tier MAX(sim) would let a product's
+# English-name closeness outrank its Polish-name distance for a pl user; the
+# chain ranks each segment by how well THAT segment's text matches, which is
+# what the user reads. Documented in STACK.md §6a.
+#
+# P4a added the alias segment (the category-synonym surface, migration 0009):
+# the UNION-into-tier-0 variant was BUILT and MEASURED out of budget first
+# (every search paid the full alias fan-out: clone jogurt 43→179ms at 12k
+# candidates, no-match 9→56ms), so aliases are a LAZY second branch. The tail
+# exclusion pair below must stay in lock-step with _alias_page's anti-join
+# (same user-language surfaces, names + aliases) — the positional replay in
+# tests/test_off_search_aliases.py pins every statement's placeholder-vs-
+# bind order structurally.
+#
+# SECOND fix round (P4 close-out A/B/5):
+# * TOKEN-AND MATCHING (lever 5): a folded query is split on non-alphanumerics
+#   and every trigram-capable token (>=3 chars of [a-z0-9]) becomes its own
+#   escaped-LIKE conjunct — `fold(x) LIKE %t1% AND fold(x) LIKE %t2%` ON THE
+#   SAME ROW, for name legs AND alias legs alike. This generalizes the old
+#   contiguous phrase LIKE: 'jogurt naturalny' matches 'Naturalny jogurt'
+#   (word-order-insensitive), each conjunct is trigram-indexable (PG bitmap-
+#   ANDs them), and multi-word zero-hit phrases ('100 pomarańcza',
+#   'czekoladowo orzechowy') resolve to their per-token intersections.
+#   Semantics pinned: tokens must co-occur in ONE text row (cross-row AND
+#   deliberately rejected: index-combinable single-row matching keeps the
+#   six statements simple); similarity/ranking still runs against the FULL
+#   folded query string, so the order tail is byte-stable for single-token
+#   queries; sub-trigram fragments (<3 chars) contribute NOTHING (they
+#   cannot ride the GIN) and are dropped.
+# * ZERO-TRIGRAM SHORT-CIRCUIT (A): when NO token survives, `search_page`
+#   returns ([], 0) immediately. The old behaviour was a 17.5s seq-scan
+#   (measured on the clone: '---' 18.3s, '!!!' 17.7s, 'ze' 6.5s, 'a' 14.2s)
+#   because pg_trgm has nothing to extract — such patterns "match" only
+#   punctuation noise inside 3.7M names. Documented consequence: queries
+#   shorter than 3 characters (and 2-char folded forms like 'ła'→'la')
+#   return empty; the P5 client must not fire searches below 3 characters
+#   (type-ahead min length — scripts/off/README follow-ups, STACK §4).
+# * STRUCTURAL PRODUCT-DISTINCT `total` (B): every _count_all leg carries
+#   its own GROUP BY food_id, so the count is product-distinct regardless
+#   of how many legs (or languages) match one product — no path where the
+#   chain count can silently degenerate into a text-row count again.
+
+# pg_trgm extracts trigrams from word characters only ([a-z0-9] after
+# fold()); one such run of length >= 3 is the minimum an escaped-LIKE
+# predicate needs to ride the GIN.
+TRIGRAM_TOKEN = re.compile(r"[a-z0-9]{3,}")
 
 
-async def count_search(conn, q: str, min_calories=None, max_calories=None) -> int:
-    folded = await _fold_query(conn, q)
-    if not folded:
-        return 0
-    pattern = f"%{escape_like(folded)}%"
-    sql_text = f"SELECT COUNT(*) AS c FROM foods f {_where_sql(min_calories, max_calories)}"
-    params: list = [pattern] * len(SEARCH_FIELDS)
+def trigram_tokens(folded: str) -> list[str]:
+    """The AND-matching token set of a folded query (shared single source —
+    the A-gate, the alias gate and every leg predicate derive from this).
+    Non-alphanumerics split ('100% soku' -> ['100', 'soku']); fragments
+    shorter than 3 chars cannot produce a trigram and are dropped; an empty
+    result means the query is unindexable and the search short-circuits."""
+    return TRIGRAM_TOKEN.findall(folded)
+
+
+def _like_frag(col: str, count: int) -> str:
+    """AND-chain of escaped-LIKE predicates over one folded column
+    expression (each %s bound by _like_pats in the same order)."""
+    return "(" + " AND ".join([f"fold({col}) LIKE %s"] * count) + ")"
+
+
+def _like_pats(tokens) -> list[str]:
+    """LIKE patterns for the token list, wildcards escaped per token."""
+    return [f"%{escape_like(t)}%" for t in tokens]
+
+
+def _calories(min_calories, max_calories):
+    """(SQL fragment, params) of the shared per-product calorie filter."""
+    sql, params = "", []
     if min_calories is not None:
+        sql += " AND f.calories >= %s"
         params.append(min_calories)
     if max_calories is not None:
+        sql += " AND f.calories <= %s"
         params.append(max_calories)
-    cur = await conn.execute(sql_text, params)
-    return (await cur.fetchone())["c"]
+    return sql, params
 
 
-async def get_food(conn, food_id: int, include_nutrients: bool = False) -> dict | None:
+def _rank_tail(market):
+    """Shared ORDER BY tail after the segment key: market hit (only when the
+    user HAS an implied market — world-language searches pay no
+    per-candidate probe), popularity, relevance, id. Comma-free start; the
+    caller prepends its segment key. Params: the market country, when set."""
+    parts, params = [], []
+    if market:
+        parts.append(
+            "(EXISTS (SELECT 1 FROM product_markets pm"
+            "   WHERE pm.food_id = g.food_id AND pm.country = %s)) DESC"
+        )
+        params.append(market)
+    parts.append("g.popularity DESC NULLS LAST")
+    parts.append("g.sim DESC")
+    parts.append("g.food_id ASC")
+    return ", ".join(parts), params
+
+
+async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
+                      limit, offset):
+    """First segment, ONE statement: products matching BY NAME IN THE
+    USER'S LANGUAGE (token-AND over the same food_texts row), ranked by
+    (market, popularity, similarity, id) — the P2 statement shape, so
+    name-sufficient searches never touch aliases.
+
+    The trigram scan runs ONCE into a materialized CTE (food_id, lang,
+    folded-name — narrow on purpose, the wide origin_data stays out); the
+    ranked branch aggregates similarity over only the user-language rows,
+    and the same materialized rows answer the NAMES-ANY-LANGUAGE window
+    count — kept as `total_hint` only as a degenerate-case fallback (the
+    chain `total` is product-DISTINCT across both surfaces; the fast path
+    pays one direct _count_all instead, see search_page).
+
+    Returns (ids, n0, total_hint); n0/total_hint are None when the page
+    matched no tier-0 rows at all (offset past tier 0)."""
+    np = _like_pats(tokens)
+    join = " JOIN foods f ON f.id = t.food_id" if cal_params else ""
+    tail, tail_params = _rank_tail(market)
+    sql = (
+        "WITH mat AS MATERIALIZED ("
+        " SELECT t.food_id, t.lang, fold(t.name) AS fname"
+        "   FROM food_texts t"
+        f"{join}"
+        f"  WHERE {_like_frag('t.name', len(np))}"
+        f"{cal_sql}),"
+        "g AS ("
+        " SELECT m.food_id,"
+        "        MAX(similarity(m.fname, %s)) AS sim,"
+        "        MIN(f.popularity) AS popularity"
+        "   FROM mat m"
+        "   JOIN foods f ON f.id = m.food_id"
+        "  WHERE m.lang = %s"
+        "  GROUP BY m.food_id)"
+        " SELECT g.food_id, COUNT(*) OVER () AS n0,"
+        "        tc.n AS total"
+        "   FROM g, (SELECT COUNT(DISTINCT food_id) AS n FROM mat) tc"
+        f"  ORDER BY {tail}"
+        + " LIMIT %s OFFSET %s"
+    )
+    params = [*np, *cal_params, folded, lang, *tail_params, limit, offset]
+    cur = await conn.execute(sql, params)
+    rows = await cur.fetchall()
+    if not rows:
+        return [], None, None
+    return [r["food_id"] for r in rows], rows[0]["n0"], rows[0]["total"]
+
+
+async def _alias_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
+                      limit, offset):
+    """P4a alias segment: products with a USER-LANGUAGE ALIAS match (same-row
+    token-AND over fold(term)) and no user-language name match (the
+    token-AND anti-join keeps the partition disjoint — the products here are
+    exactly the ones segment 1 missed), ranked by the shared tail keys with
+    similarity over the folded term.
+
+    COUNT(*) OVER () is the segment size `na` (the caller's rest-offset
+    math); tc.n is the CHAIN total — DISTINCT products matching by name in
+    any language OR by alias in the user's language, the `total` every page
+    reports identically. Lazy by design: this statement runs only when a
+    page reached past tier 0."""
+    np = _like_pats(tokens)
+    ap = _like_pats(tokens)
+    tail, tail_params = _rank_tail(market)
+    join = " JOIN foods f ON f.id = t.food_id" if cal_params else ""
+    ajoin = " JOIN foods f ON f.id = a2.food_id" if cal_params else ""
+    sql = (
+        "WITH g AS ("
+        " SELECT a.food_id,"
+        "        MAX(similarity(fold(a.term), %s)) AS sim,"
+        "        MIN(f.popularity) AS popularity"
+        "   FROM search_aliases a"
+        "   JOIN foods f ON f.id = a.food_id"
+        f"  WHERE a.lang = %s AND {_like_frag('a.term', len(ap))}"
+        "    AND NOT EXISTS ("
+        "          SELECT 1 FROM food_texts x"
+        "           WHERE x.food_id = a.food_id"
+        "             AND x.lang = %s"
+        f"             AND {_like_frag('x.name', len(np))})"
+        f"{cal_sql}"
+        "  GROUP BY a.food_id),"
+        " tc AS ("
+        " SELECT COUNT(*) AS n FROM ("
+        "   SELECT t.food_id FROM food_texts t"
+        f"{join}"
+        f"    WHERE {_like_frag('t.name', len(np))}"
+        f"{cal_sql}"
+        "   GROUP BY t.food_id"
+        "   UNION"
+        "   SELECT a2.food_id FROM search_aliases a2"
+        f"{ajoin}"
+        f"    WHERE a2.lang = %s AND {_like_frag('a2.term', len(ap))}"
+        f"{cal_sql}"
+        "   GROUP BY a2.food_id))"
+        " SELECT g.food_id, COUNT(*) OVER () AS na, tc.n AS total"
+        "   FROM g, tc"
+        f"  ORDER BY {tail}"
+        + " LIMIT %s OFFSET %s"
+    )
+    params = [folded, lang, *ap, lang, *np, *cal_params,
+              *np, *cal_params, lang, *ap, *cal_params,
+              *tail_params, limit, offset]
+    cur = await conn.execute(sql, params)
+    rows = await cur.fetchall()
+    if not rows:
+        return [], 0, None
+    return [r["food_id"] for r in rows], rows[0]["na"], rows[0]["total"]
+
+
+async def _tier0_count(conn, tokens, lang, cal_sql, cal_params):
+    """Products matching by NAME in the user's language — the window-less
+    fallback when a page STARTS past tier 0 (no rows, no window). No
+    similarity: the lang predicate alone keeps this a ~5ms bitmap count."""
+    np = _like_pats(tokens)
+    sql = (
+        "SELECT COUNT(*) AS n FROM ("
+        " SELECT t.food_id FROM food_texts t"
+        " JOIN foods f ON f.id = t.food_id"
+        f"  WHERE t.lang = %s AND {_like_frag('t.name', len(np))}"
+        f"{cal_sql}"
+        " GROUP BY t.food_id) g"
+    )
+    cur = await conn.execute(sql, [lang, *np, *cal_params])
+    return (await cur.fetchone())["n"]
+
+
+async def _alias_count(conn, tokens, lang, cal_sql, cal_params):
+    """Alias-segment size ONLY (products with a user-language alias match
+    and no user-language name match) — the recovery probe for pages that
+    START past the alias segment: _alias_page's window (and tc total) die
+    with the empty result set, so search_page re-asks the count here to get
+    the tail offset right. One grouped bitmap; ~1ms when nothing matches."""
+    np = _like_pats(tokens)
+    ap = _like_pats(tokens)
+    join = " JOIN foods f ON f.id = a.food_id" if cal_params else ""
+    sql = (
+        "SELECT COUNT(*) AS n FROM ("
+        " SELECT a.food_id FROM search_aliases a"
+        f"{join}"
+        f"  WHERE a.lang = %s AND {_like_frag('a.term', len(ap))}"
+        "    AND NOT EXISTS ("
+        "          SELECT 1 FROM food_texts x"
+        "           WHERE x.food_id = a.food_id"
+        "             AND x.lang = %s"
+        f"             AND {_like_frag('x.name', len(np))})"
+        f"{cal_sql}"
+        " GROUP BY a.food_id) g"
+    )
     cur = await conn.execute(
-        f"SELECT {_columns(include_nutrients)} FROM foods f WHERE f.id = %s",
-        (food_id,),
+        sql, [lang, *ap, lang, *np, *cal_params])
+    return (await cur.fetchone())["n"]
+
+
+async def _rest_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
+                     limit, offset):
+    """The any-language tail: rows NOT in the user's language, from products
+    that matched the query in the user's language through NEITHER surface
+    (NOT EXISTS pair: names AND aliases — the exact exclusion
+    _alias_page's anti-join defines, kept in lock-step by the positional
+    replay pin). Internal order: fallback tier (main language → any real →
+    xx last), then the shared rank tail. Only run when a page reaches past
+    tier 0 AND past the alias segment. Aliases deliberately never EXTEND the
+    tail: a pl category word does not make a German-only product a candidate
+    for a de user — the alias gate IS the language."""
+    np = _like_pats(tokens)
+    ap = _like_pats(tokens)
+    tier = off_rules.fallback_tier_sql("t.lang", "f.origin_data->>'main_lang'")
+    order, tail_params = _rank_tail(market)
+    sql = (
+        "WITH g AS ("
+        " SELECT t.food_id,"
+        f"        MIN({tier}) AS tier,"
+        f"        MAX(similarity(fold(t.name), %s)) AS sim,"
+        "        MIN(f.popularity) AS popularity"
+        "   FROM food_texts t"
+        "   JOIN foods f ON f.id = t.food_id"
+        f"  WHERE t.lang <> %s AND {_like_frag('t.name', len(np))}"
+        "    AND NOT EXISTS ("
+        "          SELECT 1 FROM food_texts x"
+        "           WHERE x.food_id = t.food_id"
+        "             AND x.lang = %s"
+        f"             AND {_like_frag('x.name', len(np))})"
+        "    AND NOT EXISTS ("
+        "          SELECT 1 FROM search_aliases a"
+        "           WHERE a.food_id = t.food_id"
+        "             AND a.lang = %s"
+        f"             AND {_like_frag('a.term', len(ap))})"
+        f"{cal_sql}"
+        "  GROUP BY t.food_id)"
+        " SELECT g.food_id FROM g"
+        f" ORDER BY g.tier ASC, {order}"
+        + " LIMIT %s OFFSET %s"
+    )
+    params = [folded, lang, *np, lang, *np, lang, *ap,
+              *cal_params, *tail_params, limit, offset]
+    cur = await conn.execute(sql, params)
+    return [r["food_id"] for r in await cur.fetchall()]
+
+
+async def _count_all(conn, tokens, lang, cal_sql, cal_params):
+    """The full chain total: DISTINCT products matching (token-AND) by name
+    in ANY language OR (token-AND) by alias in the USER's language — the
+    `total` contract extended by the P4a surface (the same set _alias_page
+    reports on). B (close-out): EACH leg is structurally product-distinct
+    via its own GROUP BY food_id — a product with three same-language... or
+    multi-language matching rows is ONE candidate, no matter which legs
+    fire; the count can never degenerate into a text-row count on any path.
+    Similarity-free by design: the trigram bitmaps + UNION dedupe across
+    legs."""
+    np = _like_pats(tokens)
+    ap = _like_pats(tokens)
+    join = " JOIN foods f ON f.id = t.food_id" if cal_params else ""
+    ajoin = " JOIN foods f ON f.id = a.food_id" if cal_params else ""
+    sql = (
+        "SELECT COUNT(*) AS n FROM ("
+        " SELECT t.food_id FROM food_texts t"
+        f"{join}"
+        f"  WHERE {_like_frag('t.name', len(np))}"
+        f"{cal_sql}"
+        " GROUP BY t.food_id"
+        "  UNION"
+        " SELECT a.food_id FROM search_aliases a"
+        f"{ajoin}"
+        f"  WHERE a.lang = %s AND {_like_frag('a.term', len(ap))}"
+        f"{cal_sql}"
+        " GROUP BY a.food_id) g"
+    )
+    cur = await conn.execute(
+        sql, [*np, *cal_params, lang, *ap, *cal_params])
+    return (await cur.fetchone())["n"]
+
+
+async def search_page(conn, user_id: int, q: str, min_calories=None,
+                      max_calories=None, page: int = 1,
+                      limit: int = DEFAULT_LIMIT,
+                      include_nutrients: bool = False) -> tuple[list[dict], int]:
+    """One search: the page's items AND the full candidate total, under the
+    requesting user's language/market context (lazy segment chain: user-name
+    tier -> P4a alias tier -> any-language tail — see the block comment).
+
+    Returns (items, total). A query with NOTHING TRIGRAM-CAPABLE is
+    ([], 0), never a 500 and never a seq-scan: the pre-0007 short circuit
+    generalised (A close-out) — folded='', '---', 'ze', 'ła'→'la' all take
+    it. UX consequence, contract-documented (STACK §4): searches below
+    three alphanumeric characters return empty; the P5 client type-ahead
+    must hold a min length of 3.
+    """
+    page, limit = clamp_pagination(page, limit)
+    lang, market, folded = await _fold_and_context(conn, user_id, q)
+    tokens = trigram_tokens(folded)
+    if not tokens:
+        return [], 0
+    cal_sql, cal_params = _calories(min_calories, max_calories)
+    offset = (page - 1) * limit
+
+    ids, n0, total_hint = await _tier0_page(
+        conn, folded, tokens, lang, cal_sql, cal_params, market, limit, offset
+    )
+    total = None
+    if total_hint is None:
+        # The page STARTED past tier 0 (no rows, no window on either count).
+        n0 = await _tier0_count(conn, tokens, lang, cal_sql, cal_params)
+    rest = limit - len(ids)
+    if rest > 0:
+        # Tier 0 exhausted inside this page: continue with the P4a alias
+        # segment from the exact position the page needs.
+        pos = max(0, offset - n0)
+        alias_ids, na, total_chain = await _alias_page(
+            conn, folded, tokens, lang, cal_sql, cal_params, market, rest, pos)
+        total = total_chain
+        ids = ids + alias_ids
+        if not alias_ids and pos > 0:
+            # The window died with the empty page (started PAST the segment):
+            # re-ask the count, else the tail offset double-counts it.
+            na = await _alias_count(conn, tokens, lang, cal_sql, cal_params)
+    else:
+        pos, na = max(0, offset - n0), 0
+    if rest > 0 and len(ids) < limit:
+        # The alias segment (when it ran) ran dry inside this page: continue
+        # with the any-language tail from the combined position.
+        tail_ids = await _rest_page(
+            conn, folded, tokens, lang, cal_sql, cal_params, market,
+            limit - len(ids), max(0, pos - na),
+        )
+        ids = ids + tail_ids
+    if rest == 0:
+        # The page fit inside tier 0. `total` must still count alias-only
+        # products: ONE direct chain count beats a gated probe pair (the
+        # empty alias leg costs ~1ms, while gating first then counting paid
+        # the alias bitmaps twice — clone: jogurt 156ms gated vs 84ms
+        # direct).
+        total = await _count_all(conn, tokens, lang, cal_sql, cal_params)
+    if total is None:
+        # Straddle pages whose alias statement matched no rows at all (no
+        # window answered): the direct chain count.
+        total = total_hint if (total_hint is not None and rest == 0) \
+            else await _count_all(conn, tokens, lang, cal_sql, cal_params)
+    if not ids:
+        return [], total
+    return await _fetch_items(conn, ids, include_nutrients, lang), total
+
+# --- single-food reads ----------------------------------------------------------
+
+
+async def get_food(conn, food_id: int, user_id: int,
+                   include_nutrients: bool = False) -> dict | None:
+    """One product by id, display-resolved for the requesting user. Any
+    source is readable now (OFF/FDC/custom); a product with no food_texts row
+    is invisible (the LATERAL collapses it away), exactly like the legacy
+    view did — None, so the router answers 404 (never 403)."""
+    lang, _market = await user_context(conn, user_id)
+    items = await _fetch_items(conn, [food_id], include_nutrients, lang)
+    return items[0] if items else None
+
+
+async def find_barcode_product(conn, code: str) -> dict | None:
+    """Exact OFF barcode lookup on the partial index
+    ``ix_foods_source_id_off`` (source='off' AND source_id): the unique
+    (source, source_id) key makes multi-row results impossible, and the
+    candidate list only ever holds the scanned code plus its 0-padded
+    GTIN-13 equivalent (the dump stores UPC-A products under the padded
+    width; EAN-8 products stay 8 wide), exact width first — a padded probe
+    can never shadow an explicit match."""
+    cur = await conn.execute(
+        "SELECT id, source_id FROM foods"
+        " WHERE source = 'off' AND source_id = ANY(%s)"
+        " ORDER BY (source_id = %s) DESC, id LIMIT 1",
+        (off_rules.barcode_lookup_keys(code), code),
+    )
+    return await cur.fetchone()
+
+
+async def get_by_barcode(conn, code: str, user_id: int) -> dict | None:
+    """Barcode -> the same enriched wire shape as /foods/{id}. The market
+    HINT (``markets``, primary first) is part of that shape — a 200-style
+    code resolves to exactly one product, and the client renders where it
+    sells rather than the server picking a "variant"."""
+    lang, _market = await user_context(conn, user_id)
+    row = await find_barcode_product(conn, code)
+    if row is None:
+        return None
+    items = await _fetch_items(conn, [row["id"]], False, lang)
+    return items[0] if items else None
+
+
+# --- scan-miss capture (N2) ------------------------------------------------------
+
+
+async def record_scan_miss(conn, code: str, market: str | None) -> None:
+    """Log one scanned-but-unknown code. NO user linkage is stored (N2: the
+    table is anonymous by construction); the market comes from the scanner's
+    language (D4), created_at defaults server-side. Plain insert: repeats are
+    the signal (that is what the 90-day admin aggregate counts), and the row
+    is cheap. The 90-day TTL lives in scripts/off/07_prune_misses.sh."""
+    await conn.execute(off_rules.scan_miss_insert_sql(), (code, market))
+
+
+# --- import vintage (P3 recipe-hint + attribution) -----------------------------
+
+
+async def get_meta(conn) -> dict:
+    """Data vintage of the OFF product tables, from import_runs (one small
+    SELECT, no joins): the NEWEST swapped batch answers as
+    ``{import_batch, product_count, loaded_at}``. The client uses
+    `import_batch` two ways — a per-user cached last-seen value drives the
+    one-time "recipe totals recalculated" chip on the Recipes tab, and About
+    renders it as the attribution vintage line. `rows_ready` is the batch's
+    usable-product count; `finished_at` (started_at fallback, the swap row is
+    always finished in practice) is `loaded_at`. No swapped run -> all three
+    null: the client hides the vintage line and never nags the chip. Bare
+    object, like every success body (STACK §4)."""
+    cur = await conn.execute(
+        "SELECT batch, rows_ready,"
+        "       COALESCE(finished_at, started_at) AS loaded_at"
+        "  FROM import_runs"
+        " WHERE swapped"
+        " ORDER BY COALESCE(finished_at, started_at) DESC, batch DESC"
+        " LIMIT 1"
     )
     row = await cur.fetchone()
-    return _food_dict(row) if row else None
+    if row is None:
+        return {"import_batch": None, "product_count": None, "loaded_at": None}
+    loaded = row["loaded_at"]
+    return {
+        "import_batch": row["batch"],
+        "product_count": row["rows_ready"],
+        "loaded_at": iso(loaded) if isinstance(loaded, datetime) else loaded,
+    }

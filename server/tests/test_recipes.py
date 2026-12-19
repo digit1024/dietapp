@@ -31,6 +31,7 @@ from conftest import (
 )
 
 from app import aggregate as agg
+from app import off_rules
 from app import recipes as domain
 from app.routers import recipes as recipes_router
 
@@ -164,6 +165,67 @@ def test_ingredients_carry_per_100g_and_contribution_macros(client, people, food
         assert round(chicken["macros"][field] + oil["macros"][field], 2) == (
             body["totals"][field]
         )
+
+
+def test_ingredient_display_name_follows_the_survivor_rule(client, auth, people):
+    """The ingredient `food_description` must resolve with the SAME
+    deterministic display rule as the (now retired — 0008) foods_legacy view
+    and the 0007 downgrade backfill: prefer 'en', else lowest lang. That rule
+    exists today in the fragment `off_rules.legacy_display_order_sql` plus
+    its immutable migration copies (0007's view LATERAL/_display_text_subquery
+    /ix_food_texts_display_pick, recreated verbatim by 0008's downgrade);
+    this is the behaviour pin for the recipes.py copy — if it drifts, recipe
+    lines would silently display a different text than search/detail show for
+    one product. P3b re-pin: the old cross-check read the view; the view is
+    gone, so the SQL side runs the FRAGMENT against food_texts (the exact
+    subquery shape recipes.py embeds), and the wire side cross-checks the
+    P2 detail endpoint — which resolves through the per-user chain but must
+    land on the same row for these products (an 'en' caller on an
+    en-present product: tier 0; on an en-less product: lowest real lang)."""
+    # seed_foods returns one id per TEXT row; the two distinct products keep
+    # first-appearance order (multi was seeded first).
+    multi, no_en = dict.fromkeys(seed_foods([
+        # en inserted LAST: insertion order must not beat the rule.
+        {"fdc_id": 730001, "description": "Zupa pomidorowa", "language": "pl",
+         "calories": 40.0},
+        {"fdc_id": 730001, "description": "Korma curry", "language": "de",
+         "calories": 40.0},
+        {"fdc_id": 730001, "description": "Tomato soup", "calories": 40.0},
+        # No English text at all: the lowest lang ('de' < 'pl') wins.
+        {"fdc_id": 730002, "description": "Kefir, zwykły", "language": "pl",
+         "calories": 60.0},
+        {"fdc_id": 730002, "description": "Kefir, classic", "language": "de",
+         "calories": 60.0},
+    ]))
+    assert multi != no_en
+    body = _create(client, people["alice"], _recipe(
+        [multi, no_en], servings=1,
+        ingredients=[{"food_id": multi, "grams": 100},
+                     {"food_id": no_en, "grams": 100}],
+    ))
+    assert [i["food_description"] for i in body["ingredients"]] == [
+        "Tomato soup",     # 'en' preferred despite being inserted last
+        "Kefir, classic",  # fallback: lowest lang, deterministic
+    ]
+    # Cross-check against the surviving rule text: the same fragment
+    # evaluated in SQL must agree on the same two texts — recipe lines,
+    # search and detail never disagree.
+    with sync_conn() as conn:
+        picked = {}
+        for fid in (multi, no_en):
+            row = conn.execute(
+                "SELECT t.name FROM food_texts t"
+                " WHERE t.food_id = %s"
+                f"   ORDER BY {off_rules.legacy_display_order_sql('t')} LIMIT 1",
+                (fid,),
+            ).fetchone()
+            picked[fid] = row["name"]
+    assert picked == {multi: "Tomato soup", no_en: "Kefir, classic"}
+    # …and the P2 wire path shows the same display for an 'en' request.
+    assert client.get(f"/api/v1/foods/{multi}", headers=auth).json()[
+        "description"] == "Tomato soup"
+    assert client.get(f"/api/v1/foods/{no_en}", headers=auth).json()[
+        "description"] == "Kefir, classic"
 
 
 def test_per_serving_divides_unrounded_raw_total():
@@ -1196,6 +1258,12 @@ def test_unknown_domain_errors_fall_back_to_a_generic_500():
 async def test_empty_food_search_short_circuits(aconn):
     from app import foods as foods_domain
 
-    assert await foods_domain.search_foods(aconn, "") == []
-    assert await foods_domain.count_search(aconn, "") == 0
-    assert await foods_domain._fetch_by_ids(aconn, [], False) == []
+    # P2 signature: search_page(conn, user_id, q, ...). The id is a ghost on
+    # this bare connection — user_context must degrade to the default
+    # language (missing settings row) and the nothing-foldable query must
+    # still be ([], 0), never a 500.
+    assert await foods_domain.search_page(aconn, 1, "") == ([], 0)
+    # The page fetch keeps its own empty guard (no statement at all).
+    assert await foods_domain._fetch_items(aconn, [], False, "en") == []
+    # The barcode path shares the short-circuit vocabulary: no match -> None.
+    assert await foods_domain.find_barcode_product(aconn, "4000000000000") is None

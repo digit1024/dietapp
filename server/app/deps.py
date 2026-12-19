@@ -1,3 +1,4 @@
+import math
 import threading
 import time
 from collections import deque
@@ -116,11 +117,25 @@ class SlidingWindowLimiter:
     State lives in this process only. That is deliberate: the deployment is a
     single uvicorn container (see docker-compose.yml), so an in-memory counter
     is exact. Scaling out to replicas needs a shared store first.
+
+    P2 close-out: a key whose deque has emptied out (every stamp older than
+    the window) is evicted from the dict inside the same lock-held pruning
+    step. Without it, one-shot keys — attacker IPs on the global/login
+    buckets, brute-forced usernames on LOGIN_FAIL, scanned-once users on
+    SCAN_MISS — leaked a deque entry each, forever (the dict only shrank via
+    clear_key/reset). Eviction-on-prune bounds it to keys active within one
+    window.
     """
 
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
+
+    def _evict_empty_locked(self, key: str, hits: deque) -> None:
+        """Drop a key whose deque has just been pruned empty. Caller holds the
+        lock (name says so); `hits` is the deque currently stored for `key`."""
+        if not hits:
+            self._hits.pop(key, None)
 
     def allow(self, key: str, limit: int, window: float, now: float | None = None) -> bool:
         """Record a hit and report whether it is within the limit."""
@@ -131,6 +146,10 @@ class SlidingWindowLimiter:
             while hits and hits[0] <= cutoff:
                 hits.popleft()
             if len(hits) >= limit:
+                # Only reachable with a non-empty deque for limit >= 1, but a
+                # configured limit of 0 blocks everything and would otherwise
+                # park an empty deque under this key forever.
+                self._evict_empty_locked(key, hits)
                 return False
             hits.append(stamp)
             return True
@@ -144,9 +163,16 @@ class SlidingWindowLimiter:
         with self._lock:
             hits = self._hits.get(key)
             if not hits:
+                # Missing key or an empty deque left by an older caller:
+                # nothing to report AND nothing worth keeping.
+                if hits is not None:
+                    self._evict_empty_locked(key, hits)
                 return False
             while hits and hits[0] <= cutoff:
                 hits.popleft()
+            if not hits:
+                self._evict_empty_locked(key, hits)
+                return False
             return len(hits) >= limit
 
     def record(self, key: str, window: float, now: float | None = None) -> None:
@@ -158,6 +184,31 @@ class SlidingWindowLimiter:
             while hits and hits[0] <= cutoff:
                 hits.popleft()
             hits.append(stamp)
+            # The append makes the deque non-empty, so an empty-key eviction
+            # is impossible on this path — pruning stale stamps in place IS
+            # the record-side half of the leak fix (LOGIN_FAIL keys touched
+            # only via record()+blocked() pairs are freed by blocked()).
+
+    def retry_after(self, key: str, window: float, now: float | None = None) -> int:
+        """Seconds until this key's OLDEST retained hit leaves the window —
+        the honest moment a blocked caller can succeed again. Falls back to
+        the full (rounded-up) window when nothing is retained (a racing
+        eviction just freed the key). Advisory and monotonic-safe: it never
+        returns < 1. This is the Retry-After source for the P2 scan-miss
+        limiter; the pre-P2 login/global responses keep their documented
+        constant (close-out rule: no behaviour churn there)."""
+        stamp = time.monotonic() if now is None else now
+        cutoff = stamp - window
+        with self._lock:
+            hits = self._hits.get(key)
+            if hits is not None:
+                while hits and hits[0] <= cutoff:
+                    hits.popleft()
+                if not hits:
+                    self._hits.pop(key, None)
+                else:
+                    return max(1, math.ceil(hits[0] - cutoff))
+        return max(1, math.ceil(window))
 
     def clear_key(self, key: str) -> None:
         with self._lock:
@@ -181,6 +232,12 @@ LOGIN_FAIL_LIMITER = SlidingWindowLimiter()
 # session cannot hammer it. Keyed by user id, not IP (an authenticated caller
 # is identified by the account). In-process like the other limiters.
 PAT_CREATE_LIMITER = SlidingWindowLimiter()
+# Per-USER scan-miss budget (OFF P2 / N2): every capture is an INSERT, so an
+# authenticated flood (buggy client loop, scripted PAT abuse) is a write
+# amplifier. Keyed by user id like PAT_CREATE_LIMITER; the cap is deliberately
+# loose — legit shopping produces dozens of misses per window, and the point
+# is stopping loops, not throttling shoppers. In-process like the others.
+SCAN_MISS_LIMITER = SlidingWindowLimiter()
 
 
 def reset_rate_limits() -> None:
@@ -189,6 +246,7 @@ def reset_rate_limits() -> None:
     LOGIN_LIMITER.reset()
     LOGIN_FAIL_LIMITER.reset()
     PAT_CREATE_LIMITER.reset()
+    SCAN_MISS_LIMITER.reset()
 
 
 def _login_fail_key(username: str) -> str:

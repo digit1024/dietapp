@@ -94,9 +94,17 @@ def test_search_by_description(client, auth, foods):
 
 
 def test_search_by_category(client, auth, foods):
+    """P2 contract change (documented in docs/STACK.md §6a): the OFF-aware
+    search matches PRODUCT NAMES only — food_category/scientific_name are no
+    longer searched surfaces (they stay on the wire as display fields). The
+    legacy OR-branch over origin_data strings died with the foods_legacy view
+    (0008, P3b); its partial GINs went with it."""
     body = client.get("/api/v1/foods/search?q=Poultry", headers=auth).json()
-    assert body["total"] == 1
-    assert body["items"][0]["food_category"] == "Poultry Products"
+    assert body["total"] == 0
+    # And the name it used to surface only via the category is still found
+    # through its own text:
+    assert client.get("/api/v1/foods/search?q=chicken",
+                     headers=auth).json()["total"] == 1
 
 
 def test_search_matches_multiple_terms(client, auth, foods):
@@ -107,26 +115,26 @@ def test_search_matches_multiple_terms(client, auth, foods):
 
 def test_search_keeps_relevance_order(client, auth, foods):
     # The Express version re-sorted the page by id ASC and threw the ranking
-    # away; the API must return the domain's relevance order. pg_trgm replaces
-    # FTS5 rank: best similarity across the searched fields, id as tiebreak.
-    # Mirror the exact expression so a silent re-sort cannot pass.
+    # away; the API must return the domain's relevance order. Since P2 that
+    # order is: language tier, (market), popularity, then trigram similarity
+    # of the folded NAME, then id (docs/STACK.md §6a). Over an all-FDC seed
+    # read by an 'en' user every other key collapses (all tier 'en', no
+    # market, popularity NULL), and the mirror below — evaluated against the
+    # same food_texts rows the domain reads — proves the endpoint did not
+    # silently re-sort.
     q = "raw"
     with sync_conn() as conn:
         folded = conn.execute("SELECT fold(%s) AS f", (q,)).fetchone()["f"]
         pattern = f"%{folded}%"
         expected = [
-            r["id"]
+            r["food_id"]
             for r in conn.execute(
-                "SELECT f.id FROM foods f"
-                " WHERE fold(f.description) LIKE %s"
-                "    OR fold(COALESCE(f.food_category, '')) LIKE %s"
-                "    OR fold(COALESCE(f.scientific_name, '')) LIKE %s"
-                " ORDER BY GREATEST("
-                "   similarity(fold(f.description), %s),"
-                "   similarity(fold(COALESCE(f.food_category, '')), %s),"
-                "   similarity(fold(COALESCE(f.scientific_name, '')), %s)"
-                " ) DESC, f.id ASC",
-                (pattern, pattern, pattern, folded, folded, folded),
+                "SELECT t.food_id, MAX(similarity(fold(t.name), %s)) AS sim"
+                " FROM food_texts t JOIN foods f ON f.id = t.food_id"
+                " WHERE fold(t.name) LIKE %s"
+                " GROUP BY t.food_id"
+                " ORDER BY sim DESC, t.food_id ASC",
+                (folded, pattern),
             ).fetchall()
         ]
     body = client.get("/api/v1/foods/search?q=raw", headers=auth).json()
@@ -135,10 +143,14 @@ def test_search_keeps_relevance_order(client, auth, foods):
 
 
 def test_search_by_scientific_name(client, auth, foods):
-    # The old FTS5 index covered scientific_name; the trigram search must too.
-    body = client.get("/api/v1/foods/search?q=malus", headers=auth).json()
-    assert body["total"] == 1
+    # Pre-0007 the FTS5 index covered scientific_name; since P2 the OFF-aware
+    # search surface is the product NAME only (the field stays a wire column,
+    # not a match expression — docs/STACK.md §6a). "Malus domestica" is found
+    # via its name again the moment one carries the token.
+    assert client.get("/api/v1/foods/search?q=malus", headers=auth).json()["total"] == 0
+    body = client.get("/api/v1/foods/search?q=apple", headers=auth).json()
     assert body["items"][0]["description"] == "Apple, raw"
+    assert body["items"][0]["scientific_name"] == "Malus domestica"
 
 
 def test_search_is_case_insensitive(client, auth, foods):
@@ -171,13 +183,17 @@ def test_search_folds_polish_diacritics(client, auth):
 
 
 def test_search_treats_like_wildcards_literally(client, auth, foods):
-    # % and _ are LIKE metacharacters; user input must be escaped so a
-    # wildcard query matches literally (nothing here) instead of everything.
-    for q in ("%", "_", "ra%", "%aw%"):
+    # P4b token-AND changed the wildcard story structurally: %/_ can no
+    # longer REACH a LIKE pattern — fold+split makes them token separators,
+    # and escape_like still guards every conjunct (defense in depth).
+    # Fragments with no trigram-capable token short-circuit to empty (A):
+    for q in ("%", "_", "ra%", "%_", "%a w%"):
         body = client.get("/api/v1/foods/search", headers=auth, params={"q": q}).json()
         assert body["total"] == 0, q
-    # Sanity: the un-wildcarded substring still matches.
-    assert client.get("/api/v1/foods/search?q=aw", headers=auth).json()["total"] == 3
+    # A wildcard-WRAPPED word behaves as the word itself ('raw' matches):
+    assert client.get("/api/v1/foods/search?q=%raw%", headers=auth).json()["total"] == 3
+    # Sanity: the plain substring still matches (3-char trigram fine now).
+    assert client.get("/api/v1/foods/search?q=raw", headers=auth).json()["total"] == 3
 
 
 def test_search_pagination_metadata(client, auth, foods):
@@ -192,6 +208,21 @@ def test_search_pagination_metadata(client, auth, foods):
     assert len(page2["items"]) == 1
     assert page2["pagination"]["has_prev"] is True
     assert page2["pagination"]["has_next"] is False
+
+
+def test_search_past_last_page(client, auth, foods):
+    """A page far past the end: items empty, total TRUE (test_meals page=99
+    style). The ranked query comes back with no rows, so the window-count
+    never materialises and the total falls through to _count_candidates —
+    the NONZERO-total path the no-match tests (total=0) never exercise. A
+    broken fallback would silently report 0 and make the UI collapse."""
+    body = client.get("/api/v1/foods/search?q=raw&page=9999", headers=auth).json()
+    assert body["items"] == []
+    assert body["total"] == 3  # the whole candidate set still counts
+    assert body["pagination"] == {
+        "page": 9999, "limit": 20, "total": 3, "total_pages": 1,
+        "has_next": False, "has_prev": True,
+    }
 
 
 def test_search_min_calories(client, auth, foods):
@@ -228,18 +259,14 @@ def test_search_special_syntax_queries_never_500(client, auth, foods):
     # FTS5 had a query syntax that could be malformed; trigram LIKE has none —
     # every string is literal text. Weird input must yield 200 with whatever
     # it literally matches (usually nothing), never a 500. (Under FTS5 "AND"
-    # was a syntax error; as literal text it now matches "Fruits *and* Fruit
-    # Juices" — substring semantics, not a regression.)
+    # was a syntax error; as literal text it used to hit the two "… and …"
+    # food_category strings — since P2 search matches NAMES only, it now
+    # matches nothing, which this test also pins.)
     for weird in ('"', "*", "NEAR(a b)", "OR", "!", "%%%", "  x  "):
         r = client.get("/api/v1/foods/search", headers=auth, params={"q": weird})
         assert r.status_code == 200, (weird, r.text)
     body = client.get("/api/v1/foods/search?q=AND", headers=auth).json()
-    # 'and' literally matches two categories: "Fruits and Fruit Juices" and
-    # "Finfish and Shellfish Products".
-    assert body["total"] == 2
-    assert {f["food_category"] for f in body["items"]} == {
-        "Fruits and Fruit Juices", "Finfish and Shellfish Products",
-    }
+    assert body["total"] == 0
 
 
 def test_search_query_is_bound_not_interpolated(client, auth, foods):

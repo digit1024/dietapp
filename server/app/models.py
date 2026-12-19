@@ -7,6 +7,7 @@ from pydantic import (
     AfterValidator,
     AliasChoices,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     field_validator,
@@ -101,6 +102,35 @@ def _check_no_nul(value: str) -> str:
 # standard 422 envelope answers instead. Every free-text search parameter uses
 # this one guard.
 NulFreeText = Annotated[str, AfterValidator(_check_no_nul)]
+
+# --- optional numeric query filters (close-out E) ----------------------------
+# An UNTOUCHED filter arrives as an EMPTY query-string value ('minCalories=&')
+# from plain HTML forms and hand-rolled clients; that must read as ABSENT,
+# not 422. Empty-after-whitespace only — real garbage ('abc') keeps the
+# standard 422 envelope, and the None default stays for fully-absent params.
+def _check_empty_to_none(value):
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+# FastAPI quirk (pinned by tests/test_off_search): validators only apply to
+# a query param when they are INSIDE the Annotated type used with
+# `Annotated[..., Query(alias=...)]` — a Query(allow_inf_nan=False) kwarg
+# builds its own parser that silently runs BEFORE outer Annotated validators
+# and rejects '' before any coercion. The finite check mirrors
+# FiniteFloat's guarantee for body fields (NaN defeats every ordering
+# comparison in the calorie predicate; see the class comment above).
+def _check_finite_number(value):
+    if value is not None and not math.isfinite(value):
+        raise ValueError("must be a finite number")
+    return value
+
+
+OptionalQueryFloat = Annotated[
+    float | None, BeforeValidator(_check_empty_to_none),
+    AfterValidator(_check_finite_number),
+]
 
 
 def _check_non_blank(value: str) -> str:
@@ -347,6 +377,29 @@ class PreferencesIn(BaseModel):
     def _reject_explicit_nulls(self):
         _reject_set_nulls(self)
         return self
+
+
+# --- Foods, OFF-aware (P2) ----------------------------------------------------
+
+
+class ScanMissIn(BaseModel):
+    """POST /api/v1/foods/scan-miss body (N2).
+
+    DELIBERATELY shape-only here: the digit/width/junk rules are the shared
+    ``app.off_rules.normalize_barcode`` (one rule with the P1 loader), applied
+    by the router — models.py must not import business modules
+    (docs/STACK.md §2). The generous max length just bounds the request; a
+    100-digit "barcode" is rejected by the domain validator as
+    validation_error, never stored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=64)
+
+    @field_validator("code")
+    @classmethod
+    def _validate_code(cls, v):
+        return _check_no_nul(v)
 
 
 class SettingsUpdateIn(BaseModel):

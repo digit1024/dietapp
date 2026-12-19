@@ -122,6 +122,21 @@ class Settings(BaseSettings):
     # requests at all — the web client is served same-origin from static_dir.
     cors_origins: str = ""
 
+    # OFF P2 (D4): per-deployment EXTENSIONS/overrides of the user-language →
+    # implied-market map used by the OFF-aware search and barcode endpoints.
+    # JSON, e.g. LANG_MARKET_MAP={"cs":"CZ","is":"IS","tr":null}. Entries merge
+    # OVER the code defaults (app.off_rules.LANG_MARKET); an explicit null
+    # removes a default pairing (that language then ranks world-wide, like
+    # en). Rolling out a new market (plan §6 P5) is adding its entry here —
+    # never a code change. Keys/values are case-normalised by the validator.
+    lang_market_map: dict[str, str | None] = {}
+
+    # OFF P2 (N2): per-user budget of POST /foods/scan-miss over
+    # rate_limit_window_seconds. Scan misses are a legitimate high-frequency
+    # signal (every unknown barcode logs one), so this is deliberately loose
+    # — it exists to stop a scripted flood, not to throttle honest shopping.
+    scan_miss_rate_max: int = 30
+
     @field_validator("db_schema")
     @classmethod
     def _validate_db_schema(cls, v: str) -> str:
@@ -131,6 +146,38 @@ class Settings(BaseSettings):
                 " [A-Za-z_][A-Za-z0-9_]* with no surrounding whitespace"
             )
         return v
+
+    @field_validator("lang_market_map")
+    @classmethod
+    def _normalize_lang_market(cls, v: dict) -> dict:
+        # Keys lower-case, market codes upper-case, blank -> absent (null in
+        # the JSON explicitly removes the default pairing). Malformed values
+        # (non-string, odd types) fail at startup with pydantic's own message
+        # rather than corrupting a request path.
+        out: dict[str, str | None] = {}
+        for key, value in v.items():
+            lang = str(key).strip().lower()
+            if not lang:
+                raise ValueError("lang_market_map keys must be non-empty language codes")
+            if value is None:
+                out[lang] = None
+            elif isinstance(value, str) and value.strip():
+                out[lang] = value.strip().upper()
+            else:
+                raise ValueError(
+                    "lang_market_map values must be country codes or null"
+                )
+        return out
+
+    @property
+    def lang_market(self) -> dict[str, str | None]:
+        """Effective D4 map: code defaults overlaid by the env JSON."""
+        # Deferred import, same exception class as __version__ above:
+        # off_rules is pure stdlib (no FastAPI/psycopg/DB), so this cannot
+        # create an import cycle on the request path.
+        from .off_rules import LANG_MARKET
+
+        return {**LANG_MARKET, **self.lang_market_map}
 
     @property
     def version(self) -> str:

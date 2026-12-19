@@ -223,6 +223,55 @@ def test_record_prunes_hits_that_fell_out_of_the_window():
     assert limiter.blocked("k", 2, 60, now=100) is False
 
 
+# ---------------------------------------------------------------------------
+# P2 close-out: a key whose deque pruned empty must also leave the dict —
+# one-shot keys (attacker IPs, brute-forced usernames, scanned-once users)
+# would otherwise accumulate a deque entry each forever.
+# ---------------------------------------------------------------------------
+
+def test_blocked_evicts_the_key_when_its_window_empties():
+    limiter = SlidingWindowLimiter()
+    limiter.record("user:7", 60, now=0)
+    assert "user:7" in limiter._hits
+    assert limiter.blocked("user:7", 5, 60, now=61) is False
+    # The stale stamp was pruned AND the emptied key was freed (under the lock):
+    assert limiter._hits == {}
+    # blocked() on an unknown key must not CREATE one (the LOGIN_FAIL hot path
+    # calls blocked() for every login attempt):
+    limiter.blocked("never-seen", 5, 60, now=100)
+    assert limiter._hits == {}
+
+
+def test_allow_evicts_empty_key_on_zero_limit_and_keeps_live_deques():
+    limiter = SlidingWindowLimiter()
+    limiter.record("k", 60, now=0)
+    # limit 0 blocks with an EMPTY deque after pruning — the empty key must
+    # not stay parked:
+    assert limiter.allow("k", 0, 60, now=61) is False
+    assert limiter._hits == {}
+    # While hits are live, allow() keeps the key (success path re-appends):
+    assert limiter.allow("live", 2, 60, now=100) is True
+    assert list(limiter._hits) == ["live"]
+
+
+def test_retry_after_tracks_the_oldest_hit_and_falls_back_to_window():
+    limiter = SlidingWindowLimiter()
+    limiter.record("k", 100, now=0)
+    limiter.record("k", 100, now=10)
+    # Blocked: the first free slot is when the OLDEST hit leaves the window.
+    assert limiter.blocked("k", 2, 100, now=20) is True
+    assert limiter.retry_after("k", 100, now=20) == 80      # 0 + 100 - 20
+    assert limiter.retry_after("k", 100, now=99) == 1       # never below 1
+    # No (fresh) hits: the full window is the honest upper bound.
+    assert limiter.retry_after("nobody", 100, now=200) == 100
+    assert limiter.retry_after("k", 100, now=101) == 9      # hit at 10, cutoff 1
+    assert limiter.retry_after("k", 100, now=111) == 100    # pruned -> fallback
+    assert limiter._hits == {}  # retry_after prunes + frees like the rest
+    # Fractional stamps round UP (a client told 79.5s would retry too early):
+    limiter.record("f", 900, now=100.4)
+    assert limiter.retry_after("f", 900, now=100.9) == 900
+
+
 def test_failed_login_throttle_lets_the_user_back_in_after_the_window(client):
     create_user("windowed", "windowed-pass-1")
     limit = get_settings().login_fail_throttle_max

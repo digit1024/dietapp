@@ -47,6 +47,7 @@ from datetime import datetime
 
 from psycopg import errors as pg_errors
 
+from . import off_rules
 from .aggregate import (
     SUM_CAP,
     clamp_pagination,
@@ -215,12 +216,29 @@ async def _insert_ingredients(conn, recipe_id: int, ingredients) -> None:
 
 
 async def _ingredients_by_recipe(conn, recipe_ids) -> dict:
-    """All ingredient rows for the given recipes, in ONE query (no N+1)."""
+    """All ingredient rows for the given recipes, in ONE query (no N+1).
+
+    Macros come straight from ``foods`` (per 100 g, unchanged by 0007). The
+    display name does NOT: 0007 moved ``foods.description`` into
+    ``food_texts.name``, so each line resolves the product's display text with
+    the same deterministic rule as the ``foods_legacy`` backfill (prefer
+    'en', else lowest lang) via the UNIQUE(food_id, lang) index — a per-
+    ingredient indexed lookup, never a second scan. The ORDER BY fragment now
+    comes from ``off_rules.legacy_display_order_sql`` (the single textual
+    source for that rule since P2's rule consolidation), keeping this copy
+    byte-identical to the view; P2's per-USER display language applies to the
+    FOOD endpoints only — recipe lines stay on the legacy rule until the
+    P3/P5 client journey decides otherwise, so the wire output remains
+    byte-identical to the old ``f.description`` join for every existing food.
+    """
     if not recipe_ids:
         return {}
     cur = await conn.execute(
         "SELECT ri.recipe_id, ri.id, ri.food_id, ri.grams, ri.position,"
-        " f.description AS food_description,"
+        " (SELECT t.name FROM food_texts t"
+        "   WHERE t.food_id = ri.food_id"
+        f"   ORDER BY {off_rules.legacy_display_order_sql('t')} LIMIT 1)"
+        " AS food_description,"
         " f.calories, f.protein, f.carbs, f.fat"
         " FROM recipe_ingredients ri"
         " JOIN foods f ON f.id = ri.food_id"
