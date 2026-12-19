@@ -241,6 +241,75 @@ void main() {
     );
 
     test(
+      'F-3: a successful /foods/history ALWAYS replaces the coat '
+      '(different content AND the empty answer), a failure keeps it',
+      () async {
+        final c = container();
+        // coat from a search fusion (alice)
+        c
+            .read(composerRecentsCacheProvider.notifier)
+            .remember(
+              _page(
+                recent: const [
+                  {
+                    'label': 'Coated oats',
+                    'unit': 'g',
+                    'grams': 80,
+                    'uses': 2,
+                    'snapshot': {'calories': 380},
+                  },
+                ],
+              ),
+              'alice',
+            );
+
+        // 1) endpoint answers DIFFERENT content -> replaces
+        when(() => foods.fetchHistory()).thenAnswer(
+          (_) async => const FoodHistory(
+            recentItems: [
+              RecentItem(
+                label: 'Fresh kefir',
+                unit: 'g',
+                grams: 200,
+                uses: 7,
+                per100: {'calories': 40},
+              ),
+            ],
+          ),
+        );
+        await controller(c).loadRecents();
+        expect(
+          c.read(composerRecentsCacheProvider)?.recentItems.single.label,
+          'Fresh kefir',
+        );
+
+        // 2) endpoint answers EMPTY -> the coat is gone (server authoritative)
+        when(() => foods.fetchHistory())
+            .thenAnswer((_) async => const FoodHistory());
+        await controller(c).loadRecents();
+        expect(c.read(composerRecentsCacheProvider), isNull);
+
+        // 3) fetch FAILS after a fresh coat -> coat survives untouched
+        c
+            .read(composerRecentsCacheProvider.notifier)
+            .remember(
+              _page(
+                recent: const [
+                  {'label': 'Kept rice', 'unit': 'g', 'grams': 150, 'uses': 1},
+                ],
+              ),
+              'alice',
+            );
+        when(() => foods.fetchHistory()).thenThrow(ApiException('offline'));
+        await controller(c).loadRecents();
+        expect(
+          c.read(composerRecentsCacheProvider)?.recentItems.single.label,
+          'Kept rice',
+        );
+      },
+    );
+
+    test(
       'submit cancels the pending debounce and searches exactly once',
       () async {
         final c = container();

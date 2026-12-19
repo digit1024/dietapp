@@ -185,7 +185,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'recipes/new',
             parentNavigatorKey: _rootNavigatorKey,
-            builder: (_, _) => const RecipeEditorScreen(adminGlobal: true),
+            builder: (_, _) => const RecipeEditorScreen(),
           ),
           GoRoute(
             path: 'recipes/:id',
@@ -197,7 +197,6 @@ final routerProvider = Provider<GoRouter>((ref) {
                   ? state.extra as Recipe
                   : null;
               return RecipeEditorScreen(
-                adminGlobal: true,
                 recipeId: id,
                 invalidId: rawId != null && id == null,
                 // Trust the path id over a stale `extra`: a deep link/reload

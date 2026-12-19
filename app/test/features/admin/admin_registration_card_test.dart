@@ -49,7 +49,7 @@ void main() {
     expect(tabs, findsNWidgets(3));
     expect(tester.widgetList<Tab>(tabs).map((tab) => tab.text), [
       'Users',
-      'Shared recipes',
+      'Shared meals',
       'Audit log',
     ]);
     expect(find.text('Self-registration'), findsOneWidget);

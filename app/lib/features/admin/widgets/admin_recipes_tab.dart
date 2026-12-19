@@ -43,11 +43,17 @@ class _AdminRecipesTabState extends ConsumerState<AdminRecipesTab> {
                 style: AppText.ui(size: 14, weight: FontWeight.w700),
               ),
               const Spacer(),
-              FilledButton.tonalIcon(
-                key: TestKeys.adminRecipesAdd,
-                onPressed: () => context.push('/admin/recipes/new'),
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('New recipe'),
+              // SHORT label on purpose: the header Row is fixed-width on
+              // phones ('Shared library' + Spacer + button) — the tooltip
+              // carries the full wording.
+              Tooltip(
+                message: 'Create a shared meal',
+                child: FilledButton.tonalIcon(
+                  key: TestKeys.adminRecipesAdd,
+                  onPressed: () => context.push('/admin/recipes/new'),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('New meal'),
+                ),
               ),
             ],
           ),
@@ -59,7 +65,7 @@ class _AdminRecipesTabState extends ConsumerState<AdminRecipesTab> {
             ),
             error: (error, _) => AdminErrorView(
               error: error,
-              title: 'Cannot load shared recipes',
+              title: 'Cannot load shared meals',
               onRetry: () => ref.invalidate(adminRecipesProvider(_page)),
             ),
             data: (page) => RefreshIndicator(
@@ -70,7 +76,7 @@ class _AdminRecipesTabState extends ConsumerState<AdminRecipesTab> {
                       children: const [
                         EmptyState(
                           key: TestKeys.adminRecipesEmpty,
-                          title: 'No shared recipes yet',
+                          title: 'No shared meals yet',
                           icon: Icons.menu_book_outlined,
                           message: 'Add one to the global library.',
                         ),

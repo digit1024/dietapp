@@ -9,9 +9,7 @@ import '../../domain/models/recipe_macros.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../admin/admin_providers.dart';
-import 'recipe_actions_provider.dart';
 import 'widgets/food_picker_sheet.dart';
-import 'widgets/log_recipe_dialog.dart';
 
 /// The recipe editor/detail.
 ///
@@ -29,22 +27,21 @@ import 'widgets/log_recipe_dialog.dart';
 /// [initialRecipe] is loaded from the admin list (there is no single-recipe
 /// admin GET) — never silently turned into a create form. [invalidId] marks a
 /// non-numeric id in the route and renders a load error.
+/// The ADMIN shared-library editor (P6c: the user-mode branch is gone — the
+/// user surfaces are the composer template modes and the My Meals tab; this
+/// screen only curates the global library).
 class RecipeEditorScreen extends ConsumerWidget {
   const RecipeEditorScreen({
     super.key,
     this.recipeId,
-    this.adminGlobal = false,
     this.initialRecipe,
     this.invalidId = false,
   });
 
-  /// Null → create a new recipe; otherwise the recipe to load/edit.
+  /// Null → create a new global meal; otherwise the recipe to load/edit.
   final int? recipeId;
 
-  /// Manage the shared/global library via the admin endpoints.
-  final bool adminGlobal;
-
-  /// The global recipe supplied by the admin list; used when [adminGlobal].
+  /// The global recipe supplied by the admin list.
   final Recipe? initialRecipe;
 
   /// The route's id was not an integer (`/recipes/abc`): show a load error
@@ -55,68 +52,37 @@ class RecipeEditorScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     if (invalidId) {
       return _errorScaffold(
-        title: 'Recipe not found',
-        message: 'This recipe link is invalid.',
+        title: 'Meal not found',
+        message: 'This shared-meal link is invalid.',
       );
     }
-
-    if (adminGlobal) {
-      final provided = initialRecipe;
-      if (provided != null) {
-        return _RecipeForm(
-          key: ValueKey('admin-recipe-${provided.id}'),
-          recipe: provided,
-          isNew: false,
-          adminGlobal: true,
-        );
-      }
-      final id = recipeId;
-      if (id == null) {
-        return const _RecipeForm(
-          key: ValueKey('admin-new-recipe'),
-          recipe: Recipe(id: 0, name: '', servings: 1),
-          isNew: true,
-          adminGlobal: true,
-        );
-      }
-      return ref
-          .watch(adminRecipeByIdProvider(id))
-          .when(
-            loading: _loadingScaffold,
-            error: (error, _) => _errorScaffold(
-              title: 'Cannot load this shared recipe',
-              message: error is ApiException ? error.message : '$error',
-              onRetry: () => ref.invalidate(adminRecipeByIdProvider(id)),
-            ),
-            data: (recipe) => _RecipeForm(
-              key: ValueKey('admin-recipe-${recipe.id}'),
-              recipe: recipe,
-              isNew: false,
-              adminGlobal: true,
-            ),
-          );
+    final provided = initialRecipe;
+    if (provided != null) {
+      return _RecipeForm(
+        key: ValueKey('admin-recipe-${provided.id}'),
+        recipe: provided,
+        isNew: false,
+      );
     }
-
     final id = recipeId;
     if (id == null) {
       return const _RecipeForm(
-        key: ValueKey('new-recipe'),
+        key: ValueKey('admin-new-recipe'),
         recipe: Recipe(id: 0, name: '', servings: 1),
         isNew: true,
       );
     }
-
     return ref
-        .watch(recipeDetailProvider(id))
+        .watch(adminRecipeByIdProvider(id))
         .when(
           loading: _loadingScaffold,
           error: (error, _) => _errorScaffold(
-            title: 'Cannot load this recipe',
+            title: 'Cannot load this shared meal',
             message: error is ApiException ? error.message : '$error',
-            onRetry: () => ref.invalidate(recipeDetailProvider(id)),
+            onRetry: () => ref.invalidate(adminRecipeByIdProvider(id)),
           ),
           data: (recipe) => _RecipeForm(
-            key: ValueKey('recipe-${recipe.id}'),
+            key: ValueKey('admin-recipe-${recipe.id}'),
             recipe: recipe,
             isNew: false,
           ),
@@ -125,7 +91,7 @@ class RecipeEditorScreen extends ConsumerWidget {
 
   Widget _loadingScaffold() => Scaffold(
     key: TestKeys.recipeEditor,
-    appBar: AppBar(title: const Text('Recipe')),
+    appBar: AppBar(title: const Text('Shared meal')),
     body: const Center(child: CircularProgressIndicator(key: TestKeys.loading)),
   );
 
@@ -135,7 +101,7 @@ class RecipeEditorScreen extends ConsumerWidget {
     VoidCallback? onRetry,
   }) => Scaffold(
     key: TestKeys.recipeEditor,
-    appBar: AppBar(title: const Text('Recipe')),
+    appBar: AppBar(title: const Text('Shared meal')),
     body: ErrorView(title: title, message: message, onRetry: onRetry),
   );
 }
@@ -160,16 +126,10 @@ class _DraftIngredient {
 }
 
 class _RecipeForm extends ConsumerStatefulWidget {
-  const _RecipeForm({
-    super.key,
-    required this.recipe,
-    required this.isNew,
-    this.adminGlobal = false,
-  });
+  const _RecipeForm({super.key, required this.recipe, required this.isNew});
 
   final Recipe recipe;
   final bool isNew;
-  final bool adminGlobal;
 
   @override
   ConsumerState<_RecipeForm> createState() => _RecipeFormState();
@@ -188,10 +148,6 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
   // app-scoped (their state would otherwise outlive the screen).
   bool _busy = false;
   String? _error;
-
-  // A shared recipe is read-only for a normal user, but the admin/global mode
-  // is exactly the place where the shared library is edited.
-  bool get _readOnly => !widget.adminGlobal && widget.recipe.isGlobal;
 
   @override
   void initState() {
@@ -287,26 +243,18 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
     ],
   );
 
-  String? get _providerError => widget.adminGlobal
-      ? ref.read(adminActionsProvider).error
-      : ref.read(recipeActionsProvider).error;
+  String? get _providerError => ref.read(adminActionsProvider).error;
 
   Future<void> _save() async {
     setState(() {
       _busy = true;
       _error = null;
     });
-    final saved = widget.adminGlobal
-        ? await (widget.isNew
-              ? ref.read(adminActionsProvider.notifier).createRecipe(_draft())
-              : ref
-                    .read(adminActionsProvider.notifier)
-                    .updateRecipe(widget.recipe.id, _draft()))
-        : await (widget.isNew
-              ? ref.read(recipeActionsProvider.notifier).create(_draft())
-              : ref
-                    .read(recipeActionsProvider.notifier)
-                    .update(widget.recipe.id, _draft()));
+    final saved = widget.isNew
+        ? await ref.read(adminActionsProvider.notifier).createRecipe(_draft())
+        : await ref
+              .read(adminActionsProvider.notifier)
+              .updateRecipe(widget.recipe.id, _draft());
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -315,7 +263,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
     if (saved != null) {
       showAppSnackBar(
         context,
-        widget.isNew ? 'Recipe created' : 'Recipe saved',
+        widget.isNew ? 'Shared meal created' : 'Shared meal saved',
       );
       if (context.canPop()) context.pop();
     } else {
@@ -326,7 +274,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
   Future<void> _delete() async {
     final confirmed = await confirmDialog(
       context,
-      title: 'Delete recipe?',
+      title: 'Delete shared meal?',
       message: '“${widget.recipe.name}” will be removed.',
       confirmLabel: 'Delete',
       confirmKey: TestKeys.deleteConfirm,
@@ -336,53 +284,17 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
       _busy = true;
       _error = null;
     });
-    final deleted = widget.adminGlobal
-        ? await ref
-              .read(adminActionsProvider.notifier)
-              .deleteRecipe(widget.recipe.id)
-        : await ref
-              .read(recipeActionsProvider.notifier)
-              .delete(widget.recipe.id);
+    final deleted = await ref
+        .read(adminActionsProvider.notifier)
+        .deleteRecipe(widget.recipe.id);
     if (!mounted) return;
     setState(() {
       _busy = false;
       _error = deleted ? null : (_providerError ?? 'Could not delete');
     });
     if (deleted) {
-      showAppSnackBar(context, 'Recipe deleted');
+      showAppSnackBar(context, 'Shared meal deleted');
       if (context.canPop()) context.pop();
-    } else {
-      showAppSnackBar(context, _error!, isError: true);
-    }
-  }
-
-  Future<void> _log() async {
-    final input = await showRecipeLogDialog(
-      context,
-      recipeName: widget.recipe.name,
-    );
-    if (input == null || !mounted) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    final meal = await ref
-        .read(recipeActionsProvider.notifier)
-        .log(
-          widget.recipe.id,
-          date: input.date,
-          time: input.time,
-          servings: input.servings,
-        );
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _error = meal == null
-          ? (ref.read(recipeActionsProvider).error ?? 'Could not log')
-          : null;
-    });
-    if (meal != null) {
-      showAppSnackBar(context, 'Logged ${widget.recipe.name}');
     } else {
       showAppSnackBar(context, _error!, isError: true);
     }
@@ -392,11 +304,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
   Widget build(BuildContext context) {
     final busy = _busy;
     final error = _error;
-    final title = widget.adminGlobal
-        ? (widget.isNew ? 'New shared recipe' : 'Edit shared recipe')
-        : widget.isNew
-        ? 'New recipe'
-        : (_readOnly ? 'Shared recipe' : 'Edit recipe');
+    final title = widget.isNew ? 'New shared meal' : 'Edit shared meal';
 
     return Scaffold(
       key: TestKeys.recipeEditor,
@@ -404,11 +312,10 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          if (_readOnly) const _ReadOnlyBanner(),
           TextField(
             key: TestKeys.recipeName,
             controller: _name,
-            readOnly: _readOnly,
+            readOnly: false,
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(labelText: 'Name'),
             onChanged: (_) => setState(() {}),
@@ -417,7 +324,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
           TextField(
             key: TestKeys.recipeDescription,
             controller: _description,
-            readOnly: _readOnly,
+            readOnly: false,
             maxLines: 3,
             minLines: 1,
             decoration: const InputDecoration(labelText: 'Description'),
@@ -426,7 +333,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
           TextField(
             key: TestKeys.recipeServings,
             controller: _servings,
-            readOnly: _readOnly,
+            readOnly: false,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'Servings'),
             onChanged: (_) => setState(() {}),
@@ -434,14 +341,12 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
           const SizedBox(height: 20),
           SectionTitle(
             'Ingredients',
-            trailing: _readOnly
-                ? null
-                : TextButton.icon(
-                    key: TestKeys.recipeAddIngredient,
-                    onPressed: _addIngredient,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Add'),
-                  ),
+            trailing: TextButton.icon(
+              key: TestKeys.recipeAddIngredient,
+              onPressed: _addIngredient,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add'),
+            ),
           ),
           if (_ingredients.isEmpty)
             Text(
@@ -459,7 +364,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
                   key: TestKeys.recipeIngredient(index),
                   index: index,
                   line: line,
-                  readOnly: _readOnly,
+                  readOnly: false,
                   onRemove: () => _removeIngredient(line.localId),
                 ),
               ),
@@ -478,36 +383,18 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
               ),
             ),
           const SizedBox(height: 20),
-          if (!_readOnly)
-            FilledButton(
-              key: TestKeys.recipeSave,
-              onPressed: busy || !_canSave ? null : _save,
-              child: busy
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(
-                      widget.adminGlobal
-                          ? (widget.isNew
-                                ? 'Create shared recipe'
-                                : 'Save changes')
-                          : (widget.isNew ? 'Create recipe' : 'Save changes'),
-                    ),
-            ),
-          // Logging a recipe to *your own* diary is not part of curating the
-          // shared library, so admin mode omits it.
-          if (!widget.isNew && !widget.adminGlobal) ...[
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              key: TestKeys.recipeLog,
-              onPressed: busy ? null : _log,
-              icon: const Icon(Icons.playlist_add_check),
-              label: const Text('Log to diary'),
-            ),
-          ],
-          if (!widget.isNew && !_readOnly) ...[
+          FilledButton(
+            key: TestKeys.recipeSave,
+            onPressed: busy || !_canSave ? null : _save,
+            child: busy
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(widget.isNew ? 'Create shared meal' : 'Save changes'),
+          ),
+          if (!widget.isNew) ...[
             const SizedBox(height: 4),
             TextButton.icon(
               key: TestKeys.recipeDelete,
@@ -517,7 +404,7 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
                 color: Theme.of(context).colorScheme.error,
               ),
               label: Text(
-                'Delete recipe',
+                'Delete shared meal',
                 style: AppText.ui(
                   size: 14,
                   color: Theme.of(context).colorScheme.error,
@@ -532,31 +419,6 @@ class _RecipeFormState extends ConsumerState<_RecipeForm> {
 
   String _format(double value) =>
       value == value.roundToDouble() ? value.toInt().toString() : '$value';
-}
-
-class _ReadOnlyBanner extends StatelessWidget {
-  const _ReadOnlyBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      key: TestKeys.recipeReadOnly,
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        children: [
-          Icon(Icons.lock_outline, size: 16, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              'Shared recipe — read only. You can still log it to your diary.',
-              style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _IngredientRow extends StatelessWidget {

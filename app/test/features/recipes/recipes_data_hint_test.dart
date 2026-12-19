@@ -53,10 +53,7 @@ void main() {
     await pumpRecipes(tester, lastSeen: 'off-old-20261101');
     await tester.pumpAndSettle();
     expect(find.byKey(TestKeys.recipesDataHint), findsOneWidget);
-    expect(
-      find.text('Product data updated — recipe totals recalculated'),
-      findsOneWidget,
-    );
+    expect(find.text('Meal data updated'), findsOneWidget);
   });
 
   testWidgets('showing the chip stores the batch so it never nags again', (

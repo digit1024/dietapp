@@ -39,11 +39,12 @@ class ComposerMissCustom {
   final String? name;
 }
 
-/// The empty-state "recent chips already visible" cache: the LAST history
-/// payload this app session received, kept app-scoped (it survives sheet
-/// close, dies with the process — a cache, never authoritative). P6a folded
-/// history into `/foods/search`, so a first-run sheet shows copy only until
-/// the first query; dedicated no-query history delivery is a P6c item.
+/// The empty-state "recent chips already visible" cache: the LAST recall
+/// payload this session received — either from `GET /api/v1/foods/history`
+/// (P6c: fetched on every composer open, so the chips no longer wait for a
+/// first query) or from a search's fused `history` block. Kept app-scoped:
+/// it survives sheet close, dies with the process or the session guard — a
+/// cache, never authoritative.
 ///
 /// The payload is OWNED by the account that produced it ([user]); another
 /// session must never see another user's food names (F6).
@@ -67,12 +68,32 @@ class ComposerRecentsNotifier extends Notifier<ComposerRecents?> {
   @override
   ComposerRecents? build() => null;
 
-  void remember(FoodSearchPage page, String user) {
+  void remember(FoodSearchPage page, String user) =>
+      _store(user, page.recentItems, page.pastMeals, page.templates);
+
+  /// P6c/F-3: the dedicated GET /foods/history payload AUTHORITATIVELY
+  /// replaces this user's coat — an EMPTY answer clears it (the server said
+  /// "nothing to recall"; a stale coat would lie). Only a FETCH FAILURE
+  /// (handled by the caller) leaves the coat alone.
+  void adopt(FoodHistory history, String user) {
+    if (history.isEmpty) {
+      if (state?.user == user) state = null;
+      return;
+    }
+    _store(user, history.recentItems, history.pastMeals, history.templates);
+  }
+
+  void _store(
+    String user,
+    List<RecentItem> recent,
+    List<PastMeal> meals,
+    List<HistoryTemplate> templates,
+  ) {
     final next = ComposerRecents(
       user: user,
-      recentItems: page.recentItems,
-      pastMeals: page.pastMeals,
-      templates: page.templates,
+      recentItems: recent,
+      pastMeals: meals,
+      templates: templates,
     );
     if (!next.isEmpty) state = next;
   }

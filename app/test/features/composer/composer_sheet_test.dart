@@ -177,6 +177,10 @@ void main() {
     );
     when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
         .thenAnswer((_) async => _pageWithHistory());
+    // P6c: the query-free recall endpoint — the chips come from HERE on open
+    when(() => foods.fetchHistory()).thenAnswer(
+      (_) async => FoodHistory(recentItems: _pageWithHistory().recentItems),
+    );
   });
 
   Future<void> openSheet(
@@ -262,6 +266,14 @@ void main() {
   });
 
   group('gesture rules', () {
+    testWidgets('P6c: the endpoint (not a prior query) paints the chips', (
+      tester,
+    ) async {
+      await openSheet(tester);
+      expect(find.byKey(TestKeys.composerRecentRow(0)), findsOneWidget);
+      verify(() => foods.fetchHistory()).called(1);
+    });
+
     testWidgets('recent short-tap adds at the last grams with the undo snack', (
       tester,
     ) async {
@@ -920,6 +932,10 @@ void main() {
           ComposerDraftLine(label: 'Secret oats', grams: 80, unit: 'g'),
         ],
       );
+      // bob's OWN history is empty — the endpoint answers per user (the F6
+      // client parity is the CACHE gate; the server enforces tenancy).
+      when(() => foods.fetchHistory())
+          .thenAnswer((_) async => const FoodHistory());
       await pumpScreen(
         tester,
         _Host(
@@ -1030,6 +1046,31 @@ void main() {
         tester.element(find.byKey(TestKeys.composerSheet)),
       );
       expect(sheetScope.read(composerControllerProvider).pulseLineKey, isNull);
+    });
+
+    testWidgets('query changes crossfade: the old section list survives a '
+        'frame (AnimatedSwitcher)', (tester) async {
+      await openSheet(tester);
+      await enterTextAt(tester, TestKeys.composerSearch, 'musli');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      bool sectionColumns(Widget w) =>
+          w is Column &&
+          w.key is ValueKey<String> &&
+          (w.key as ValueKey<String>).value.startsWith('sections-');
+      await tester.enterText(find.byKey(TestKeys.composerSearch), 'muesli');
+      await tester.pump(); // first frame of the crossfade: both alive
+      expect(
+        find
+            .descendant(
+              of: find.byKey(TestKeys.composerSheet),
+              matching: find.byWidgetPredicate(sectionColumns),
+            )
+            .evaluate()
+            .length,
+        2,
+      );
+      await tester.pumpAndSettle();
     });
 
     testWidgets('reduced motion: the same interactions land with NO running '

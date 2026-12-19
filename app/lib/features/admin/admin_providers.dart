@@ -69,7 +69,7 @@ class SharedRecipeNotFound implements Exception {
 
   @override
   String toString() =>
-      'Shared recipe #$id could not be found. Open it from the shared library.';
+      'Shared meal #$id could not be found. Open it from the shared library.';
 }
 
 /// Outcome of an admin mutation: on failure, the server's refusal verbatim

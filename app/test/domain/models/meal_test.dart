@@ -102,36 +102,6 @@ void main() {
       notes: 'with berries',
     );
 
-    test('toCreateJson emits snake_case and omits absent macros', () {
-      final body = meal.toCreateJson();
-      expect(body['meal_name'], 'Porridge');
-      expect(body.containsKey('mealName'), isFalse);
-      expect(body, {
-        'date': '2026-12-09',
-        'time': '09:15',
-        'meal_name': 'Porridge',
-        'quantity': 1.0,
-        'unit': 'bowl',
-        'calories': 300.0,
-        'protein': 10.0,
-        'notes': 'with berries',
-      });
-      // Derived and server-owned fields are never posted back.
-      expect(body.containsKey('meal_type'), isFalse);
-      expect(body.containsKey('id'), isFalse);
-      expect(body.containsKey('created_at'), isFalse);
-    });
-
-    test('toUpdateJson keeps nullable columns so they can be cleared', () {
-      final body = meal.toUpdateJson();
-      expect(body['meal_name'], 'Porridge');
-      expect(body.containsKey('carbs'), isTrue);
-      expect(body['carbs'], isNull);
-      expect(body.containsKey('fat'), isTrue);
-      expect(body.containsKey('notes'), isTrue);
-      expect(body['notes'], 'with berries');
-    });
-
     test('copyWith changes only what is given', () {
       final updated = meal.copyWith(calories: 350, protein: 14);
       expect(updated.calories, 350);

@@ -90,7 +90,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
             child: SearchBar(
               key: TestKeys.recipesSearch,
               controller: _searchController,
-              hintText: 'Search recipes…',
+              hintText: 'Search meals…',
               leading: const Icon(Icons.search),
               onChanged: (value) =>
                   ref.read(recipeFilterProvider.notifier).queryChanged(value),
@@ -103,7 +103,7 @@ class _RecipesScreenState extends ConsumerState<RecipesScreen> {
                 child: CircularProgressIndicator(key: TestKeys.loading),
               ),
               error: (error, _) => ErrorView(
-                title: 'Cannot load recipes',
+                title: 'Cannot load meals',
                 message: error is ApiException ? error.message : '$error',
                 onRetry: () => ref.invalidate(recipesListProvider(query)),
               ),
@@ -435,7 +435,7 @@ class _RecipesDataHintState extends ConsumerState<_RecipesDataHint> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Product data updated — recipe totals recalculated',
+                'Meal data updated',
                 style: AppText.ui(size: 13, weight: FontWeight.w600),
               ),
             ),

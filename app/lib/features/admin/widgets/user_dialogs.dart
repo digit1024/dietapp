@@ -313,7 +313,7 @@ class _QuotaDialogState extends State<_QuotaDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Private recipe quota'),
+      title: const Text('Private meal quota'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -324,7 +324,7 @@ class _QuotaDialogState extends State<_QuotaDialog> {
             autofocus: true,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
-              labelText: 'Max private recipes',
+              labelText: 'Max private meals',
               helperText: 'Leave blank or use “Use default”.',
             ),
             onChanged: (_) => setState(() {}),

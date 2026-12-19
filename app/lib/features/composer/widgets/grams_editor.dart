@@ -187,10 +187,18 @@ class _GramsEditorState extends State<GramsEditor>
         ],
         if (preview != null) ...[
           const SizedBox(height: 8),
-          Text(
-            '≈ ${preview.round()} kcal',
-            key: TestKeys.composerExpansionPreview(widget.tag),
-            style: AppText.ui(size: 13, color: scheme.onSurfaceVariant),
+          // grams number tween (motion table: 150 ms easeOut), zero under
+          // reduced motion via the resolver — the preview rolls with the
+          // typed amount instead of snapping.
+          TweenAnimationBuilder<int>(
+            tween: IntTween(begin: 0, end: preview.round()),
+            duration: ComposerMotion.of(context).gramsTween,
+            curve: Curves.easeOut,
+            builder: (_, value, _) => Text(
+              '≈ $value kcal',
+              key: TestKeys.composerExpansionPreview(widget.tag),
+              style: AppText.ui(size: 13, color: scheme.onSurfaceVariant),
+            ),
           ),
         ],
       ],

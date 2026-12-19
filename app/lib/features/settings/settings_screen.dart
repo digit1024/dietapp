@@ -227,7 +227,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   leading: const Icon(Icons.admin_panel_settings_outlined),
                   title: const Text('Admin panel'),
                   subtitle: Text(
-                    'Manage accounts, the shared recipes and the audit log',
+                    'Manage accounts, the shared meals and the audit log',
                     style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
                   ),
                   trailing: const Icon(Icons.chevron_right),

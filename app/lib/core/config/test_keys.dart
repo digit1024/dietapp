@@ -336,9 +336,7 @@ abstract final class TestKeys {
   static const recipeTotalsPreview = Key('recipe_totals_preview');
   static const recipeSave = Key('recipe_save');
   static const recipeDelete = Key('recipe_delete');
-  static const recipeLog = Key('recipe_log');
   static const recipeError = Key('recipe_error');
-  static const recipeReadOnly = Key('recipe_read_only');
 
   // P6b template composer (My Meals editor page)
   static const templateComposer = Key('template_composer');

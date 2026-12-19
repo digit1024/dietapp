@@ -186,10 +186,25 @@ void main() {
 
   testWidgets('logs a meal by hand through the composer', (tester) async {
     await api.cleanupTestMeals();
+    // P6c: seed a PRIOR meal so /foods/history has a signature to recall —
+    // the v1-compat create lands as one composite item server-side.
+    await api.createMeal(
+      date: ApiTestHelper.isoDate(),
+      mealName: '${ApiTestHelper.mealPrefix}HistorySeed',
+      calories: 120,
+    );
     await launch(tester);
     // P6b: the Log tab embeds the composer — the old "Log manually" mode is
     // gone; the manual door is a composer line.
     await goToLog(tester);
+    // P6c: the Log-tab composer loads recall chips from GET /foods/history
+    // on open — the earlier seeded meal's line must show WITHOUT typing.
+    await waitFor(
+      tester,
+      find.byKey(TestKeys.composerRecentRow(0)),
+      reason: 'the query-free history sections',
+    );
+    expect(find.text('RECENT'), findsOneWidget);
     await tester.enterText(
       find.byKey(TestKeys.composerName),
       '${ApiTestHelper.mealPrefix}Manual',

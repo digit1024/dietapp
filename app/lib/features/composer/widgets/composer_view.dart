@@ -52,8 +52,12 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted)
-        ref.read(composerControllerProvider.notifier).loadPendingDraft();
+      if (!mounted) return;
+      final controller = ref.read(composerControllerProvider.notifier);
+      controller.loadPendingDraft();
+      // P6c: the query-free recall endpoint paints the chips (replacing the
+      // "cache only until the first query" compromise).
+      controller.loadRecents();
     });
   }
 
@@ -195,7 +199,22 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
                       style: AppText.ui(size: 13, color: scheme.error),
                     ),
                   ),
-                ..._sections(state, scheme, motion),
+                // query-change crossfade (motion table: 150 ms): the OLD
+                // section list fades out as the new one fades in — keyed on
+                // the query so any state change that swaps sections rides it.
+                AnimatedSwitcher(
+                  duration: motion.crossfade,
+                  switchInCurve: Curves.easeOut,
+                  switchOutCurve: Curves.easeIn,
+                  child: Column(
+                    key: ValueKey(
+                      'sections-${state.query.trim()}-'
+                      '${state.searching}-${state.results?.items.length}',
+                    ),
+                    mainAxisSize: MainAxisSize.min,
+                    children: _sections(state, scheme, motion),
+                  ),
+                ),
                 const SizedBox(height: 8),
               ],
             ),
@@ -516,9 +535,9 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
     final out = <Widget>[];
     final query = s.query.trim();
     if (query.isEmpty) {
-      // Empty state: recent chips ALREADY visible from the session cache
-      // (composerRecentsProvider) — see composer_common for the
-      // no-extra-endpoint tradeoff and the per-account scoping.
+      // Empty state: recent chips ALREADY visible — the session cache holds
+      // the last GET /foods/history answer (loaded on open by the view) or
+      // the newest fused search; per-account scoped (composer_common).
       if (s.customFormOpen) {
         out.add(_customCard(s));
       }

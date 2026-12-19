@@ -154,34 +154,4 @@ class Meal {
     items: items,
     totals: totals,
   );
-
-  /// POST /api/v1/meals body. `meal_name` is the canonical key; the server
-  /// still accepts the legacy `mealName` alias but new clients must not send it.
-  Map<String, dynamic> toCreateJson() => {
-    'date': date,
-    'time': time,
-    'meal_name': mealName,
-    'quantity': quantity,
-    'unit': unit,
-    'calories': calories,
-    if (protein != null) 'protein': protein,
-    if (carbs != null) 'carbs': carbs,
-    if (fat != null) 'fat': fat,
-    if (fiber != null) 'fiber': fiber,
-    if (sugar != null) 'sugar': sugar,
-    if (notes != null) 'notes': notes,
-  };
-
-  /// PUT /api/v1/meals/{id} body. Nullable columns are always sent so a value
-  /// can be cleared; the server rejects an explicit null only for columns that
-  /// are NOT NULL.
-  Map<String, dynamic> toUpdateJson() => {
-    ...toCreateJson(),
-    'protein': protein,
-    'carbs': carbs,
-    'fat': fat,
-    'fiber': fiber,
-    'sugar': sugar,
-    'notes': notes,
-  };
 }

@@ -114,7 +114,7 @@ void main() {
       ..listError = ApiException('Cannot reach the server (network or URL)');
     await pumpRecipes(tester, recipes);
 
-    expect(find.text('Cannot load recipes'), findsOneWidget);
+    expect(find.text('Cannot load meals'), findsOneWidget);
     expect(
       find.text('Cannot reach the server (network or URL)'),
       findsOneWidget,
@@ -145,7 +145,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Cannot load recipes'), findsOneWidget);
+    expect(find.text('Cannot load meals'), findsOneWidget);
     expect(find.byKey(TestKeys.recipesPageNext), findsNothing);
   });
 
@@ -183,7 +183,7 @@ void main() {
     expect(recipes.logCalls, 1);
   });
 
-  testWidgets('the New recipe action opens the editor route', (tester) async {
+  testWidgets('the New My Meal action opens the editor route', (tester) async {
     await pumpRecipes(tester, FakeRecipesRepository());
 
     await tapFinder(tester, find.byKey(TestKeys.recipesAdd));

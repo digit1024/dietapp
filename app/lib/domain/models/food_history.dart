@@ -169,3 +169,35 @@ class HistoryTemplate {
   final int itemCount;
   final MealTotals totals;
 }
+
+/// The bare `history` block — the shape GET /api/v1/foods/history answers and
+/// the `history` key of a search?includeHistory response (P6c: one parser for
+/// both surfaces). Defensive like every model here: malformed rows drop, the
+/// page never throws.
+class FoodHistory {
+  const FoodHistory({
+    this.recentItems = const [],
+    this.pastMeals = const [],
+    this.templates = const [],
+  });
+
+  factory FoodHistory.fromJson(Map<String, dynamic> j) {
+    List<T> rows<T>(String key, T Function(Map<String, dynamic>) parse) =>
+        ((j[key] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => parse(Map<String, dynamic>.from(e)))
+            .toList();
+    return FoodHistory(
+      recentItems: rows('recent_items', RecentItem.fromJson),
+      pastMeals: rows('past_meals', PastMeal.fromJson),
+      templates: rows('templates', HistoryTemplate.fromJson),
+    );
+  }
+
+  final List<RecentItem> recentItems;
+  final List<PastMeal> pastMeals;
+  final List<HistoryTemplate> templates;
+
+  bool get isEmpty =>
+      recentItems.isEmpty && pastMeals.isEmpty && templates.isEmpty;
+}

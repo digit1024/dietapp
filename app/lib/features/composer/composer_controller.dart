@@ -60,8 +60,6 @@ class ComposerLine {
     return c == null ? 0 : c * grams / 100;
   }
 
-  bool get catalogUnit => !manual && (unit == 'ml');
-
   ComposerLine copyWith({double? grams, String? unit, String? label}) =>
       ComposerLine(
         key: key,
@@ -819,6 +817,26 @@ class ComposerController extends Notifier<ComposerState> {
   // drafts (device-local, per date+slot)
 
   String get _draftUser => ref.read(authStateProvider).username;
+
+  /// P6c: paint the empty-state recall the HONEST way — the dedicated
+  /// query-free endpoint, called on open (the session cache remains the
+  /// instant first coat between opens). A failure is silent: chips are a
+  /// convenience; the search surface never depends on this.
+  Future<void> loadRecents() async {
+    try {
+      final history = await ref.read(foodRepositoryProvider).fetchHistory();
+      // F-3: a SUCCESSFUL response always replaces the coat — empty included
+      // (the server is authoritative for its own account); only the catch
+      // arm below keeps a previous coat intact.
+      if (ref.mounted) {
+        ref
+            .read(composerRecentsCacheProvider.notifier)
+            .adopt(history, ref.read(authStateProvider).username);
+      }
+    } on Object {
+      // fetch failure: keep whatever coat the session already has
+    }
+  }
 
   Future<void> loadPendingDraft() async {
     final date = state.date;

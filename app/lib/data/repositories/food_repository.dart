@@ -53,6 +53,14 @@ class FoodRepository {
     return FoodSearchPage.fromJson(body, history: true);
   }
 
+  /// GET /api/v1/foods/history (P6c): the composer's query-free recall —
+  /// the same section shapes as `includeHistory`, wider item cap, no q. The
+  /// empty-state chips paint from this on sheet open (the session cache stays
+  /// the instant paint between opens); failures are SILENT at the caller (a
+  /// convenience, never a gate).
+  Future<FoodHistory> fetchHistory() async =>
+      FoodHistory.fromJson(await _client.getMap('/api/v1/foods/history'));
+
   /// POST /foods — the user's OWN custom product (P6a). Returns the full
   /// enriched wire row. Refusals arrive as ApiException: `quota_exceeded`
   /// (409, `details.limit`), `rate_limited` (429) and `validation_error` (422).

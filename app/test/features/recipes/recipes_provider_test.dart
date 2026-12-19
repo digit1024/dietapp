@@ -112,7 +112,9 @@ void main() {
     },
   );
 
-  test('create invalidates the recipe list so it refetches', () async {
+  // P6c: create/update actions were deleted (the composer owns that path);
+  // invalidation is pinned on the actions that REMAIN.
+  test('delete invalidates the recipe list so it refetches', () async {
     final recipes = FakeRecipesRepository(privateRecipes: [sampleRecipe()]);
     final container = buildContainer(recipes);
     final query = (scope: 'private', query: '', page: 1);
@@ -125,13 +127,13 @@ void main() {
     await pumpEventQueue();
     final before = recipes.listCalls;
 
-    final saved = await container
+    final done = await container
         .read(recipeActionsProvider.notifier)
-        .create(sampleRecipe(id: 0, name: 'New'));
+        .delete(sampleRecipe().id);
     await pumpEventQueue();
 
-    expect(saved, isNotNull);
-    expect(recipes.created?.name, 'New');
+    expect(done, isTrue);
+    expect(recipes.deleteCalls, 1);
     expect(recipes.listCalls, greaterThan(before));
   });
 
@@ -175,42 +177,24 @@ void main() {
     expect(meals.weeklyCalls, greaterThan(1));
   });
 
-  test('a quota refusal is surfaced as a friendly message', () async {
-    final recipes = FakeRecipesRepository()
-      ..createError = ApiException(
-        'Private recipe limit reached',
-        code: 'quota_exceeded',
-        statusCode: 409,
-        details: const {'limit': 3},
-      );
-    final container = buildContainer(recipes);
-
-    final saved = await container
-        .read(recipeActionsProvider.notifier)
-        .create(sampleRecipe(id: 0));
-
-    expect(saved, isNull);
-    final error = container.read(recipeActionsProvider).error;
-    expect(error, contains('Recipe limit reached'));
-    expect(error, contains('3'));
-  });
-
   test('a validation refusal surfaces the server message verbatim', () async {
-    final recipes = FakeRecipesRepository()
-      ..updateError = ApiException(
-        'a recipe needs 1 to 100 ingredients',
+    // (re-pointed at the LOG path, P6c: create/update helpers are gone)
+    final recipes = FakeRecipesRepository(privateRecipes: [sampleRecipe()])
+      ..logError = ApiException(
+        'a meal logs at most 1000 servings',
         code: 'validation_error',
         statusCode: 422,
       );
     final container = buildContainer(recipes);
 
-    await container
+    final meal = await container
         .read(recipeActionsProvider.notifier)
-        .update(1, sampleRecipe(id: 1));
+        .log(1, date: '2026-12-10', time: '12:00', servings: 1);
 
+    expect(meal, isNull);
     expect(
       container.read(recipeActionsProvider).error,
-      'a recipe needs 1 to 100 ingredients',
+      'a meal logs at most 1000 servings',
     );
   });
 }

@@ -9,12 +9,10 @@ import 'package:flutter/material.dart';
 /// | item row slide into the list  | 200 ms   | decelerate     |
 /// | expansion open / close        | 250/200  | decel / accel  |
 /// | expansion content fade        | 150 ms   | linear-ish     |
-/// | stagger between sections      | 50 ms    | —              |
 /// | chip select bounce            | 120 ms   | easeOutBack    |
 /// | grams number tween            | 150 ms   | easeOut        |
 /// | totals count-roll             | 250 ms   | easeOutCubic   |
-/// | first-load skeleton shimmer   | 800 ms   | loop           |
-/// | query-change crossfade        | 150 ms   | —              |
+/// | query-change crossfade        | 150 ms   | AnimatedSwitcher|
 /// | plus-button pulse             | 100 ms   | scale 0.96     |
 ///
 /// Consumed by: the expansion reveal (`expandOpen`/`expandClose`,
@@ -24,9 +22,11 @@ import 'package:flutter/material.dart';
 /// modal-route transitions (`showModalBottomSheet`/`showDialog`), which this
 /// resolver cannot reach — the documented exception, matching the table's
 /// values closely enough that the reduced-motion contract holds for
-/// everything the app itself animates. `stagger`, `shimmerLoop`, `crossfade`
-/// and `gramsTween` are reserved for the skeleton/section choreography
-/// (TODO P6c) and unused here on purpose.
+/// everything the app itself animates. P6c resolution of the reserved
+/// tokens: `crossfade` (results AnimatedSwitcher) and `gramsTween` (editor
+/// preview roll) are IMPLEMENTED; `stagger` and the skeleton `shimmerLoop`
+/// were DELETED — the suite has no shimmering skeleton widget and sections
+/// enter through the item slide, so the tokens had nothing to drive.
 ///
 /// EVERY duration collapses to [Duration.zero] under the system reduced-motion
 /// flag — the state changes stay (things appear/disappear), only the animation
@@ -42,11 +42,11 @@ class ComposerMotion {
   static const expandOpen = Duration(milliseconds: 250);
   static const expandClose = Duration(milliseconds: 200);
   static const contentFade = Duration(milliseconds: 150);
-  static const stagger = Duration(milliseconds: 50);
   static const chipBounce = Duration(milliseconds: 120);
   static const gramsTween = Duration(milliseconds: 150);
   static const totalsRoll = Duration(milliseconds: 250);
-  static const shimmerLoop = Duration(milliseconds: 800);
+  // P6c-implemented (see the class doc); stagger/shimmerLoop tokens were
+  // deleted as driverless.
   static const crossfade = Duration(milliseconds: 150);
   static const plusPulse = Duration(milliseconds: 100);
   static const plusPulseScale = 0.96;
@@ -79,7 +79,6 @@ class ComposerMotionScale {
   Duration get expandOpen => _d(ComposerMotion.expandOpen);
   Duration get expandClose => _d(ComposerMotion.expandClose);
   Duration get contentFade => _d(ComposerMotion.contentFade);
-  Duration get stagger => reduced ? Duration.zero : ComposerMotion.stagger;
   Duration get chipBounce => _d(ComposerMotion.chipBounce);
   Duration get gramsTween => _d(ComposerMotion.gramsTween);
   Duration get totalsRoll => _d(ComposerMotion.totalsRoll);

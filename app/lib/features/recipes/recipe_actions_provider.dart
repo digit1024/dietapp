@@ -14,17 +14,19 @@ final recipeDetailProvider = FutureProvider.autoDispose.family<Recipe, int>(
   (ref, id) => ref.watch(recipesRepositoryProvider).get(id),
 );
 
-/// Outcome of a recipe mutation: on failure, the message to show. The server's
-/// refusal is surfaced verbatim (or, for a quota hit, as a friendlier line)
-/// rather than being swallowed. Forms keep their own local in-flight state, so
-/// there is no shared `busy` flag to read here.
+/// Outcome of a recipe mutation: on failure, the server's message verbatim
+/// (delete/log have no quota-shaped refusal to soften — the old
+/// 'Recipe limit reached' friendly line died with create/update). Forms keep
+/// their own local in-flight state, so there is no shared `busy` flag here.
 class RecipeActionState {
   const RecipeActionState({this.error});
 
   final String? error;
 }
 
-/// Create/update/delete/log actions for recipes.
+/// Delete/log actions for My Meals. Creation and editing have been the
+/// composer's job since P6b (its template modes call the repository directly),
+/// so the former create/update helpers are deleted (P6c).
 ///
 /// Every mutation invalidates the caches that show the result: the list (all
 /// scopes) and the detail after a write, and the Today/Week diary providers
@@ -34,45 +36,6 @@ class RecipeActions extends Notifier<RecipeActionState> {
   @override
   RecipeActionState build() => const RecipeActionState();
 
-  String _messageFor(ApiException e) {
-    if (e.code == 'quota_exceeded' || e.statusCode == 409) {
-      final limit = e.details['limit'];
-      return limit is num
-          ? 'Recipe limit reached ($limit). Delete one to make room.'
-          : 'Recipe limit reached — delete one to make room.';
-    }
-    // 422 validation and other refusals carry a human-readable server message.
-    return e.message;
-  }
-
-  Future<Recipe?> create(Recipe recipe) async {
-    try {
-      final saved = await ref.read(recipesRepositoryProvider).create(recipe);
-      ref.invalidate(recipesListProvider);
-      ref.invalidate(recipeDetailProvider(saved.id));
-      state = const RecipeActionState();
-      return saved;
-    } on ApiException catch (e) {
-      state = RecipeActionState(error: _messageFor(e));
-      return null;
-    }
-  }
-
-  Future<Recipe?> update(int id, Recipe recipe) async {
-    try {
-      final saved = await ref
-          .read(recipesRepositoryProvider)
-          .update(id, recipe);
-      ref.invalidate(recipesListProvider);
-      ref.invalidate(recipeDetailProvider(id));
-      state = const RecipeActionState();
-      return saved;
-    } on ApiException catch (e) {
-      state = RecipeActionState(error: _messageFor(e));
-      return null;
-    }
-  }
-
   Future<bool> delete(int id) async {
     try {
       await ref.read(recipesRepositoryProvider).delete(id);
@@ -81,7 +44,7 @@ class RecipeActions extends Notifier<RecipeActionState> {
       state = const RecipeActionState();
       return true;
     } on ApiException catch (e) {
-      state = RecipeActionState(error: _messageFor(e));
+      state = RecipeActionState(error: e.message);
       return false;
     }
   }
@@ -104,7 +67,7 @@ class RecipeActions extends Notifier<RecipeActionState> {
       state = const RecipeActionState();
       return meal;
     } on ApiException catch (e) {
-      state = RecipeActionState(error: _messageFor(e));
+      state = RecipeActionState(error: e.message);
       return null;
     }
   }

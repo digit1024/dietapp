@@ -36,6 +36,8 @@ void main() {
 
   setUp(() {
     foods = MockFoodRepository();
+    when(() => foods.fetchHistory())
+        .thenAnswer((_) async => const FoodHistory());
     meals = MockMealRepository();
     recipes = FakeRecipesRepository();
     when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))

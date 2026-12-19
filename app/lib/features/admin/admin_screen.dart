@@ -101,7 +101,7 @@ class AdminScreen extends ConsumerWidget {
           bottom: const TabBar(
             tabs: [
               Tab(key: TestKeys.adminUsersTab, text: 'Users'),
-              Tab(key: TestKeys.adminRecipesTab, text: 'Shared recipes'),
+              Tab(key: TestKeys.adminRecipesTab, text: 'Shared meals'),
               Tab(key: TestKeys.adminAuditTab, text: 'Audit log'),
             ],
           ),
