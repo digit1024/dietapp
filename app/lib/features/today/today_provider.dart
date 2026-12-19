@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/utils/date_format.dart';
 import '../../data/repositories/meal_repository.dart';
 import '../../domain/models/daily_summary.dart';
+import '../../domain/models/weekly_summary.dart';
 
 /// Riverpod 3: `StateProvider` was removed; use Notifier-based providers.
 /// The day being viewed, normalised to midnight so `DateTime` equality works.
@@ -40,4 +41,14 @@ final selectedDateIsoProvider = Provider<String>(
 final dailySummaryProvider = FutureProvider.autoDispose
     .family<DailySummary, String>((ref, date) {
       return ref.watch(mealRepositoryProvider).getDailySummary(date);
+    });
+
+/// The 7-day window a date lives in, for the P7b week strip's goal dots.
+/// Keyed by the window's END date (the wire's parameter), independent of the
+/// Week tab's own provider so the two never fight over a shared cache key.
+final weekStripProvider = FutureProvider.autoDispose
+    .family<WeeklySummary, String>((ref, endIso) {
+      return ref
+          .watch(mealRepositoryProvider)
+          .getWeeklySummary(endDate: endIso, days: 7);
     });

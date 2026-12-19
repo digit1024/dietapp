@@ -3,7 +3,9 @@ import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/daily_summary.dart';
 import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/domain/models/goals.dart';
+import 'package:dietapp/domain/models/weekly_summary.dart';
 import 'package:dietapp/features/today/today_screen.dart';
+import 'package:dietapp/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -88,12 +90,13 @@ void main() {
     await pumpToday(tester);
 
     expect(find.byKey(TestKeys.todayCalorieRing), findsOneWidget);
-    expect(find.text('78%'), findsOneWidget); // 1550 of the default 2000
-    expect(find.text('of 2000 kcal'), findsOneWidget);
-    expect(find.byKey(TestKeys.todayMacroChips), findsOneWidget);
-    expect(find.text('100 / 150g'), findsOneWidget); // protein vs goal
-    expect(find.text('150 / 200g'), findsOneWidget); // carbs vs goal
-    expect(find.text('50 / 65g'), findsOneWidget); // fat vs goal
+    // P7b: the headline is what is LEFT (2000 − 1550), macros as deficits.
+    expect(find.text('450'), findsOneWidget);
+    expect(find.text('kcal left'), findsOneWidget);
+    expect(find.text('of 2000 goal'), findsOneWidget);
+    expect(find.byKey(TestKeys.todayMacroBars), findsOneWidget);
+    expect(find.text('50g left'), findsNWidgets(2)); // P 150−100, C 200−150
+    expect(find.text('15g left'), findsOneWidget); // F 65−50
     expect(find.text('20g'), findsOneWidget); // fiber
     expect(find.text('40g'), findsOneWidget); // sugar
     expect(find.text('3 meals logged'), findsOneWidget);
@@ -102,8 +105,8 @@ void main() {
   testWidgets('respects custom goals', (tester) async {
     await pumpToday(tester, goals: const Goals(calorieGoal: 3100));
 
-    expect(find.text('50%'), findsOneWidget);
-    expect(find.text('of 3100 kcal'), findsOneWidget);
+    expect(find.text('1550'), findsOneWidget);
+    expect(find.text('of 3100 goal'), findsOneWidget);
   });
 
   testWidgets('groups meals by the server-provided type, in order', (
@@ -142,13 +145,65 @@ void main() {
     expect(find.byType(ExpansionTile), findsNothing);
   });
 
-  testWidgets('steps back a day and refetches that date', (tester) async {
+  testWidgets('the week strip selects a day and refetches that date', (
+    tester,
+  ) async {
     await pumpToday(tester);
 
-    await tapFinder(tester, find.byKey(TestKeys.todayPrevDay));
+    await tapFinder(tester, find.byKey(TestKeys.weekDay('2026-12-08')));
 
     verify(() => meals.getDailySummary('2026-12-09')).called(1);
     verify(() => meals.getDailySummary('2026-12-08')).called(1);
+  });
+
+  testWidgets('P7b: logged days carry goal dots (green within, amber over), '
+      'empty days none', (tester) async {
+    when(
+      () => meals.getWeeklySummary(
+        endDate: any(named: 'endDate'),
+        days: any(named: 'days'),
+      ),
+    ).thenAnswer(
+      (_) async => WeeklySummary.fromJson({
+        'end_date': '2026-12-13',
+        'days': 7,
+        'summaries': [
+          {'date': '2026-12-07', 'meal_count': 1, 'total_calories': 2400},
+          {'date': '2026-12-08', 'meal_count': 2, 'total_calories': 1900},
+          {'date': '2026-12-09', 'meal_count': 0, 'total_calories': 0},
+        ],
+      }),
+    );
+    await pumpToday(tester);
+
+    final palette = AppPalette.of(
+      tester.element(find.byKey(TestKeys.weekStrip)),
+    );
+    Color dotColor(String iso) {
+      final box = tester.widget<DecoratedBox>(
+        find.byKey(TestKeys.weekDayDot(iso)),
+      );
+      return (box.decoration as BoxDecoration).color!;
+    }
+
+    expect(dotColor('2026-12-08'), palette.green); // 1900 ≤ 2000
+    expect(dotColor('2026-12-07'), palette.amber); // 2400 > 2000
+    expect(find.byKey(TestKeys.weekDayDot('2026-12-09')), findsNothing);
+  });
+
+  testWidgets('P7b: a left swipe steps the selected day a week forward', (
+    tester,
+  ) async {
+    await pumpToday(tester);
+
+    await tester.fling(
+      find.byKey(TestKeys.weekStrip),
+      const Offset(-300, 0),
+      1200,
+    );
+    await tester.pumpAndSettle();
+
+    verify(() => meals.getDailySummary('2026-12-16')).called(1);
   });
 
   testWidgets('shows the error view with a retry', (tester) async {

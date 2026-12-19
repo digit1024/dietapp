@@ -135,12 +135,16 @@ abstract final class TestKeys {
   static const todayScreen = Key('today_screen');
   static const todayPersonalizeCard = Key('today_personalize_card');
   static const todayPersonalizeDismiss = Key('today_personalize_dismiss');
-  static const todayPrevDay = Key('today_prev_day');
-  static const todayNextDay = Key('today_next_day');
   static const todayEmpty = Key('today_empty');
   static const todayMealCount = Key('today_meal_count');
   static const todayCalorieRing = Key('today_calorie_ring');
-  static const todayMacroChips = Key('today_macro_chips');
+
+  // P7b: the week strip (goal dots) and the remaining-first macro bars.
+  static const weekStrip = Key('week_strip');
+  static const weekStripPick = Key('week_strip_pick');
+  static Key weekDay(String iso) => Key('week_day_$iso');
+  static Key weekDayDot(String iso) => Key('week_day_dot_$iso');
+  static const todayMacroBars = Key('today_macro_bars');
   static const todayUserBadge = Key('today_user_badge');
   static const deleteConfirm = Key('delete_confirm');
 

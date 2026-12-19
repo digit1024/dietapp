@@ -55,7 +55,7 @@ void main() {
   testWidgets('shows an empty day when nothing is logged', (tester) async {
     await api.cleanupTestMeals();
     await launch(tester);
-    await tester.tap(find.byKey(TestKeys.todayPrevDay));
+    await openDay(tester, DateTime.now().subtract(const Duration(days: 1)));
     await settle(tester);
     expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
   });
@@ -85,11 +85,11 @@ void main() {
     await reveal(tester, find.text('${ApiTestHelper.mealPrefix}OnlyToday'));
     expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsOneWidget);
 
-    await tester.tap(find.byKey(TestKeys.todayPrevDay));
+    await openDay(tester, DateTime.now().subtract(const Duration(days: 1)));
     await settle(tester);
     expect(find.byKey(TestKeys.todayEmpty), findsOneWidget);
 
-    await tester.tap(find.byKey(TestKeys.todayNextDay));
+    await openDay(tester, DateTime.now());
     await settle(tester);
     await reveal(tester, find.text('${ApiTestHelper.mealPrefix}OnlyToday'));
     expect(find.text('${ApiTestHelper.mealPrefix}OnlyToday'), findsOneWidget);

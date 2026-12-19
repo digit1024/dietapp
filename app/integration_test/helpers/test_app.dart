@@ -106,6 +106,46 @@ Future<void> tapNav(WidgetTester tester, Key key, String label) async {
 Future<void> goToToday(WidgetTester tester) =>
     tapNav(tester, TestKeys.navToday, 'Today');
 
+/// Navigate to a day through the P7b week strip: tap its cell when visible,
+/// otherwise fling the strip one week at a time toward it. Assumes the strip
+/// starts on TODAY's week (true right after `launch`).
+Future<void> openDay(WidgetTester tester, DateTime day) async {
+  String iso(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${d.month.toString().padLeft(2, '0')}-'
+      '${d.day.toString().padLeft(2, '0')}';
+  var weeksShifted = 0;
+  for (var hops = 0; hops < 4; hops++) {
+    final cell = find.byKey(TestKeys.weekDay(iso(day)));
+    if (cell.evaluate().isNotEmpty) {
+      await tester.tap(cell);
+      await settle(tester);
+      return;
+    }
+    final now = DateTime.now();
+    final mondayNow = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(Duration(days: now.weekday - 1));
+    final shownMonday = mondayNow.add(Duration(days: weeksShifted * 7));
+    final targetMonday = DateTime(
+      day.year,
+      day.month,
+      day.day,
+    ).subtract(Duration(days: day.weekday - 1));
+    final goBack = targetMonday.isBefore(shownMonday);
+    await tester.fling(
+      find.byKey(TestKeys.weekStrip),
+      Offset(goBack ? 300 : -300, 0),
+      1200,
+    );
+    await settle(tester);
+    weeksShifted += goBack ? -1 : 1;
+  }
+  fail('week strip never showed ${iso(day)}');
+}
+
 Future<void> goToLog(WidgetTester tester) =>
     tapNav(tester, TestKeys.navLog, 'Log');
 

@@ -15,8 +15,8 @@ import '../settings/settings_provider.dart';
 import '../../theme.dart';
 import '../../widgets/calorie_ring.dart';
 import '../../widgets/common.dart';
-import '../../widgets/date_navigator.dart';
-import '../../widgets/macro_chips.dart';
+import '../../widgets/macro_bars.dart';
+import '../../widgets/week_strip.dart';
 import 'today_provider.dart';
 import 'widgets/meal_group_card.dart';
 
@@ -129,15 +129,13 @@ class _DayView extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Center(
-            child: DateNavigator(
-              scope: DateScope.day,
-              value: date,
-              prevKey: TestKeys.todayPrevDay,
-              nextKey: TestKeys.todayNextDay,
-              onChanged: (picked) =>
-                  ref.read(selectedDateProvider.notifier).set(picked),
-            ),
+          // P7b: the week strip (tap a day, swipe a week, calendar icon for
+          // long jumps) replaces the prev/next pill — the day no longer
+          // lives alone, and every logged day shows its goal status.
+          WeekStrip(
+            selected: date,
+            onChanged: (picked) =>
+                ref.read(selectedDateProvider.notifier).set(picked),
           ),
           const SizedBox(height: 16),
           const _LegacyPersonalizeCard(),
@@ -154,8 +152,8 @@ class _DayView extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      MacroChips(
-                        key: TestKeys.todayMacroChips,
+                      MacroBars(
+                        key: TestKeys.todayMacroBars,
                         protein: summary.totalProtein,
                         carbs: summary.totalCarbs,
                         fat: summary.totalFat,

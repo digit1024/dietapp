@@ -73,11 +73,7 @@ class TemplateComposerScreen extends ConsumerWidget {
         );
   }
 
-  Widget _host(
-    BuildContext context,
-    ComposerOpenArgs args, {
-    Key? key,
-  }) {
+  Widget _host(BuildContext context, ComposerOpenArgs args, {Key? key}) {
     // P7a: back chevron ONLY — the composer header renders the title
     // ('New My Meal' / 'Edit My Meal') and the pick-mode scan. A titled
     // AppBar here doubled both (the Log-tab bug class).
