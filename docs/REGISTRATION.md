@@ -1,11 +1,12 @@
 # REGISTRATION — design document for self-service onboarding
 
 > **This is a DESIGN DOCUMENT for future work, not a description of current
-> behaviour.** Self-registration is **scaffolded but disabled**
-> (`REGISTRATION_ENABLED=false`, the default). The captcha and email-
-> confirmation steps are **deliberate stubs**. Read this before enabling
-> registration on any internet-reachable deployment. For what actually runs
-> today, see §2 and docs/STACK.md §5.
+> behaviour.** Self-registration is **scaffolded but disabled by default**
+> (`REGISTRATION_ENABLED=false` is the startup default). The captcha and email-
+> confirmation steps are **deliberate stubs**, and the on/off switch can now be
+> flipped at runtime by an admin (the stored override wins over the env default;
+> see §2.1). Read this before enabling registration on any internet-reachable
+> deployment. For what actually runs today, see §2 and docs/STACK.md §5.
 
 Companion to [STACK.md](STACK.md) (conventions), [DEPLOY.md](DEPLOY.md)
 (operations), [REGISTRATION_FLOWS.md](REGISTRATION_FLOWS.md) (intended UX), and
@@ -65,10 +66,12 @@ State machine (already enforced by the `ck_users_status` CHECK constraint):
 
 | Piece | Status | Where |
 |---|---|---|
-| `POST /api/v1/register` route | Implemented, **flag-gated** | `routers/auth.py` |
-| `REGISTRATION_ENABLED` flag (default **false**) | Implemented | `config.py` |
-| Flag off → `404` (indistinguishable from an unknown route) | Implemented (server today) | `routers/auth.py` |
-| Public status read + “admin disabled registration” UX | Planned — see [REGISTRATION_FLOWS.md](REGISTRATION_FLOWS.md) | — |
+| `POST /api/v1/register` route | Implemented, **flag-gated** (persisted runtime switch) | `routers/auth.py` |
+| `REGISTRATION_ENABLED` flag | **Startup default only** — seeded into `app_runtime_flags` once | `config.py`, migration `0006_runtime_flags` |
+| Flag off → `404` (indistinguishable from an unknown route) | Implemented | `routers/auth.py` |
+| Public status read `GET /api/v1/registration/status` | Implemented (§2.1) | `routers/auth.py`, `runtime_flags.py` |
+| Admin control `GET`/`POST /api/v1/admin/registration` + audit | Implemented (§2.1) | `routers/admin.py`, `runtime_flags.py` |
+| Admin override persists across restart | Implemented | `app_runtime_flags` |
 | Flag on → create a `pending` account, cannot log in until approved | Implemented | `users.register` |
 | `user_settings` row created with the account | Implemented | `users.create_user` |
 | Username/email uniqueness → clean `409` (no DB error leak) | Implemented | `users.create_user` → `routers/errors.py` |
@@ -82,6 +85,49 @@ State machine (already enforced by the `ck_users_status` CHECK constraint):
 
 The registration response is the same whitelisted account object as `GET /me`
 (no `password_hash`), with `status: "pending"`.
+
+### 2.1 The runtime switch: status, admin control, persistence
+
+The on/off switch is **persisted**, so an admin can change it without a redeploy
+and it survives a restart:
+
+```
+env REGISTRATION_ENABLED ──seed once (migration 0006)──► app_runtime_flags
+                                                          registration_enabled
+admin POST /api/v1/admin/registration ──upsert──────────► (wins from now on)
+```
+
+- **`REGISTRATION_ENABLED` is only the startup default.** Migration
+  `0006_runtime_flags` inserts `registration_enabled` from it **only when the
+  row is absent** — an existing override is never overwritten. Changing the env
+  variable therefore does not re-enable (or re-disable) a deployment whose
+  override has been written.
+- **`app/runtime_flags.py` is the single resolver.** The public status route,
+  the admin routes, and the flag-gated `/register` route all read it. It never
+  imports FastAPI, and it keeps the resolved value in an in-process cache
+  (correct for the single-container deployment; see the caveat below).
+- **`GET /api/v1/registration/status`** (public, unauthenticated) returns
+  `{"enabled": bool}` and **always exists**, whatever the switch says. It is the
+  only disclosure of the state: it reports the boolean and nothing else — no
+  actor, no timestamp, no reason. `Cache-Control: no-store` comes from the
+  existing `/api` middleware.
+- **`GET` / `POST /api/v1/admin/registration`** (admin only) return the resolved
+  state; `POST` with `{"enabled": bool}` persists the override and writes one
+  `admin_audit_log` row (`registration.enable` / `registration.disable`,
+  `target_user_id` NULL, detail `enabled=true|false`) in the **same
+  transaction**. The in-memory value changes only after the commit, so a failed
+  write leaves the reported state unchanged. Neither route reads user data.
+- **While disabled, `/register` stays indistinguishable from an unknown path.**
+  It is not merely refused: the route returns `Match.NONE`, so it answers
+  `404`/`405` byte-for-byte like a typo and is absent from `/openapi.json`. A
+  successful toggle rebuilds that advertisement. Clients must use the status
+  endpoint — never the register response — to learn that an administrator
+  disabled registration; a submit that loses the race should show the disabled
+  state.
+- **Single process only.** The override is cached per process. The v1
+  deployment is one uvicorn container, so this is exact; running multiple
+  workers/replicas would need a shared store or an explicit invalidation signal
+  first (docs/DEPLOY.md §9).
 
 ---
 
@@ -168,6 +214,12 @@ single-use/expiry logic out of the account row and is trivially auditable.
   unavoidable for usable signup) but keep the message generic ("Username
   already exists"), never confirm an email is registered, and throttle so the
   leak cannot be scraped at speed.
+- **Registration availability is public by design.** `GET
+  /api/v1/registration/status` says whether self-registration is open — without
+  it the UI cannot truthfully say an administrator disabled signup. The boolean
+  (and only the boolean) is accepted disclosure; it names no account, actor, or
+  reason, and `/register` itself stays indistinguishable from an unknown path
+  while the switch is off.
 - **Admin approval is the human gate.** Captcha stops naive bots; email
   confirmation stops disposable-address spam; **admin approval** is what makes
   this a controlled community. Do not auto-approve. The approval action is

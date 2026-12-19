@@ -522,8 +522,10 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   `admin_audit_log` row (actor id, action from a fixed vocabulary, target id,
   timestamp, reason/detail) in the same transaction. Every global-recipe
   mutation writes one too (`recipe.create`/`recipe.update`/`recipe.delete`,
-  `target_user_id` NULL) with the recipe id/name in the detail. The detail
-  never contains a password, hash, or token. CLI operations
+  `target_user_id` NULL) with the recipe id/name in the detail. Runtime-flag
+  toggles are recorded the same way (`registration.enable`/
+  `registration.disable`, `target_user_id` NULL, detail `enabled=true|false`).
+  The detail never contains a password, hash, or token. CLI operations
   (`scripts/manage_users.py`) write the same rows with a NULL actor. Readable by
   admins via `GET /api/v1/admin/audit-log` — audit rows only, still no user
   data.
@@ -532,14 +534,33 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   minimum length, re-hashes. Required in practice because admins create the
   initial accounts. Existing tokens stay valid (stateless JWT) — suspension,
   not a password change, is the immediate kill switch.
-- **Self-registration is scaffolded but DISABLED by default**
-  (`REGISTRATION_ENABLED=false`): while off, `POST /api/v1/register` answers
-  `404` exactly like an unknown route (a disabled feature is indistinguishable
-  from a nonexistent one). When enabled it creates a `pending` account that
-  cannot log in until an admin approves it. The captcha and email-confirmation
-  steps are documented stubs (`users.verify_captcha`,
+- **Self-registration is scaffolded but DISABLED by default, behind a
+  PERSISTED runtime switch.** `REGISTRATION_ENABLED=false` is only the
+  **startup default**: migration `0006_runtime_flags` seeds
+  `app_runtime_flags.registration_enabled` from it once (never overwriting an
+  existing row), and after that the stored override WINS across restarts.
+  `app/runtime_flags.py` is the single resolver every caller uses — the flag-
+  gated route, the public status read, and the admin control:
+  - `GET /api/v1/registration/status` → `{"enabled": bool}`. Public,
+    unauthenticated, always served whatever the switch says, `Cache-Control:
+    no-store` from the `/api` middleware. It reveals ONLY the boolean — never
+    who changed it, when, or why.
+  - `GET` / `POST /api/v1/admin/registration` (admin, `require_admin`) →
+    `{"enabled": bool}`. `POST` with `{"enabled": bool}` upserts the row and
+    writes one `admin_audit_log` row (`registration.enable` /
+    `registration.disable`, `target_user_id` NULL, detail `enabled=true|false`)
+    in the SAME transaction; the in-process value is replaced only after the
+    commit. Both routes touch no user data.
+  While off, `POST /api/v1/register` answers `404` exactly like an unknown route
+  and is absent from `/openapi.json` — the status endpoint is the ONLY disclosure
+  of the state, never the register route. When enabled it creates a `pending`
+  account that cannot log in until an admin approves it. The captcha and
+  email-confirmation steps are documented stubs (`users.verify_captcha`,
   `users.queue_email_confirmation`) — **do not enable publicly until they are
-  implemented.** Full design: docs/REGISTRATION.md.
+  implemented.** The resolved value is cached in-process (exact for the
+  single-container deployment); multiple workers/replicas need a shared store or
+  an invalidation signal first (docs/DEPLOY.md §9). Full design:
+  docs/REGISTRATION.md.
 - All comparisons that gate access (username, token, password) must be
   constant-time where a secret is involved.
 - **Dropped and must not return:** `dk_`-prefixed API keys (replaced by the

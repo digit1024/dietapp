@@ -18,7 +18,8 @@ itself to head at startup.
 > **pending**. The legacy Node/React trees and their systemd /
 > in-process-HTTPS deployment scripts were removed in B7; **Docker Compose is
 > the deployment story** (topology A below). Self-registration is scaffolded
-> but **disabled by default** (`REGISTRATION_ENABLED=false`) and its captcha /
+> but **disabled by default** (`REGISTRATION_ENABLED=false` is only the startup
+> seed — an admin runtime override wins; §9) and its captcha /
 > email-confirmation steps are stubs — see [REGISTRATION.md](REGISTRATION.md).
 > Nothing below documents unimplemented behaviour.
 
@@ -342,9 +343,10 @@ key:
 
 - **Every path still enforces auth.** The published admin surface
   (`/api/v1/admin/*`) is accounts-only (list/create/approve/suspend/reactivate/
-  role/quota/password, audit-log read) and every one of those endpoints requires
-  a DB-verified admin token. There is no admin route that addresses another
-  user's meals, food, or settings — the spec advertises capability, never data.
+  role/quota/password, audit-log read, the `registration` on/off control) and
+  every one of those endpoints requires a DB-verified admin token. There is no
+  admin route that addresses another user's meals, food, or settings — the spec
+  advertises capability, never data.
 - **The paths are conventional anyway.** `/docs` and `/openapi.json` are the
   FastAPI defaults; hiding them obscures nothing an attacker would not guess
   from the `server/app/routers/` layout. They are not a secret.
@@ -353,11 +355,33 @@ key:
   `/openapi.json` from *outside* the app, so an accidental new admin route
   fails a test rather than slipping through.
 
-A **disabled feature is never published**: while `REGISTRATION_ENABLED=false`,
-`/api/v1/register` is absent from the schema *and* indistinguishable from an
-unknown path (it does not exist in the router, so it answers a 404/405 exactly
-like a typo — no `not_found` tell). Turning registration on requires a restart,
-which rebuilds the schema with the route present.
+A **disabled feature is never published**: while the self-registration switch
+resolves to false, `/api/v1/register` is absent from the schema *and*
+indistinguishable from an unknown path (it does not exist in the router, so it
+answers a 404/405 exactly like a typo — no `not_found` tell).
+
+That switch is **persisted at runtime** (migration `0006_runtime_flags`), with
+two layers:
+
+- `REGISTRATION_ENABLED` is only the **startup default** — migration `0006`
+  seeds `app_runtime_flags.registration_enabled` from it **once**, when the row
+  is absent, and never overwrites an existing row. Changing the env variable and
+  restarting a deployment whose override was already written therefore changes
+  nothing.
+- `POST /api/v1/admin/registration` (`{"enabled": bool}`, admin token) stores
+  the override, which **wins across restarts**, and writes one
+  `admin_audit_log` row per toggle (`registration.enable`/`registration.disable`,
+  `target_user_id` NULL). `GET /api/v1/registration/status` is the public
+  `{"enabled": bool}` read; it always exists and is the only disclosure of the
+  state. Neither route needs a restart: the flipped value takes effect on the
+  next request and the OpenAPI advertisement is regenerated.
+
+**Single-process caveat.** The resolved value is cached in the process. The
+supported v1 deployment is one uvicorn container, so this is exact. Do **not**
+run multiple workers/replicas and expect a toggle to be seen by all of them:
+each process would keep serving its own cached value until it restarted. A
+multi-worker deployment needs a shared store (or an explicit invalidation
+signal) before this switch is trustworthy — document and add that first.
 
 If your threat model still disfavours publishing an inventory of endpoints, set
 `DOCS_ENABLED=false`; nothing in the client or in CI depends on the live
