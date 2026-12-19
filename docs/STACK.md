@@ -32,9 +32,9 @@ dietapp/
 │   │   ├── off_rules.py     # shared OFF read-path rules: D4 market map, barcode validation, image CDN, display-order SQL fragments (pure stdlib)
 │   │   ├── users.py         # pure business logic for accounts/auth/admin/audit (async)
 │   │   ├── user_settings.py # pure business logic for goals/preferences (async, self-scoped)
-│   │   ├── recipes.py       # pure business logic for reusable meal templates (async, private + global)
+│   │   ├── templates.py     # pure business logic for reusable meal templates (async, private + global; B4 "recipes", renamed P6a)
 │   │   ├── runtime_flags.py # persisted admin overrides for process switches (registration_enabled)
-│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, settings.py, recipes.py, admin.py, errors.py
+│   │   ├── routers/         # thin HTTP: auth.py, meals.py, foods.py, settings.py, templates.py (+ deprecated /recipes alias mount), admin.py, errors.py
 │   │   └── main.py          # create_app() factory, lifespan (migrate+pool), middleware, SPA
 │   ├── alembic/             # migrations: async env.py + hand-written SQL versions/
 │   ├── alembic.ini
@@ -71,7 +71,7 @@ in B7; they are not part of the repository.
 ## 2. Server layering (strict)
 
 ```
-routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py / recipes.py / profile.py  →  db.py
+routers/*.py  →  aggregate.py / foods.py / users.py / user_settings.py / templates.py / profile.py  →  db.py
     ↓   ↓                     ↓          ↓                ↓
 models.py deps.py         security.py  security.py     off_rules.py (pure)
                ↓
@@ -84,9 +84,10 @@ only `users`, `recipes`, `tokens`, `profile` and `fastapi`.
 
 | Layer | May import | Must not |
 |---|---|---|
-| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `recipes`, `profile`, `tokens`, `runtime_flags`, `off_rules`, `fastapi` | Contain SQL. Contain business rules. |
+| `routers/` | `deps`, `models`, `config`, `users`, `aggregate`, `foods`, `user_settings`, `templates`, `profile`, `tokens`, `runtime_flags`, `off_rules`, `fastapi` | Contain SQL. Contain business rules. (P6a history fusion COMPOSES sections from `aggregate`/`templates` calls in the search handler — the ranking rules themselves all live in the domains.) |
 | `aggregate.py`, `foods.py` | `db`, `config`, `off_rules`, `user_settings` (default-constants only), stdlib | Import `fastapi`. Know about `Request`/`Response`. |
-| `recipes.py` | `aggregate` (shared `iso`/pagination/SUM_CAP helpers only), `off_rules` (display-order fragment), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
+| `aggregate.py` additionally (P6a) | owns the meal_items write/read paths, the dual-read summary aggregate and the history-fusion ranking queries | Trust client macros for catalog items. Let a meal exist without items. |
+| `templates.py` (was `recipes.py`) | `aggregate` (shared `iso`/pagination/SUM_CAP helpers + the v2 item primitives the composite log path writes), `off_rules` (display-order fragment), `psycopg` (FK error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Return an owner id (the shared/private split is expressed as `is_global`). |
 | `off_rules.py`, `portions.py` | stdlib only | Import `fastapi`, `db`, or any other app module. They are the shared pure-rule layer — D4 language→market map, barcode/junk validation, OFF image-CDN derivation, portions canonicalisation, display-preference SQL fragments. `config.py` may defer-import only `off_rules` (the market-map merge), the same exception class as `__version__`. The scripts/off pipeline and migration 0007 keep textual copies pinned equal by `tests/test_off_rules.py` / `tests/test_off_normalize.py`. |
 | `runtime_flags.py` | `config`, `users` (`record_audit` only), `psycopg`, stdlib | Import `fastapi`. Know about `Request`/`Response`. Select or write user content. |
 | `users.py` | `security`, `aggregate` (shared `iso`/pagination helpers only), `db`, `config`, `psycopg` (error translation), stdlib | Import `fastapi`. Know about `Request`/`Response`. Import `routers`. Select from `user_settings` (the admin-never-sees-user-data invariant). |
@@ -216,6 +217,83 @@ GET /healthz  →  200 {"ok": true, "version": "1.0.0"}
 Unauthenticated, mounted **outside** `/api/v1`, `Cache-Control: no-store`.
 There is no `/health` and no `/api-docs*`.
 
+### Meals — composite logging (P6a wire v2 + compat matrix)
+
+A meal is a **header + ordered items** (`meal_items`, migration 0011). The
+v2 shape is the source of truth; the flat columns are DEPRECATED MIRRORS that
+every write path keeps current for the installed pre-P6 clients.
+
+```http
+POST   /api/v1/meals                 v1 flat body  → 201 (compat shim, §matrix)
+POST   /api/v1/meals                 v2 body:
+  {date, time?, name?, notes?, items:[{food_id?, label?, grams, unit?,
+   calories?, protein?, carbs?, fat?, fiber?, sugar?}]}                 → 201
+GET    /api/v1/meals[?date=&page=&after=]   rows + items[] (additive)
+GET    /api/v1/meals/{id}                    row + items[] + totals
+PATCH  /api/v1/meals/{id}              v2: header merge + FULL items[] replace
+PUT    /api/v1/meals/{id}              v1 flat merge (installed clients; §matrix)
+POST   /api/v1/meals/{id}/relog        {date?} → 201 (server-side copy)
+DELETE /api/v1/meals/{id}              → 204
+GET    /api/v1/meals/summary/{date} · /summary/weekly   SAME shape as v1
+```
+
+- **Item contract.** `grams` (0, 5000] (bound shared by models / domain /
+  the 0011 CHECK — equality pinned, LIVE constraint text included, by
+  `tests/test_meals_v2.py::test_v2_bounds_pinned_equal_across_layers`),
+  `label` NOT NULL (displayed name snapshot), 1..50 items per meal — **zero
+  items is impossible** (a meal without lines is a 422, the expressed pre-P6
+  NOT NULL semantics). `macro_snapshot` is ALWAYS per-100 `unit`s + meta
+  `{source: food|manual|legacy, origin: catalog|manual|legacy,
+  food_source_id, image_base}`; line contribution is
+  `snapshot.macro × grams / 100`.
+  **Unit vocabulary (review B2):** a CATALOG item (`food_id` set) must carry
+  `unit ∈ {g, ml}` (default `g`; anything else is a 422 worded on the `unit`
+  field) — the food row's macros ARE per 100 g/ml and nothing else. A
+  FREE-TEXT item defines its own unit (any ≤40-char text: `szt.`, `cup`…):
+  its snapshot is per 100 of THAT unit by contract, so "per-100" stays
+  truthful for every row the API can write. Legacy/backfilled lines
+  (`food_id NULL`) keep their arbitrary unit through ALL reads — the gate is
+  write-side only (pinned: unit survives GET and re-log). §6a's snapshot
+  wording mirrors this.
+- **Snapshot-not-trusted.** A `food_id` item's macros and label are
+  RE-READ from the catalog at write time (`foods` row + the caller's
+  display-language text); anything the client sends for them is IGNORED.
+  Free-text items (no `food_id`) REQUIRE `label` + per-100 `calories`
+  (other macros optional) and are flagged `origin='manual'`.
+- **Totals & mirrors.** `totals` = unrounded per-line sum rounded ONCE
+  (2 dp) — the exact old aggregate semantics, now over items. Every write
+  mirrors: `meal_name` = `name` (default: first item label), macros =
+  `round(totals,2)`; `quantity`/`unit` mirror the SINGLE item, NULL on
+  composite headers (columns are nullable since 0011). `meal_type` stays
+  DERIVED from `time`; v2 `time` omitted = server now (re-log re-derives).
+- **History is frozen.** Snapshots are never re-read on reads; a catalog
+  correction changes future logs only (pinned: header-edit-after-food-edit).
+  `food_id` is `ON DELETE SET NULL` — deleting a product keeps its logged
+  lines readable via `label` + snapshot with byte-stable totals.
+- **relog.** Copies items VERBATIM (snapshots carried) under a fresh header
+  (`date` default today, time = now → type re-derives); per-day `notes` are
+  NOT copied. One round trip; tenancy 404-not-403.
+- **Dual read (frozen rule).** Summary aggregates use ITEMS contributions
+  when a meal HAS items and fall back to the flat columns for item-less rows
+  (hand-seeded legacy rows; production is fully backfilled by 0011, whose
+  `snapshot = flat × 100 / quantity` is the exact inverse of the line math —
+  the 2026-12-19 production-clone replay confirmed byte-identical per-day
+  2-dp totals for all 29 live (user,date) days × 6 macros).
+
+**Compat matrix (v2 wire vs the installed APK).** Removal of the v1 surface
+happens in a FOLLOW-UP migration + route cut after P6c ships and one release
+has passed; until then:
+
+| surface | P6a behaviour | removal |
+|---|---|---|
+| POST /meals v1 flat body | shim: header + 1 item (mirrors = exact client values) | end of compat release |
+| PUT /meals/{id} flat | merge mirrors verbatim + RESYNC items to that single record; on a multi-item meal this COLLAPSES the decomposition (quantity/unit fall back to the item sum / uniform unit, else `g`). **v1-client sentinels accepted (review N1):** the installed client re-sends its row MODEL (`meal.dart` fromJson defaults `quantity=0`, `unit=""` on composite rows); both read as "omit → recompute the mirrors from the items", so mixed-version edits work instead of dead-ending in a 422 (pinned against the exact `toUpdateJson` shape). Negative quantities / whitespace units stay 422. **P6b note:** even though the sentinels keep the old PUT usable on composite rows, the new edit sheet must prefer `PATCH … items[]` there (a PUT still collapses the decomposition; P6b ships first, this shim only covers APKs installed before it) | end of compat release |
+| v1 keys on every meal response (`meal_name/quantity/unit/calories/protein/carbs/fat/fiber/sugar`) | always present; stored values, never re-derived from items (golden fixtures generated from the pre-p6 code pin byte-parity) | together with the columns |
+| `name`, `items[]`, `totals` | ADDITIVE on every meal row/list/summary | permanent (v2) |
+| summary/weekly envelope | unchanged keys and rounding (`meal_count` counts HEADERS) | permanent |
+| POST /templates/{id}/log (and /recipes alias) | response keeps `quantity = servings, unit = "serving"` + totals mirrors; the meal now ALSO carries per-ingredient items (per-serving share, frozen snapshots). Totals are the unrounded line sums; pre-P6a stored the double-rounded per-serving×count snapshot — the two differ by **up to 0.005 × servings per macro (≤ 5 units at the 1 000-serving cap)**, the new side being the plan's frozen rounding | permanent |
+| deprecated `meals` flat COLUMNS | kept NOT NULL except `quantity`/`unit` (0011 made them nullable); mirrors, never read when items exist | `0013`-style migration after the compat window (post-P6c): drop columns, flip dual read to items-only |
+
 ### Settings — the user's own goals + preferences (B3)
 
 ```http
@@ -298,29 +376,31 @@ POST /api/v1/me/tokens/revoke-all   (JWT or PAT) → {"revoked": <n>}
   count of tokens it actually revoked. Revoking an already-revoked token is
   idempotent (still 204).
 
-### Recipes — reusable meal templates (B4)
+### Templates — reusable meal containers (B4 "recipes", renamed by P6a)
 
-> **Recipes vs diary meals.** `meals` (the `/api/v1/meals` endpoints) is the
-> private per-user food diary. A **recipe** is a reusable *template*: a named
-> set of ingredients linked to the `foods` database whose macros are computed
-> and scale with the grams. Recipes are stored internally as `recipes` to avoid
-> colliding with the diary; the UI calls them "meals", "my meals" and "shared
-> meals". The Flutter client ships the **Recipes** tab (My / Shared segments,
-> debounced name search, offset pagination, editor and log-to-diary) and an
-> admin panel for curating the shared library. The B6 food-i18n plan was
-> superseded by the OFF integration (per-language rows now live in
-> `food_texts`, §6a); recipe ingredient lines still resolve their
-> `food_description` with the legacy display rule ('en' first, else lowest
-> lang — the `off_rules.legacy_display_order_sql` fragment, byte-identical to
-> the compat view the bridge migration 0008 retired in P3b) and migrate to
-> caller-language reads with the P3 journey.
-> The legacy-tree removal (B7) is complete.
+> **Rename contract (P6a).** The tables moved `recipes`→`templates` /
+> `recipe_ingredients`→`template_items` (migration 0012, pure RENAME — FKs,
+> CHECKs and their confdeltype survive, re-pinned by
+> `tests/test_migration_p6a.py` + `tests/test_schema.py`). The live routes are
+> `/api/v1/templates` and `/api/v1/admin/templates`. The retired `/recipes`
+> paths are **aliased onto the same handlers for exactly one release**
+> (`Deprecation: true` + `Link: </api/v1/templates>; rel="deprecation"` on
+> every method, 204s included — the alias router copies the ORIGINAL
+> route-level dependencies, so the admin gate cannot be bypassed; a
+> `test_tenancy` probe proves it). Payloads are byte-identical by
+> construction (one route table, mounted twice). The word "recipe" survives
+> ONLY in: the alias paths, the audit-history rows written before P6a
+> (`recipe.create/update/delete` stay in `admin_audit_log` — history is
+> immutable; new writes are `template.*` with `template_id=` details), and
+> the `users.max_private_recipes` column + admin wire field (quota semantics
+> unchanged, now covering both quotas). The UI word is **My Meals** (P6b).
 
-Two kinds share one table, distinguished by `recipes.owner_id`:
+Two kinds share one table, distinguished by `templates.owner_id`:
 
-- `owner_id` NOT NULL → a user's **private** recipe (created via `/recipes`).
-- `owner_id` NULL → a **global/shared** recipe maintained by an admin via
-  `/admin/recipes` and readable by every authenticated user.
+- `owner_id` NOT NULL → a user's **private** template (created via
+  `/templates`).
+- `owner_id` NULL → a **global/shared** template maintained by an admin via
+  `/admin/templates` and readable by every authenticated user.
 
 Macros are **computed, never stored**: for each ingredient
 `macro * grams / 100` (foods macros are per 100 g; NULL counts as 0), summed
@@ -332,27 +412,31 @@ protein/carbs/fat are grams. Ingredient ordering is the request list order
 (`position`).
 
 ```http
-GET /api/v1/recipes?scope=&q=      (bearer)  → page of visible recipes
-POST /api/v1/recipes               (bearer)  → 201 private recipe (quota enforced)
-GET /api/v1/recipes/{id}           (bearer)  → own private or global (else 404)
-PUT /api/v1/recipes/{id}           (bearer)  → own private only (else 404)
-DELETE /api/v1/recipes/{id}        (bearer)  → own private only (else 404) → 204
-POST /api/v1/recipes/{id}/log      (bearer)  → 201 diary meal snapshot (else 404)
+GET /api/v1/templates?scope=&q=    (bearer)  → page of visible templates
+POST /api/v1/templates             (bearer)  → 201 private template (quota)
+GET /api/v1/templates/{id}         (bearer)  → own private or global (else 404)
+PUT /api/v1/templates/{id}         (bearer)  → own private only (else 404)
+DELETE /api/v1/templates/{id}      (bearer)  → own private only (else 404) → 204
+POST /api/v1/templates/{id}/log    (bearer)  → 201 composite diary meal (else 404)
 
-GET /api/v1/admin/recipes          (admin)   → global library only
-POST /api/v1/admin/recipes         (admin)   → 201 global recipe
-PUT /api/v1/admin/recipes/{id}     (admin)   → global only (private id → 404)
-DELETE /api/v1/admin/recipes/{id}  (admin)   → global only (private id → 404) → 204
+GET /api/v1/admin/templates        (admin)   → global library only
+POST /api/v1/admin/templates       (admin)   → 201 global template
+PUT /api/v1/admin/templates/{id}   (admin)   → global only (private id → 404)
+DELETE /api/v1/admin/templates/{id}(admin)   → global only (private id → 404) → 204
+
+# one release only (Deprecation + Link headers, same handlers, same payloads):
+/recipes … and /admin/recipes … mirror every route above
 ```
 
-- **List filters.** `GET /recipes` accepts optional `scope` ∈ {`all` (default),
+- **List filters.** `GET /templates` accepts optional `scope` ∈ {`all` (default),
   `private`, `global`} and `q` (case- and accent-insensitive name substring via
   the same `fold()` used by food search). `private` is the caller's own only,
   `global` is the shared library only, `all` is own private + global. Neither
   param can widen visibility past that set. Pagination/totals reflect the
   filtered set. Recipe names are not trigram-indexed, so `q` is a sequential
   scan — correct at current scale, deliberately not hidden.
-- **Wire shape** (bare object; list wraps `{"total","items","pagination"}`):
+- **Wire shape** (frozen from B4 — keys unchanged by the rename; bare object;
+  list wraps `{"total","items","pagination"}`):
   `{id, name, description, servings, is_global, ingredients:[{id, food_id,
   food_description, grams, position, per_100g:{calories,protein,carbs,fat},
   macros:{…}}], totals:{…}, per_serving:{…}, created_at, updated_at}`. Each
@@ -369,23 +453,58 @@ DELETE /api/v1/admin/recipes/{id}  (admin)   → global only (private id → 404
   cannot store one; it is rejected at the boundary, never a 500). `PUT` is
   partial: omitted fields stay, sent `ingredients` replace the list,
   `description` may be explicitly nulled.
-- **Log to diary.** `POST /recipes/{id}/log` with `{date, time, servings}`
-  (`date`/`time` validated like meal creation; `servings` finite, > 0, ≤ 1 000)
-  resolves the recipe under the same visibility rule (own private or global,
-  else **404**), then creates one diary meal for the caller via the normal
-  meal-create path: `meal_name = recipe.name`, `quantity = servings`,
-  `unit = "serving"`, and each macro = `per_serving × servings` (2 dp). The
-  response is the created meal, exactly the `POST /meals` shape.
-- **Quota** (private recipes only; global rows never count): the effective
+- **Log to diary (composite since P6a).** `POST /templates/{id}/log` with
+  `{date, time, servings}` (`date`/`time` validated like meal creation;
+  `servings` finite, > 0, ≤ 1 000) resolves the template under the same
+  visibility rule (own private or global, else **404**) and creates ONE
+  composite diary meal for the caller: one item per ingredient line, grams
+  scaled by `servings / template.servings`, PER-100g snapshots re-read from
+  the foods row at log time (history frozen); the header keeps the v1 mirror
+  contract (`meal_name = template.name`, `quantity = servings`,
+  `unit = "serving"`, macros = the items-derived totals). The response is
+  exactly the `POST /meals` shape (v2 fields included). Refusals: a line whose
+  per-serving share exceeds the item grams bound, or an ingredient pointing at
+  a stamped custom product invisible to the LOGGER, is a 422
+  (`validation_error` / `invalid_food`) — fail closed, nothing written.
+- **Quota** (private templates only; global rows never count): the effective
   limit is `users.max_private_recipes` when non-null, else
-  `MAX_PRIVATE_RECIPES_DEFAULT` (default 500). A create at/over the limit is a
-  **409 `quota_exceeded`** (`details.limit`). The count is check-then-insert, so
-  two concurrent creates can briefly exceed it; lowering a limit never deletes
-  existing recipes.
-- **Tenancy.** A foreign private recipe id is a **404, not 403**, byte-identical
-  to a missing id, on every method. Global recipes are readable by all but
-  mutable only by an admin through the admin surface; a non-owner `PUT`/`DELETE`
-  on a global recipe via `/recipes` is a 404.
+  `MAX_PRIVATE_RECIPES_DEFAULT` (default 500) — the column/field name predates
+  the rename. A create at/over the limit is a **409 `quota_exceeded`**
+  (`details.limit`). The count is check-then-insert, so two concurrent creates
+  can briefly exceed it; lowering a limit never deletes existing templates.
+- **Tenancy.** A foreign private template id is a **404, not 403**,
+  byte-identical to a missing id, on every method — on the alias paths too.
+  Global templates are readable by all but mutable only by an admin through
+  the admin surface; a non-owner `PUT`/`DELETE` on a global template via
+  `/templates` is a 404.
+- **Ingredient visibility (review B1, P6a fix round).** Every template WRITE
+  (`POST`/`PUT`, user and admin surfaces) validates `food_id`s against the
+  CALLER's/ACTOR's custom-food visibility — a stamped foreign custom answers
+  `invalid_food`, byte-identical to a nonexistent id (no existence oracle on
+  dense ids; the admin-never-sees-user-data invariant extended to the food
+  surface). Template READS mask what the viewer cannot see (only reachable
+  for hand-written rows post-fix): the line keeps its structural fields
+  (id, grams, position, the owner-supplied food_id) but ALL product content
+  is gone — `food_description = "(removed food)"`, `per_100g`/`macros` read
+  0 and the line contributes **0 to `totals`** (fail-VISIBLE: the broken
+  template says so instead of lying). `POST /log` is fail-CLOSED instead: an
+  invisible line refuses the whole log with `invalid_food` — masked zeros
+  must never be snapshotted into the diary. UNSTAMPED custom rows (the live
+  `Sample: Grilled chicken & rice` shape) render for everyone, exactly as
+  they do today (production parity, pinned).
+- **Ops note — custom-row deletability.** `template_items.food_id` is NO
+  ACTION (pre-existing): a product referenced by a template cannot be deleted
+  while the line lives. Stamped customs have no user-facing delete and no
+  admin content-delete route exists yet ⇒ a custom product used in any
+  template is **effectively immortal until P6c's admin delete**; clean-up
+  tooling must clear `template_items` refs first. `meal_items.food_id`
+  (SET NULL) has no such pinning — diary history survives by design.
+- **Analytics warning (units).** Backfilled/v1 lines carry their ORIGINAL
+  unit text with `grams` = the count in that unit (`szt.` rows have grams ≈
+  pieces) and a snapshot per 100 of THAT unit. Anything downstream multiplying
+  by real mass MUST key on `unit ∈ {g, ml}` — treating `unit='sztuka',
+  grams=3` as 3 g is a ~100× macro undercount. No server surface does this
+  today; recorded for future exports/analytics (P6c+).
 
 ### Foods — OFF-aware reads (P2 contract freeze)
 
@@ -403,7 +522,7 @@ answers from the imported tables. `/foods/meta` (P3) answers
 `{import_batch, product_count, loaded_at}` from the NEWEST `swapped`
 `import_runs` row (one SELECT; `rows_ready`/`finished_at` with
 `started_at` fallback); all-null before the first import — the client's
-recipe-hint chip stays silent and About shows no vintage line.
+template-hint chip stays silent and About shows no vintage line.
 
 - **Wire shape.** Search items, the detail body and the barcode body use ONE
   builder. The legacy FDC column set comes FIRST and keeps its exact key
@@ -535,6 +654,60 @@ recipe-hint chip stays silent and About shows no vintage line.
   keys — attacker IPs, brute-forced usernames — cannot grow the
   counter dict without bound.
 
+**P6a additions (frozen):**
+
+```http
+POST /api/v1/foods                       custom food (see below)      → 201
+GET  /api/v1/foods/search?…&includeHistory=true                        → +history
+```
+
+- **Custom foods (POST /foods).** Body `{name, calories (required, per 100 g),
+  protein?, carbs?, fat?, fiber?, sugar?, brand?, portion?:{label, grams?}}`;
+  lands as `foods(source='custom', source_id=<uuid7-ish hex>, origin_data
+  {created_by, data_type:'Custom', …})` + a `food_texts` row in the CALLER's
+  language (`origin='manual'`); optional `portion` becomes
+  `portions:[{key:'serving',label,grams}]`. Response = the full enriched food
+  wire row (search-item == detail-row). **Echo limitation (review N9, for
+  P6b):** the frozen food wire carries NO top-level `fiber`/`sugar` keys
+  (legacy + P2 additive blocks stay byte-identical) — both inputs ARE stored
+  on the row and reach history via meal-item snapshots, but the POST /foods
+  response does not echo them; a custom-food form keeps its own entered
+  values for display instead of re-reading the response for these fields. Guards: per-user rate limit
+  `CUSTOM_FOOD_RATE_MAX` over `RATE_LIMIT_WINDOW_SECONDS` (scan-miss pattern,
+  derived `Retry-After`) and the template-style quota (the
+  `users.max_private_recipes` override, else `MAX_CUSTOM_FOODS_DEFAULT`) →
+  409 `quota_exceeded`.
+- **Custom-food visibility (the one predicate).** `source='custom'` rows
+  STAMPED with `origin_data.created_by` (only POST /foods stamps) are visible
+  to their creator ONLY; everything else — off/fdc rows and UNSTAMPED custom
+  rows (the 0010 legacy-Sample cohort, which production search already showed
+  to everyone and which a SHARED template references) — stays shared exactly
+  as pre-P6a. `off_rules.custom_visibility_sql` (single-row reads: detail,
+  barcode enrichment, the v2 item snapshot lookup — foreign row = 404 /
+  `invalid_food`) and `off_rules.hidden_custom_not_in_sql` (search chain: one
+  NON-correlated initplan anti-join per leg, no per-candidate PK probe, the
+  tier-chain plan shape untouched) are the single textual source; every leg
+  carries the SAME predicate so the chain partition stays disjoint and
+  `total`/`pagination` semantics are unchanged. Custom rows have
+  `popularity NULL` → they rank after OFF hits of the same tier (NULLS LAST,
+  the existing rule), never interleaved by ownership.
+- **History fusion (includeHistory).** One round trip for the composer's
+  recall surfaces; `history` is a NEW top-level key and the frozen
+  total/items/pagination block is untouched (without the flag the response is
+  byte-identical to the P2 contract). Sections (caps 10/5/5, 30-day window
+  `HISTORY_*`): `recent_items` = distinct (label, unit, grams, food_id)
+  signatures of the caller's logged lines ranked
+  exact-fold-match → frequency → recency (each entry carries the frozen
+  snapshot, so quick-add needs no second call); `past_meals` = the caller's
+  meals grouped by header name (header OR any item label token-matches q),
+  each with its NEWEST instance id + items-derived totals — the Re-log
+  target for `POST /meals/{id}/relog`; `templates` = own + shared templates
+  by name (`templates.list_templates` — the same visibility rule, never
+  another user's private row). All token-AND matching reuses the folded
+  query + `trigram_tokens` rule (single source), so a trigram-less query
+  yields empty sections, never a seq-scan. Ranking lives ONLY in
+  `aggregate.history_*` / the templates domain; the search router composes.
+
 ### Naming
 
 - Wire JSON is **`snake_case`** (`meal_name`, `total_calories`, `created_at`).
@@ -662,28 +835,31 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   accounts-only admin surface under `/api/v1/admin/*`: list/create users,
   approve, suspend (with reason), reactivate, change role, set the
   `max_private_recipes` override, reset a password, read the audit log, and
-  maintain the **global/shared recipe library** (`/admin/recipes`). The Flutter
+  maintain the **global/shared template library** (`/admin/templates`,
+  aliased from `/admin/recipes` for one release). The Flutter
   client renders this as a role-gated **Administration** screen with three
-  tabs — accounts, shared recipes and the audit log. It has no view of any
-  user's diary, settings or private recipes, and it hides the two
+  tabs — accounts, shared templates and the audit log. It has no view of any
+  user's diary, settings or private templates, and it hides the two
   server-rejected self-operations (suspend/change role) on the admin's own row.
 - **Admin never sees user data (hard invariant).** An admin may edit accounts,
-  ban, approve, read the audit log, and curate the shared recipe library — but
+  ban, approve, read the audit log, and curate the shared template library — but
   must NEVER reach another user's meals, meal contents, settings, or **private
-  recipes**. Enforced structurally: `users.py` selects from
+  templates**. Enforced structurally: `users.py` selects from
   `users`/`admin_audit_log` only (the single `meals` reference is a bare
   `COUNT(*)`, a non-content aggregate), admins hit the *same* per-user-scoped
-  `/meals` and `/recipes` endpoints as everyone else (seeing only their own),
-  the `/admin/recipes` handlers filter on `owner_id IS NULL` (a private id is a
+  `/meals` and `/templates` endpoints as everyone else (seeing only their own),
+  the `/admin/templates` handlers filter on `owner_id IS NULL` (a private id is a
   404), and there is no admin route addressing meal/setting/food content or a
-  user's private recipe. The admin route surface is pinned by an enumeration
+  user's private template. The admin route surface is pinned by an enumeration
   allowlist test (`tests/test_tenancy.py`) so a careless future addition fails
   loudly.
 - **Audit log.** Every account-changing admin action writes one
   `admin_audit_log` row (actor id, action from a fixed vocabulary, target id,
-  timestamp, reason/detail) in the same transaction. Every global-recipe
-  mutation writes one too (`recipe.create`/`recipe.update`/`recipe.delete`,
-  `target_user_id` NULL) with the recipe id/name in the detail. Runtime-flag
+  timestamp, reason/detail) in the same transaction. Every global-template
+  mutation writes one too (`template.create`/`template.update`/`template.delete`
+  since P6a — pre-rename rows keep their historical `recipe.*` strings; readers
+  accept both), `target_user_id` NULL) with the template id/name in the detail.
+  Runtime-flag
   toggles are recorded the same way (`registration.enable`/
   `registration.disable`, `target_user_id` NULL, detail `enabled=true|false`).
   The detail never contains a password, hash, or token. CLI operations
@@ -948,10 +1124,19 @@ No ORM, no query builder. **Alembic** owns the schema.
   foreign id is indistinguishable from a missing one), `user_settings` (row
   created with the account; served since B3 exclusively through
   `/api/v1/me/settings` — goals + an allowlisted `preferences` JSONB, merge
-  semantics and bounds in §4), `recipes` + `recipe_ingredients` (B4 reusable
-  meal templates: `recipes.owner_id` non-NULL is a user's private recipe, NULL
+  semantics and bounds in §4), `templates` + `template_items` (B4 reusable
+  meal templates, RENAMED from `recipes`/`recipe_ingredients` by 0012:
+  `templates.owner_id` non-NULL is a user's private template, NULL
   is the admin-managed global library; macros are computed from `foods`, never
-  stored; indexes on `recipes(owner_id)` and `recipe_ingredients(recipe_id)`),
+  stored; indexes on `templates(owner_id)` and `template_items(template_id)`),
+  `meal_items` (P6a 0011: the composite meal lines — `meal_id` CASCADE,
+  nullable `food_id` **SET NULL** (deleted products keep history via
+  label+macro_snapshot), `position`, `label`, `grams` CHECK (0, 5000], free
+  legacy `unit` text, `macro_snapshot` jsonb (per-100 macros + meta,
+  CHECKed object) and `created_at` inherited from the meal on backfill;
+  indexes `ix_meal_items_meal (meal_id, position)`, `ix_meal_items_food`,
+  `ix_meal_items_label_trgm` (GIN over `fold(label)`, the history-fusion
+  probe)),
   `personal_access_tokens` (B8a: per-user revocable API credentials for
   scripts/curl; only a display `token_prefix` and a SHA-256 `token_hash` are
   stored — never the plaintext; `ON DELETE CASCADE` with the account; indexes
@@ -960,7 +1145,26 @@ No ORM, no query builder. **Alembic** owns the schema.
   (500) — a full quota is a 409 `quota_exceeded`, and lowering it never deletes
   rows).
   `admin_audit_log` records every account-changing admin action **and** every
-  global-recipe mutation (`recipe.create`/`update`/`delete`, target NULL).
+  global-template mutation (`template.create`/`update`/`delete` since P6a —
+  rows written before the rename keep their historical `recipe.*` action
+  strings, audit history is immutable; readers accept both vocabularies).
+  The `meals` flat columns (`meal_name`/`quantity`/`unit`/macro sums) are
+  **DEPRECATED MIRRORS** kept current by every write path for the compat
+  release (§4 matrix); 0011 made `quantity`/`unit` NULLABLE (composite
+  headers have none), `meal_name`/`calories` stayed NOT NULL. A follow-up
+  migration (post-P6c, after the alias window) drops them and turns the
+  dual read items-only.
+  Migration 0011's backfill (`snapshot = flat × 100 / quantity`) was
+  REHEARSED on the 2026-12-19 production dump restore (`pg_dump -Fc` of
+  LIVE prod at 0010, sha256 `b91cc20c9ca6c57b6463132841df34496d92b8c6a5a87b907900146d36c1dacb`
+  — file left at `local/p6a_prod_0010.dump` for the P6c clone replay): all
+  81 live meals converted, per-day 2-dp summary totals byte-parity for all
+  29 (user,date) days × 6 macros, both templates + 7 lines intact and
+  rendering, FK audit zero orphans, worded downgrade refusal on
+  multi-item meals, byte-exact downgrade restore (the upgrade does not
+  rewrite `meals`); 20/20 rehearsal checks green. The OFF loader (`scripts/off/05_load.py`) references
+  the renamed `template_items` objects — its swap FK dance
+  (`template_items_food_id_fkey` detach/re-add) matches 0012 exactly.
   `app_runtime_flags` (migration `0006`) is a small `key`/`value` table holding
   the admin-controlled overrides for process switches — v1 stores exactly
   `registration_enabled`, seeded from `REGISTRATION_ENABLED` once and updated by
