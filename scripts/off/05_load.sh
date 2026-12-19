@@ -12,7 +12,7 @@
 # or written.
 #
 # Flags:
-#   --recreate   drop + recreate dietapp_off_dev first (fresh head 0010, no FDC)
+#   --recreate   drop + recreate dietapp_off_dev first (fresh head (0012+), no FDC)
 #   --force      reload even if import_runs shows this batch swapped
 #   --verify-only  skip loading, just re-run post-load checks/probes
 #   --merge-existing  P5: carry the target's fdc/custom products through the
@@ -58,7 +58,7 @@ log() { echo "[$(date '+%F %T')] $*"; }
 
 if [ "$DBNAME" = "dietapp" ]; then echo "refusing: DBNAME must not be the app DB"; exit 1; fi
 
-provision_and_migrate() {  # $1: 1 = drop the DB first (fresh head 0010, no FDC)
+provision_and_migrate() {  # $1: 1 = drop the DB first (fresh head (0012+), no FDC)
   local recreate="$1"
   "$PY" - "$ADMIN_URL" "$DBNAME" "$recreate" <<'PYEOF'
 import sys

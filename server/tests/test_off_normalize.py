@@ -762,12 +762,17 @@ def test_loader_swaps_the_alias_table_too():
     assert offload.EXPECTED_CHECKS["search_aliases"] == {"ck_search_aliases_kind"}
     assert "search_aliases" in offload.EXPECTED_INDEXES
     loader_src = (SCRIPT.parent / "05_load.py").read_text(encoding="utf-8")
-    # Head pin moved with 0010 (data-only re-tag; object set unchanged): the
-    # loader accepts 0009 AND 0010 and still refuses anything else.
-    # P6a: 0011/0012 accepted after review (swap-table object sets unchanged;
-    # the loader's template/meal-item handling was renamed in lockstep — the
-    # refusal stands for any FUTURE shape-changing head).
-    assert 'if head not in ("0009", "0010", "0011", "0012"):' in loader_src
+    # P6c (N3) head pin: the loader accepts ONLY 0012+ — the composite-meal
+    # schema (0011) plus the templates rename (0012). Pre-0012 heads are
+    # retired (the script names meal_items / template identifiers they lack);
+    # a future 0013+ must be re-validated against CANONICAL and LISTED, never
+    # range-accepted. Behavioural refusals are pinned in test_off_merge.py.
+    assert 'if head not in ("0012",):' in loader_src
+    assert "accepts ONLY" in loader_src
+    # and the identifier preflight that catches a manually-stamped head:
+    assert "required identifiers are absent" in loader_src
+    for identifier in ("meal_items", "templates", "template_items"):
+        assert f'"{identifier}"' in loader_src
 
 
 def test_migration_0009_matches_the_loader_pins():

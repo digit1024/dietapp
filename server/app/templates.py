@@ -55,10 +55,15 @@ from psycopg import errors as pg_errors
 
 from . import off_rules
 from .aggregate import (
+    HISTORY_ITEMS_CAP,
+    HISTORY_MEALS_CAP,
+    HISTORY_TEMPLATES_CAP,
     MEAL_COLUMNS,
     MEAL_ITEM_GRAMS_MAX,
     MEAL_ITEM_LABEL_MAX,
     SUM_CAP,
+    history_past_meals,
+    history_recent_items,
     _coerce,
     _insert_items,
     _v2_items_and_totals,
@@ -821,3 +826,48 @@ async def delete_global_template(conn, actor_id: int, template_id: int) -> bool:
             return False
         await _record_template_audit(conn, actor_id, "template.delete", row["id"], row["name"])
     return True
+
+
+# ---------------------------------------------------------------------------
+# Shared history section builder (P6c)
+# ---------------------------------------------------------------------------
+
+async def build_history_sections(conn, user_id: int, *, folded: str | None = None,
+                                 tokens: list[str] | None = None,
+                                 name_query: str | None = None,
+                                 items_cap: int = HISTORY_ITEMS_CAP,
+                                 meals_cap: int = HISTORY_MEALS_CAP,
+                                 templates_cap: int = HISTORY_TEMPLATES_CAP) -> dict:
+    """The composer's three recall sections, ONE builder for both surfaces:
+
+    * `GET /foods/search?includeHistory=true` (fusion): passes the query
+      context (folded/tokens) + name_query — ranking exact-match first, capped
+      at the frozen 10/5/5;
+    * `GET /foods/history` (P6c): tokens=None (match-all), name_query=None,
+      items_cap=12 — same SHAPES, no query to rank against.
+
+    The router-composes-sections layering of P6a holds: no HTTP here, no SQL
+    here beyond delegating to the two domains' own queries.
+    """
+    recent = await history_recent_items(conn, user_id, folded, tokens,
+                                        cap=items_cap)
+    meals = await history_past_meals(conn, user_id, folded, tokens,
+                                     cap=meals_cap)
+    page = await list_templates(conn, user_id, page=1, limit=templates_cap,
+                                q=name_query)
+    return {
+        "recent_items": recent,
+        "past_meals": meals,
+        "templates": [
+            {
+                "id": t["id"],
+                "name": t["name"],
+                "servings": t["servings"],
+                "is_global": t["is_global"],
+                "totals": t["totals"],
+                "item_count": len(t["ingredients"]),
+                "updated_at": t["updated_at"],
+            }
+            for t in page["items"]
+        ],
+    }

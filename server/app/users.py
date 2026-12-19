@@ -55,6 +55,7 @@ AUDIT_ACTIONS = (
     "user.set_role",
     "user.set_quota",
     "user.reset_password",
+    "user.delete",
     "registration.enable",
     "registration.disable",
 )
@@ -457,6 +458,160 @@ async def set_quota(conn, actor_id: int | None, user_id: int,
             f"max_private_recipes={max_private_recipes}",
         )
     return updated
+
+
+async def _delete_plan(conn, user_id: int) -> dict:
+    """One read-only computation shared by the dry-run preview and the locked
+    transaction (so both speak from the same numbers)."""
+    counts = {}
+    for key, sql in (
+        ("meals", "SELECT count(*) AS n FROM meals WHERE user_id = %s"),
+        ("templates", "SELECT count(*) AS n FROM templates WHERE owner_id = %s"),
+        ("tokens", "SELECT count(*) AS n FROM personal_access_tokens"
+                   " WHERE user_id = %s"),
+        ("custom_foods", "SELECT count(*) AS n FROM foods WHERE source ="
+                         " 'custom' AND origin_data->>'created_by' = %s"),
+    ):
+        params = (str(user_id),) if key == "custom_foods" else (user_id,)
+        cur = await conn.execute(sql, params)
+        counts[key] = (await cur.fetchone())["n"]
+    cur = await conn.execute(
+        "SELECT count(*) AS n FROM users"
+        " WHERE role = 'admin' AND status = 'active' AND id <> %s",
+        (user_id,),
+    )
+    other_active_admins = (await cur.fetchone())["n"]
+    # BL-1: users.approved_by is a NO ACTION FK — an admin who APPROVED other
+    # accounts blocks its own deletion unless the references are cleared first.
+    cur = await conn.execute(
+        "SELECT count(*) AS n FROM users WHERE approved_by = %s", (user_id,)
+    )
+    approval_refs = (await cur.fetchone())["n"]
+    # BL-2: template_items.food_id is NO ACTION too — FOREIGN or global
+    # template lines pointing at the target's stamped custom products block
+    # the explicit food delete (the target's OWN templates do not: their item
+    # rows die with the template cascade).
+    cur = await conn.execute(
+        "SELECT DISTINCT t.id, t.name FROM template_items ti"
+        "  JOIN templates t ON t.id = ti.template_id"
+        " WHERE t.owner_id IS DISTINCT FROM %s"
+        "   AND ti.food_id IN (SELECT id FROM foods WHERE source = 'custom'"
+        "        AND origin_data->>'created_by' = %s)",
+        (user_id, str(user_id)),
+    )
+    blocking = [(r["id"], r["name"]) for r in await cur.fetchall()]
+    return {**counts, "other_active_admins": other_active_admins,
+            "approval_refs": approval_refs, "blocking_templates": blocking}
+
+
+def _delete_guard(row: dict, plan: dict) -> None:
+    """Worded refusals (item 6): evaluated on the LOCKED row inside the
+    delete transaction; dry-run only reports the same fields."""
+    if row["role"] == "admin" and plan["other_active_admins"] == 0:
+        if row["status"] == "active":
+            raise InvalidUserState(
+                "refusing to delete the last ACTIVE admin — promote another"
+                " account to admin first, then retry"
+            )
+        raise InvalidUserState(
+            f"refusing to delete {row['username']}: it is an admin ({row["status"]})"
+            " and NO active admin exists or would remain — promote or"
+            " reactivate a successor first, then retry"
+        )
+
+
+async def delete_user(conn, actor_id: int | None, user_id: int, *,
+                      dry_run: bool = False,
+                      force_detach: bool = False) -> dict:
+    """HARD-delete an account (owner tooling; manage_users `delete`).
+
+    Destruction model (P6c, corrected by the review round):
+    * meals, user_settings, personal_access_tokens, templates (and their own
+      template_items), refresh state and the onboarding profile vanish via
+      the schema's ON DELETE CASCADE (pinned by tests/test_manage_users.py);
+    * custom products have NO user FK (ownership lives in origin_data) and
+      are deleted EXPLICITLY — food_texts/markets/aliases cascade off foods,
+      and meal_items.food_id rides SET NULL, so LOGGED meals (any account's)
+      keep their frozen item snapshots while the diary of the DELETED account
+      itself goes with its meals;
+    * users.approved_by is NO ACTION: approvals are NULLed FIRST (the
+      approval TIMESTAMPS stay; the trail survives, minus who approved);
+    * template_items.food_id is NO ACTION: FOREIGN/global lines pointing at
+      the target's custom products are detected BEFORE the food delete and
+      refused with the blocking template ids — `force_detach` deletes just
+      those lines (counted into the audit detail) instead;
+    * admin_audit_log references are SET NULL: the trail survives, so the
+      audit detail carries the username and every count.
+
+    Race posture (item 13): the last-admin check and both FK scans run
+    INSIDE the delete transaction after a FOR UPDATE lock on the target row;
+    dry_run computes the same plan read-only (no lock, no writes, no audit).
+    """
+    row = await _require_user(conn, user_id)
+
+    if dry_run:
+        plan = await _delete_plan(conn, user_id)
+        return {"username": row["username"], "user_id": user_id,
+                "dry_run": True, **plan}
+
+    async with conn.transaction():
+        cur = await conn.execute(
+            "SELECT status, role, username FROM users WHERE id = %s FOR UPDATE",
+            (user_id,),
+        )
+        locked = await cur.fetchone()
+        if locked is None:
+            raise InvalidUserState(f"user {user_id} vanished (deleted concurrently)")
+        row = {**row, **locked}
+        plan = await _delete_plan(conn, user_id)
+        _delete_guard(row, plan)
+        if plan["blocking_templates"] and not force_detach:
+            listed = ", ".join(
+                f"#{tid} “{name}”" for tid, name in plan["blocking_templates"]
+            )
+            raise InvalidUserState(
+                f"refusing to delete: shared template lines still reference this"
+                f" account's custom products — {listed}. Remove those shared lines"
+                " first, or pass --force-detach to drop only the blocking"
+                " ingredient lines"
+            )
+
+        if plan["approval_refs"]:
+            await conn.execute(
+                "UPDATE users SET approved_by = NULL WHERE approved_by = %s",
+                (user_id,),
+            )
+        detached = 0
+        if plan["blocking_templates"]:
+            # exactly the FOREIGN/global lines the scan found (the target's
+            # own template lines die with the template cascade anyway — they
+            # must not inflate detached_lines)
+            cur = await conn.execute(
+                "DELETE FROM template_items ti USING templates t"
+                " WHERE t.id = ti.template_id"
+                "   AND t.owner_id IS DISTINCT FROM %s"
+                "   AND ti.food_id IN (SELECT id FROM foods"
+                "        WHERE source = 'custom'"
+                "          AND origin_data->>'created_by' = %s)",
+                (user_id, str(user_id)),
+            )
+            detached = cur.rowcount
+        await conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        await conn.execute(
+            "DELETE FROM foods WHERE source = 'custom'"
+            " AND origin_data->>'created_by' = %s",
+            (str(user_id),),
+        )
+        await record_audit(
+            conn, actor_id, "user.delete", None,
+            f"username={row['username']} meals={plan['meals']}"
+            f" templates={plan['templates']} tokens={plan['tokens']}"
+            f" custom_foods={plan['custom_foods']}"
+            f" approvals_cleared={plan['approval_refs']}"
+            f" detached_lines={detached}",
+        )
+    return {"username": row["username"], "user_id": user_id, "dry_run": False,
+            **plan, "detached_lines": detached}
 
 
 async def reset_password(conn, actor_id: int | None, user_id: int, password: str) -> dict:

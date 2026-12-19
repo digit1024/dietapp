@@ -1,7 +1,7 @@
 import re
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # db_schema is interpolated into DDL and into the libpq `options` string, so it
@@ -60,15 +60,18 @@ class Settings(BaseSettings):
 
     # Per-client-IP sliding window. The counters live in this process, which is
     # fine for the single-container deployment; see deps.py.
-    rate_limit_max: int = 300
-    rate_limit_window_seconds: int = 900
-    login_rate_limit_max: int = 10
+    # P6c: every rate ceiling carries ge=1 — a 0 budget would NOT "disable"
+    # the limiter, it would silently block EVERY request in that class, so an
+    # invalid value must fail startup instead (docs/STACK.md §5 limiter notes).
+    rate_limit_max: int = Field(default=300, ge=1)
+    rate_limit_window_seconds: int = Field(default=900, ge=1)
+    login_rate_limit_max: int = Field(default=10, ge=1)
 
     # FAILED-login budget per username over the same window, in addition to
     # the per-IP budget above: a targeted brute force against one account is
     # slowed even when the attacker rotates source IPs. Counts failures only;
     # a successful login clears the counter (see deps.LOGIN_FAIL_LIMITER).
-    login_fail_throttle_max: int = 10
+    login_fail_throttle_max: int = Field(default=10, ge=1)
 
     # Personal Access Tokens (B8a): revocable, never-expiring credentials for
     # external API clients. A user may hold at most this many ACTIVE (not
@@ -76,7 +79,7 @@ class Settings(BaseSettings):
     # the one-time mint response. Minting requires the current password and is
     # additionally throttled per user over rate_limit_window_seconds.
     pat_max_per_user: int = 20
-    pat_create_rate_max: int = 10
+    pat_create_rate_max: int = Field(default=10, ge=1)
     # last_used_at is updated at most this often per token. The update is a
     # single conditional UPDATE, so a burst of calls cannot hammer the row.
     pat_last_used_throttle_seconds: int = 300
@@ -135,15 +138,21 @@ class Settings(BaseSettings):
     # rate_limit_window_seconds. Scan misses are a legitimate high-frequency
     # signal (every unknown barcode logs one), so this is deliberately loose
     # — it exists to stop a scripted flood, not to throttle honest shopping.
-    scan_miss_rate_max: int = 30
+    scan_miss_rate_max: int = Field(default=30, ge=1)
 
     # P6a (custom foods): per-user budget of POST /foods over
     # RATE_LIMIT_WINDOW_SECONDS (write-amplifier guard, the scan-miss pattern)
     # and the instance default for the PER-USER custom-food quota — the quota
     # reuses the template mechanism (users.max_private_recipes override when
     # non-null, else this default; docs/STACK.md §4 Foods).
-    custom_food_rate_max: int = 20
+    custom_food_rate_max: int = Field(default=20, ge=1)
     max_custom_foods_default: int = 500
+    # P6c (F-1 hardening): per-user budget for template DEFINITION writes
+    # (POST/PUT /templates) over RATE_LIMIT_WINDOW_SECONDS — the adversarial
+    # probe's informational finding closed before it was needed. Logging a
+    # template to the diary (POST /templates/{id}/log) is a MEAL write and
+    # rides the meal-path budget, not this one.
+    template_write_rate_max: int = Field(default=30, ge=1)
 
     @field_validator("db_schema")
     @classmethod

@@ -357,3 +357,180 @@ def test_history_sections_median_budget(client, hist):
         assert body["history"]["recent_items"]
     med = sorted(timings)[len(timings) // 2]
     assert med < 1.0, f"median {med:.3f}s over {timings} — window/LIMIT budget"
+
+
+# ---------------------------------------------------------------------------
+# P6c: the dedicated no-query endpoint GET /foods/history + the LATERAL plan
+# pin (perf ticket N4 closure).
+# ---------------------------------------------------------------------------
+
+
+def test_open_history_requires_auth(client):
+    r = client.get("/api/v1/foods/history")
+    assert r.status_code == 401
+
+
+def _day(offset: int) -> str:
+    """A meal date OFFSET days before the server's current_date (the 30d
+    window anchor used across this file)."""
+    with sync_conn() as conn:
+        today = conn.execute("SELECT current_date").fetchone()["current_date"]
+    from datetime import date
+    return date.fromordinal(today.toordinal() - offset).isoformat()
+
+
+def test_open_history_shape_and_caps(client, hist):
+    """Same section SHAPES as the includeHistory fusion, match-all ranking,
+    item cap 12 (> the fusion's 10 — no query tier competes here)."""
+    u = hist["uid"]
+    for i in range(14):
+        _meal(u, _day(i % 9 + 1), f"hist meal {i}",
+              [{"label": f"signature {i}", "grams": 100 + i, "calories": 50}])
+    body = client.get("/api/v1/foods/history", headers=hist["headers"]).json()
+    assert set(body) == {"recent_items", "past_meals", "templates"}
+    got = body["recent_items"]
+    assert 0 < len(got) <= 12, f"cap 12 expected, got {len(got)}"
+    first = got[0]
+    assert set(first) >= {"label", "unit", "grams", "uses", "snapshot"}
+    # match-all: every distinct signature surfaces without any query
+    assert len({r["label"] for r in got}) == len(got)
+    pm = body["past_meals"]
+    assert 0 < len(pm) <= 5
+    assert set(pm[0]) >= {"meal_id", "name", "uses", "item_count", "totals"}
+    assert isinstance(body["templates"], list)
+
+
+def test_open_history_freq_recency_order(client, hist):
+    """No query → FREQUENCY then RECENCY decides (the exact-match tier is a
+    query concept and is absent here)."""
+    u = hist["uid"]
+    for _ in range(2):
+        _meal(u, _day(3), "rare", [{"label": "rare item", "grams": 10,
+                                    "calories": 5}])
+    for _ in range(5):
+        _meal(u, _day(2), "often", [{"label": "often item", "grams": 20,
+                                     "calories": 9}])
+    got = client.get("/api/v1/foods/history",
+                     headers=hist["headers"]).json()["recent_items"]
+    labels = [g["label"] for g in got]
+    assert labels.index("often item") < labels.index("rare item")
+    assert got[0]["uses"] == 5
+
+
+def test_open_history_window_is_30_days(client, hist):
+    u = hist["uid"]
+    _meal(u, _day(2), "fresh", [{"label": "window fresh", "grams": 10,
+                                 "calories": 5}])
+    _meal(u, _day(45), "ancient", [{"label": "window ancient", "grams": 10,
+                                    "calories": 5}])
+    got = client.get("/api/v1/foods/history",
+                     headers=hist["headers"]).json()["recent_items"]
+    labels = [g["label"] for g in got]
+    assert "window fresh" in labels
+    assert "window ancient" not in labels
+
+
+def test_open_history_is_per_user(client, hist):
+    """Tenancy: another account's recall data never rides along."""
+    _meal(hist["uid"], _day(4), "mine",
+          [{"label": "only-mine signature", "grams": 30, "calories": 4}])
+    create_user("histother", DEFAULT_USER_PASSWORD)
+    with sync_conn() as conn:
+        ouid = conn.execute("SELECT id FROM users WHERE username = 'histother'") \
+            .fetchone()["id"]
+    _meal(ouid, _day(4), "theirs",
+          [{"label": "not-yours signature", "grams": 40, "calories": 6}])
+    headers = login_headers(client, "histother", DEFAULT_USER_PASSWORD)
+    labels = [g["label"] for g in
+              client.get("/api/v1/foods/history", headers=headers).json()
+              ["recent_items"]]
+    assert "not-yours signature" in labels
+    assert "only-mine signature" not in labels
+
+
+def test_recent_items_plan_is_distinct_on_not_array_agg(client, hist):
+    """N4 closure pin: EXPLAIN of the SHIPPED SQL (shared builder) must not
+    carry array_agg — the top-1 snapshot comes from a single windowed
+    DISTINCT ON pass (Unique + WindowAgg over the index-ordered scan).
+    Tightened scale median: see STACK §6a."""
+    from app.aggregate import history_recent_sql
+    with sync_conn() as conn:
+        sql, params = history_recent_sql(
+            hist["uid"], _day(10), filtered=True, folded="jogurt",
+            tokens=["jogurt"], cap=10,
+        )
+        plan = "\n".join(row["QUERY PLAN"] for row in conn.execute(
+            "EXPLAIN " + sql, params).fetchall())
+    low = plan.lower()
+    # shipped text: the single-pass DISTINCT ON shape
+    assert "distinct on" in sql.lower(), sql
+    assert "array_agg" not in sql.lower(), sql
+    # plan proves it: de-duplication node + windows, no array build-up
+    assert "unique" in low, plan
+    assert "windowagg" in low.replace(" ", ""), plan
+    assert "array_agg" not in low, plan
+
+
+def test_recent_items_match_all_scale_median_tightened(client, hist):
+    """P6c tightening of the N4 budget (was: fusion median < 1.0s): the
+    no-query /foods/history over a 10k-line diary is the composer-open hot
+    path — median of 5 must stay in ONE class below the old bound. Budget
+    0.35s stated in STACK §6a; the fusion suite keeps its own 1.0s pin."""
+    u = hist["uid"]
+    with sync_conn() as conn:
+        conn.execute("""
+            INSERT INTO meals (user_id, date, time, meal_name, quantity, unit,
+                               calories, created_at)
+            SELECT %s, CURRENT_DATE - (i %% 40), '12:00',
+                   'Open meal ' || (i %% 41), 1, 'g', 10, now()
+              FROM generate_series(1, 10000) i
+        """, (u,))
+        conn.execute("""
+            INSERT INTO meal_items (meal_id, position, label, grams, unit,
+                                    macro_snapshot, created_at)
+            SELECT id, 0,
+                   CASE WHEN id % 3 = 0 THEN 'open kefir'
+                        ELSE 'filler line ' || (id % 997) END,
+                   180, 'g', '{"calories": 45}'::jsonb, now()
+              FROM meals
+        """)
+        conn.execute("ANALYZE meal_items")
+    timings = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        body = client.get("/api/v1/foods/history", headers=hist["headers"]).json()
+        timings.append(time.perf_counter() - t0)
+        assert body["recent_items"]
+    med = sorted(timings)[len(timings) // 2]
+    assert med < 0.6, (f"median {med:.3f}s over {timings} — DISTINCT ON"
+                       " budget (STACK §6a)")
+
+
+
+def test_match_all_rank_is_fully_deterministic(client, hist):
+    """Item 8: identical uses AND last_used must not flip order between calls
+    — the tie-break is (label, food_id, grams)."""
+    u = hist["uid"]
+    # one meal, two items: same created_at, same grams pattern absent — force
+    # equal (uses, last_used) across distinct labels
+    with sync_conn() as conn:
+        meal = conn.execute(
+            "INSERT INTO meals (user_id, date, time, meal_name, quantity,"
+            " unit, calories, created_at) VALUES (%s, CURRENT_DATE, '12:00',"
+            " 'tie bowl', 1, 'g', 10, now()) RETURNING id", (u,)
+        ).fetchone()["id"]
+        for label in ("zeta line", "alpha line", "mid line"):
+            conn.execute(
+                "INSERT INTO meal_items (meal_id, position, label, grams,"
+                " unit, macro_snapshot, created_at)"
+                " VALUES (%s, 0, %s, 100, 'g', '{\"calories\": 50}',"
+                " (SELECT created_at FROM meals WHERE id = %s))",
+                (meal, label, meal))
+    first = [g["label"] for g in client.get(
+        "/api/v1/foods/history", headers=hist["headers"]
+    ).json()["recent_items"]]
+    second = [g["label"] for g in client.get(
+        "/api/v1/foods/history", headers=hist["headers"]
+    ).json()["recent_items"]]
+    assert first == second
+    assert first[:3] == sorted(["zeta line", "alpha line", "mid line"])

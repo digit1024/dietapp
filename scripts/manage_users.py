@@ -23,6 +23,10 @@ Usage:
     python3 scripts/manage_users.py set-quota alice 25
     python3 scripts/manage_users.py set-quota alice --default   # instance default
     python3 scripts/manage_users.py reset-password alice
+    python3 scripts/manage_users.py delete ghost --dry-run
+    python3 scripts/manage_users.py delete ghost --yes
+      # hard delete; refuses the last active admin and foreign shared-template
+      # lines unless --force-detach (audit trail survives)
 
 Options:
     --database-url DSN   override DATABASE_URL for this invocation
@@ -152,6 +156,55 @@ async def cmd_set_quota(conn, username: str, value: int | None) -> str:
     return f"{username} max_private_recipes is now {shown}"
 
 
+async def cmd_delete(conn, username: str, *, confirmed: bool, dry_run: bool,
+                     force_detach: bool) -> str:
+    row = await _resolve(conn, username)
+    preview = dry_run or not confirmed
+    try:
+        summary = await users.delete_user(
+            conn, None, row["id"], dry_run=preview,
+            force_detach=force_detach,
+        )
+    except users.UserError as exc:
+        raise CliError(str(exc)) from exc
+    lines = [
+        f"{'would delete' if preview else 'deleted'} account"
+        f" {username} (id={summary['user_id']})",
+        f"  cascades: meals={summary['meals']} templates={summary['templates']}"
+        f" tokens={summary['tokens']} custom_foods={summary['custom_foods']}",
+        # BL-1 surface: approvals NULL the delete clears (timestamps stay)
+        f"  approval refs cleared: {summary['approval_refs']}",
+    ]
+    blocking = summary["blocking_templates"]
+    if blocking:
+        listed = ", ".join(f"#{t} “{n}”" for t, n in blocking)
+        if preview:
+            lines.append(
+                f"  NOTE: foreign shared-template lines reference this"
+                f" account's custom products — {listed}; a real delete needs"
+                " --force-detach (or removing those lines first)"
+            )
+        else:
+            lines.append(
+                f"  detached {summary['detached_lines']} foreign shared-template"
+                f" line(s) from: {listed}"
+            )
+    if preview:
+        lines.append(
+            "  NO CHANGES MADE — re-run with --yes to destroy this account"
+            " (irreversible: the account's diary, settings, tokens, templates"
+            " and custom products go; admin audit history and OTHER users'"
+            " logged snapshots survive)"
+        )
+    else:
+        lines.append(
+            "  audit row written (user.delete); the target's meals were"
+            " deleted with the account, while any other user's logged lines"
+            " keep their frozen item snapshots (meal_items.food_id SET NULL)"
+        )
+    return "\n".join(lines)
+
+
 async def cmd_reset_password(conn, username: str) -> str:
     row = await _resolve(conn, username)
     password = _prompt_password()
@@ -199,6 +252,24 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("value", nargs="?", type=int, help="non-negative integer")
     group.add_argument(
         "--default", action="store_true", help="clear the override (NULL)"
+    )
+
+    p = sub.add_parser(
+        "delete",
+        help="HARD-delete an account (FK cascades; refuses the last admin)",
+    )
+    p.add_argument("username")
+    p.add_argument(
+        "--yes", action="store_true", help="confirm the destruction"
+    )
+    p.add_argument(
+        "--dry-run", action="store_true",
+        help="show the cascade counts, change nothing",
+    )
+    p.add_argument(
+        "--force-detach", action="store_true",
+        help="also drop FOREIGN/global template lines that reference this"
+             " account's custom products (without it such a delete refuses)",
     )
 
     p = sub.add_parser("reset-password", help="set a new password (prompted)")
@@ -266,6 +337,12 @@ async def run_async(args) -> str:
                 return await cmd_set_quota(conn, args.username, value)
             case "reset-password":
                 return await cmd_reset_password(conn, args.username)
+            case "delete":
+                return await cmd_delete(
+                    conn, args.username,
+                    confirmed=args.yes, dry_run=args.dry_run,
+                    force_detach=args.force_detach,
+                )
         raise CliError(f"unknown command {args.command!r}")  # pragma: no cover
     finally:
         await conn.close()
@@ -282,6 +359,14 @@ def main(argv: list[str] | None = None) -> int:
         # Connection failures: report the class of problem, not credentials
         # that may be embedded in a DSN.
         print(f"error: cannot reach the database ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    except psycopg.Error as exc:
+        # BL-3: any OTHER database failure (FK NO ACTION surfacing, lock,
+        # syntax) must also be a worded one-liner — never a traceback, never
+        # the DSN. The sqlstate keeps it diagnosable without the query text.
+        state = getattr(exc, "sqlstate", None)
+        detail = f" ({type(exc).__name__}: {state})" if state else f" ({type(exc).__name__})"
+        print(f"error: database failure{detail}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:  # pragma: no cover
         return 130

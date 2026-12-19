@@ -602,3 +602,72 @@ def test_merge_flag_on_empty_target_is_the_plain_swap(scratch_db, tmp_path):
         assert notes["merge"]["preserved_custom"] == 0
         assert notes["merge"]["carried_products"] == 0
         assert notes["checks_ok"] is True
+
+
+# ---------------------------------------------------------------- head gate --
+
+
+def test_head_gate_refuses_pre_composite_revisions(scratch_db, tmp_path, capsys):
+    """P6c N3: 05_load accepts ONLY 0012+; a pre-composite head refuses with
+    words, before any CSV work happens."""
+    _write_batch(tmp_path, "off-gateA-20261219", [("4000000000017", "Gate")])
+    with psycopg.connect(SCRATCH_URL, autocommit=True) as c:
+        c.execute("UPDATE alembic_version SET version_num = '0011'"
+                  " WHERE version_num = '0012'")
+    with pytest.raises(SystemExit) as exc:
+        _load(tmp_path)
+    assert exc.value.code != 0
+    err = capsys.readouterr().err
+    assert "accepts ONLY" in err and "0012+" in err, err
+    with psycopg.connect(SCRATCH_URL, autocommit=True) as c:
+        c.execute("UPDATE alembic_version SET version_num = '0012'"
+                  " WHERE version_num = '0011'")
+    # the SAME command with the accepted head sails past the gate — the next
+    # failure (verify-only stops before any write) proves the gate spoke only
+    # for 0011
+    try:
+        offload.main(["--dsn", SCRATCH_URL, "--schema", SCRATCH_SCHEMA,
+                      "--work-dir", str(tmp_path), "--verify-only"])
+    except SystemExit as e2:
+        assert e2.code in (0, None), e2
+    assert "accepts ONLY" not in capsys.readouterr().err
+
+
+def test_identifier_preflight_catches_a_stamped_head(scratch_db, tmp_path,
+                                                     capsys):
+    """P6c N3: alembic_version alone is not trusted — the identifiers the
+    swap names directly (meal_items, templates pair) must EXIST; a manually
+    stamped DB refuses with the named missing set."""
+    _write_batch(tmp_path, "off-gateB-20261219", [("4000000000017", "Gate")])
+    with psycopg.connect(SCRATCH_URL, autocommit=True) as c:
+        c.execute(f'DROP TABLE "{SCRATCH_SCHEMA}".meal_items CASCADE')
+    with pytest.raises(SystemExit) as exc:
+        _load(tmp_path)
+    assert exc.value.code != 0
+    err = capsys.readouterr().err
+    assert "required identifiers are absent" in err, err
+    assert "meal_items" in err, err
+
+
+
+def test_head_check_refuses_missing_or_empty_revision_wordedly(
+        scratch_db, tmp_path, capsys):
+    """P6c item 9: no alembic_version ROW/table must be a worded refusal —
+    never an IndexError or a traceback."""
+    _write_batch(tmp_path, "off-gateC-20261219", [("4000000000017", "Gate")])
+    with psycopg.connect(SCRATCH_URL, autocommit=True) as c:
+        c.execute(f'DELETE FROM "{SCRATCH_SCHEMA}".alembic_version')
+    with pytest.raises(SystemExit) as exc:
+        _load(tmp_path)
+    assert exc.value.code != 0
+    err = capsys.readouterr().err
+    assert "carries no revision" in err
+    assert "Traceback" not in err
+    with psycopg.connect(SCRATCH_URL, autocommit=True) as c:
+        c.execute(f'DROP TABLE "{SCRATCH_SCHEMA}".alembic_version')
+    with pytest.raises(SystemExit) as exc:
+        _load(tmp_path)
+    assert exc.value.code != 0
+    err = capsys.readouterr().err
+    assert "no alembic_version table" in err
+    assert "Traceback" not in err

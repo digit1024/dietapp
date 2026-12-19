@@ -805,27 +805,48 @@ def main(argv=None):
     conn.execute("SET client_min_messages = WARNING")
     load = Load(conn, args.schema, work)
 
-    head = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-    if head not in ("0009", "0010", "0011", "0012"):
-        # 05_load.sh already migrates a fresh DB to head, so a mismatch here
-        # means the pins below may describe a different object set — refuse.
-        # 0008 (P3b) retired foods_legacy + its FDC-only indexes; 0009 (P4a)
-        # adds search_aliases. CANONICAL matches the 0009 head shape. 0010
-        # (legacy-Sample re-tag) is DATA-ONLY — no index/constraint/view
-        # changes — so the same CANONICAL pins stay exact at 0010.
-        # P6a review (0011/0012 accepted here deliberately): 0011 adds the
-        # meal_items objects (diary-side; the four SWAPPED tables keep their
-        # exact index/constraint sets) and 0012 is a pure RENAME of the
-        # recipes pair outside TABLES — every object listed in CANONICAL /
-        # EXPECTED_CHECKS is unchanged through 0012 (tests/test_off_merge.py
-        # walks the swap on a head-migrated scratch). The script's OWN
-        # template_items references (swap FK detach/re-anchor, remap, LOCK)
-        # were renamed with 0012's constraint names in lockstep. A future
-        # shape-changing head still lands in the refusal below.
-        oc.die(f"target DB is at revision {head}, expected migration head "
-               "0009..0012 "
-               "(canonical object shape); the CANONICAL/pin constants in this "
-               "script must be re-derived when a later migration changes them")
+    try:
+        head_row = conn.execute(
+            "SELECT version_num FROM alembic_version").fetchone()
+    except psycopg.errors.UndefinedTable:
+        oc.die("target DB has no alembic_version table — it was never "
+               "migrated by the server; 05_load requires migration head 0012+ "
+               "(run 05_load.sh or start the server once to migrate)")
+    if head_row is None or not str(head_row[0]).strip():
+        oc.die("alembic_version carries no revision — the DB was stamped or "
+               "reset without migrating; 05_load requires head 0012+ "
+               "(run 05_load.sh or start the server once)")
+    head = head_row[0]
+    if head not in ("0012",):
+        # P6c head gate (N3): the loader accepts ONLY the composite-meal
+        # schema (0011) + the templates rename (0012) — i.e. head >= 0012.
+        # The pre-0012 heads are retired deliberately: their object sets
+        # (recipes pair, no meal_items) no longer match this script's
+        # template_items/meal identifiers, and a DB still on 0009..0011
+        # means 05_load.sh did NOT migrate — loading onto it would swap
+        # under a schema the app has since renamed. A NEW migration after
+        # 0012 (0013+) must be re-validated and LISTED here (the pins below
+        # describe the object set; range-acceptance would hide drift).
+        oc.die(f"target DB is at revision {head}, but 05_load accepts ONLY "
+               "migration head 0012+ (composite meals + templates rename; "
+               "currently exactly: 0012). Run 05_load.sh (it migrates a fresh "
+               "DB to head); a later head must be re-derived against this "
+               "script's CANONICAL/pin constants before it is accepted")
+    # Identifier preflight (N3): the head row alone can lie (a manually
+    # stamped alembic_version). Every object this script names DIRECTLY for
+    # the diary/template side must exist before anything is swapped.
+    missing = [
+        t for t in ("meal_items", "templates", "template_items", "foods",
+                    "food_texts", "product_markets", "search_aliases",
+                    "import_runs")
+        if not load.scalar("SELECT to_regclass(%s) IS NOT NULL",
+                           (f'"{args.schema}"."{t}"',))
+    ]
+    if missing:
+        oc.die(f"revision {head} claims the composite-meal schema, but these "
+               f"required identifiers are absent in schema {args.schema!r}: "
+               f"{', '.join(missing)} — the DB was stamped without migrating "
+               "(or is on another schema); refusing to load")
 
     try:
         if args.verify_only:

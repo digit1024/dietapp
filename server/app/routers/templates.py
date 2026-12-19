@@ -29,7 +29,7 @@ from .. import aggregate as agg
 from .. import foods as foods_domain
 from .. import templates
 from ..config import get_settings
-from ..deps import current_user, db_conn
+from ..deps import TEMPLATE_WRITE_LIMITER, current_user, db_conn
 from ..models import (
     NulFreeText,
     TemplateCreate,
@@ -39,7 +39,7 @@ from ..models import (
     TemplateUpdate,
 )
 from ..users import User
-from .errors import translate_template_error
+from .errors import error_envelope, translate_template_error
 
 router = APIRouter()
 
@@ -102,6 +102,30 @@ async def list_templates(
     )
 
 
+def _throttle_template_write(user: User) -> None:
+    """P6c (F-1 closure): per-user budget for template DEFINITION writes
+    (create/update), the scan-miss/custom-food pattern — derived
+    Retry-After, standard `rate_limited` envelope."""
+    settings = get_settings()
+    key = f"template-write:{user.id}"
+    if not TEMPLATE_WRITE_LIMITER.allow(
+        key, settings.template_write_rate_max,
+        settings.rate_limit_window_seconds,
+    ):
+        raise HTTPException(
+            status_code=429,
+            detail=error_envelope("rate_limited", "Too many requests"),
+            headers={
+                "Cache-Control": "no-store",
+                "Retry-After": str(
+                    TEMPLATE_WRITE_LIMITER.retry_after(
+                        key, settings.rate_limit_window_seconds
+                    )
+                ),
+            },
+        )
+
+
 @router.post("/templates", status_code=201, response_model=TemplateOut)
 async def create_template(
     body: TemplateCreate, user: User = Depends(current_user), conn=Depends(db_conn)
@@ -110,6 +134,7 @@ async def create_template(
     private-template quota (per-user override, else
     MAX_PRIVATE_RECIPES_DEFAULT — the column name predates the rename) → 409
     `quota_exceeded` when full."""
+    _throttle_template_write(user)
     try:
         return await templates.create_template(
             conn,
@@ -167,6 +192,7 @@ async def update_template(
 ):
     """Update the caller's OWN private template (a global template is
     admin-only)."""
+    _throttle_template_write(user)
     try:
         template = await templates.update_template(
             conn, user.id, template_id, body.model_dump(exclude_unset=True)

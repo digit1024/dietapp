@@ -1009,6 +1009,10 @@ async def get_weekly_summary(conn, user_id: int, end_date: str, days: int = 7) -
 
 HISTORY_WINDOW_DAYS = 30
 HISTORY_ITEMS_CAP = 10
+# P6c: the dedicated no-query GET /foods/history surfaces a WIDER quick-add
+# strip than the query-fused includeHistory (no exact-match tier competes for
+# the slots). Shapes stay identical; only the cap differs.
+HISTORY_OPEN_ITEMS_CAP = 12
 HISTORY_MEALS_CAP = 5
 HISTORY_TEMPLATES_CAP = 5
 
@@ -1025,31 +1029,81 @@ def _and_like(fragment: str, tokens) -> tuple[str, list]:
     return sql, pats
 
 
-async def history_recent_items(conn, user_id: int, folded: str, tokens: list[str],
+def history_recent_sql(user_id: int, window_start, *, filtered: bool,
+                       folded: str | None, tokens: list[str] | None,
+                       cap: int) -> tuple[str, list]:
+    """The signature query as DATA (P6c): history_recent_items executes
+    exactly this text and the test EXPLAINs it — the plan pin cannot drift
+    from the shipped query.
+
+    P6c perf (N4): ONE windowed pass replaces both former shapes —
+    `array_agg(... ORDER BY ...)[1]` (materialized every group's full
+    snapshot array) and the per-signature LIMIT-1 LATERAL probe (no usable
+    index on the signature columns; it degraded on the accumulated mid-suite
+    data). DISTINCT ON keeps the freshest row's snapshot per
+    (label, unit, food_id, grams); the OVER() windows compute uses +
+    last_used in the SAME pass. `tokens=None` (filtered=False) is the
+    match-all shape of GET /foods/history; a non-empty list layers the
+    trigram AND-filter and the exact-match rank tier (fusion contract).
+    """
+    where = ["m.user_id = %s", "m.date >= %s"]
+    params: list = [user_id, window_start]
+    if filtered:
+        like, pats = _and_like("i.label", tokens or [])
+        where.append(like)
+        params.extend(pats)
+    # Frequency FIRST, then recency, then a fully deterministic identity
+    # tie-break (item 8: equal counts AND equal last_used must never flip
+    # order between calls).
+    rank = ["d.uses DESC", "d.last_used DESC",
+            "d.label", "d.food_id", "d.grams"]
+    if folded is not None:
+        rank = ["(fold(d.label) = %s) DESC", *rank]
+        params.append(folded)
+    sql = (
+        "SELECT * FROM ("
+        "  SELECT DISTINCT ON (i.label, i.unit, i.food_id, i.grams)"
+        "         i.label, i.unit, i.food_id, i.grams,"
+        "         i.macro_snapshot AS snapshot,"
+        "         count(*) OVER (PARTITION BY i.label, i.unit,"
+        "                                    i.food_id, i.grams) AS uses,"
+        "         max(i.created_at) OVER (PARTITION BY i.label, i.unit,"
+        "                                          i.food_id, i.grams)"
+        "             AS last_used"
+        "    FROM meals m JOIN meal_items i ON i.meal_id = m.id"
+        f"   WHERE {' AND '.join(where)}"
+        "   ORDER BY i.label, i.unit, i.food_id, i.grams,"
+        "            i.created_at DESC, i.id DESC"
+        ") d"
+        f" ORDER BY {', '.join(rank)}"
+        " LIMIT %s"
+    )
+    return sql, [*params, cap]
+
+
+async def history_recent_items(conn, user_id: int, folded: str | None = None,
+                               tokens: list[str] | None = None,
                                *, days: int = HISTORY_WINDOW_DAYS,
                                cap: int = HISTORY_ITEMS_CAP,
                                today_iso: str | None = None):
     """Quick-add pool: distinct (label, unit, grams, food_id) item signatures
-    logged in the window whose label token-AND matches q."""
-    if not tokens:
+    logged in the window, each with the FRESHEST row's frozen snapshot.
+
+    Query semantics (P6c): `tokens=None` = MATCH-ALL (the no-query
+    GET /foods/history) — pure frequency x recency. A LIST is the fusion
+    contract: empty means the impossible query ('---') and answers [] —
+    pinned by tests/test_history_fusion.py. Non-empty ranks
+    exact-label-first as frozen in P6a. The SQL itself lives in
+    history_recent_sql (SHARED with the EXPLAIN plan pin, N4 closure).
+    """
+    if tokens is not None and not tokens:
         return []
     window_start = parse_date(today_iso or today()) - timedelta(days=days - 1)
-    like, pats = _and_like("i.label", tokens)
-    cur = await conn.execute(
-        "SELECT i.label, i.unit, i.food_id, i.grams,"
-        "       count(*) AS uses,"
-        "       max(i.created_at) AS last_used,"
-        "       (array_agg(i.macro_snapshot ORDER BY i.created_at DESC, i.id DESC))"
-        "           [1] AS snapshot"
-        "  FROM meals m JOIN meal_items i ON i.meal_id = m.id"
-        " WHERE m.user_id = %s AND m.date >= %s"
-        f"   AND {like}"
-        " GROUP BY i.label, i.unit, i.food_id, i.grams"
-        " ORDER BY (fold(i.label) = %s) DESC, count(*) DESC,"
-        "          max(i.created_at) DESC, i.label"
-        " LIMIT %s",
-        [user_id, window_start, *pats, folded, cap],
+    sql, sql_params = history_recent_sql(
+        user_id, window_start, filtered=tokens is not None, folded=folded,
+        tokens=tokens, cap=cap,
     )
+    cur = await conn.execute(sql, sql_params)
     rows = []
     for r in await cur.fetchall():
         last_used = r["last_used"]
@@ -1066,17 +1120,35 @@ async def history_recent_items(conn, user_id: int, folded: str, tokens: list[str
     return rows
 
 
-async def history_past_meals(conn, user_id: int, folded: str, tokens: list[str],
+async def history_past_meals(conn, user_id: int, folded: str | None = None,
+                             tokens: list[str] | None = None,
                              *, days: int = HISTORY_WINDOW_DAYS,
                              cap: int = HISTORY_MEALS_CAP,
                              today_iso: str | None = None):
-    """Past MEALS containing q — re-log targets, newest instance per header
-    name, with the stored snapshots' totals (frozen history, not re-read)."""
-    if not tokens:
+    """Past MEALS — re-log targets, newest instance per header name, with the
+    stored snapshots' totals (frozen history, not re-read).
+
+    `tokens` semantics mirror history_recent_items: None = match-all (the
+    /foods/history endpoint), [] = impossible query (fusion contract, stays []).
+    """
+    if tokens is not None and not tokens:
         return []
     window_start = parse_date(today_iso or today()) - timedelta(days=days - 1)
-    like_name, pats_name = _and_like("m.meal_name", tokens)
-    like_label, pats_label = _and_like("i.label", tokens)
+    where = ["m.user_id = %s", "m.date >= %s"]
+    params: list = [user_id, window_start]
+    if tokens is not None:
+        like_name, pats_name = _and_like("m.meal_name", tokens)
+        like_label, pats_label = _and_like("i.label", tokens)
+        where.append(
+            f"({like_name} OR EXISTS (SELECT 1 FROM meal_items i"
+            f"                              WHERE i.meal_id = m.id AND {like_label}))"
+        )
+        params.extend([*pats_name, *pats_label])
+    rank = ["count(DISTINCT m.id) DESC", "max(m.date) DESC", "m.meal_name"]
+    rank_params: list = []
+    if tokens is not None:
+        rank = ["(fold(min(m.meal_name)) = %s) DESC", *rank]
+        rank_params.append(folded)
     cur = await conn.execute(
         "SELECT m.meal_name AS name,"
         "       count(DISTINCT m.id) AS uses,"
@@ -1084,14 +1156,11 @@ async def history_past_meals(conn, user_id: int, folded: str, tokens: list[str],
         "       (array_agg(m.id ORDER BY m.date DESC, m.time DESC, m.id DESC))[1]"
         "           AS meal_id"
         "  FROM meals m"
-        " WHERE m.user_id = %s AND m.date >= %s"
-        f"   AND ({like_name} OR EXISTS (SELECT 1 FROM meal_items i"
-        f"                              WHERE i.meal_id = m.id AND {like_label}))"
+        f" WHERE {' AND '.join(where)}"
         " GROUP BY m.meal_name"
-        " ORDER BY (fold(min(m.meal_name)) = %s) DESC, count(DISTINCT m.id) DESC,"
-        "          max(m.date) DESC, m.meal_name"
+        f" ORDER BY {', '.join(rank)}"
         " LIMIT %s",
-        [user_id, window_start, *pats_name, *pats_label, folded, cap],
+        [*params, *rank_params, cap],
     )
     found = await cur.fetchall()
     if not found:

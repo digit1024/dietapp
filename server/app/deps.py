@@ -244,6 +244,12 @@ SCAN_MISS_LIMITER = SlidingWindowLimiter()
 # scan-miss pattern, the setting is CUSTOM_FOOD_RATE_MAX. In-process like the
 # rest.
 CUSTOM_FOOD_LIMITER = SlidingWindowLimiter()
+# Per-USER template-definition write budget (P6c, closing the adversarial
+# probe's informational F-1): POST/PUT /templates recompute totals and can
+# churn quota rows; an authenticated loop must not hammer it. Keyed by user
+# id like the others; /log is deliberately NOT on this key (diary writes
+# ride their own path and legit logging is frequent).
+TEMPLATE_WRITE_LIMITER = SlidingWindowLimiter()
 
 
 def reset_rate_limits() -> None:
@@ -254,6 +260,7 @@ def reset_rate_limits() -> None:
     PAT_CREATE_LIMITER.reset()
     SCAN_MISS_LIMITER.reset()
     CUSTOM_FOOD_LIMITER.reset()
+    TEMPLATE_WRITE_LIMITER.reset()
 
 
 def _login_fail_key(username: str) -> str:

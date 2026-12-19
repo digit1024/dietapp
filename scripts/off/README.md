@@ -348,6 +348,16 @@ After ANY rollback: `05_load.py --verify-only` against the DB (its head check
 names the expected revision — re-derive `CANONICAL` if a future migration
 changes the shape; the loader refuses to guess).
 
+**P6c (N3) head gate:** since the composite-meal work the loader accepts ONLY
+migration head **0012+** (currently exactly 0012: 0011 meal_items + 0012 the
+templates rename). Pre-0012 targets REFUSE with wording (the script names
+`template_items`/`meal_items` identifiers that do not exist there), and an
+explicit identifier preflight (`to_regclass` over meal_items, templates,
+template_items + the swapped four + import_runs) catches a manually-stamped
+`alembic_version` before anything is swapped. A migration **0013+** is NOT
+auto-accepted: re-validate `CANONICAL`/`EXPECTED_CHECKS` against the new
+shape, then add the revision to the accepted set.
+
 Bookkeeping wording (tester): the `import_runs` column is **`batch`** (not
 `batch_id`; `batch_id` is only the manifest.json key). `import_runs.notes`
 holds only the LAST run of the batch — an `both` pass overwrites it with the

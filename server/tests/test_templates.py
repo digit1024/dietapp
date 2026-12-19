@@ -655,7 +655,13 @@ def test_quota_enforced_and_raised_lowered_by_override(client, people, food_ids)
 
 def test_default_quota_applies_without_an_override(client, people, food_ids, monkeypatch):
     monkeypatch.setattr(
-        templates_router, "get_settings", lambda: type("S", (), {"max_private_recipes_default": 1})()
+        templates_router, "get_settings",
+        lambda: type(
+            "S", (),
+            {"max_private_recipes_default": 1,
+             "template_write_rate_max": 30,
+             "rate_limit_window_seconds": 900},
+        )(),
     )
     _create(client, people["alice"], _template(food_ids, name="only"))
     r = client.post(API, headers=people["alice"], json=_template(food_ids, name="extra"))
@@ -1470,3 +1476,111 @@ def test_global_library_list_masks_too(client, people, food_ids):
     aitem = next(t for t in admin_list["items"] if t["id"] == tpl["id"])
     assert [i for i in aitem["ingredients"] if i["position"] == 7][0][
         "food_description"] == "(removed food)"
+
+
+# ---------------------------------------------------------------------------
+# P6c F-1 closure: per-user template-definition write budget
+# ---------------------------------------------------------------------------
+
+
+def test_template_create_rate_limited_per_user(client, people, food_ids,
+                                               monkeypatch):
+    """30 creates then 429 with the standard envelope + derived Retry-After;
+    the budget is PER USER (a second account is untouched)."""
+    monkeypatch.setattr(
+        templates_router, "get_settings",
+        lambda: type(
+            "S", (),
+            {"max_private_recipes_default": 999,
+             "template_write_rate_max": 5,
+             "rate_limit_window_seconds": 900},
+        )(),
+    )
+    body = {"name": "Rate bowl", "servings": 1,
+            "ingredients": [{"food_id": food_ids[0], "grams": 100}]}
+    for i in range(5):
+        r = client.post("/api/v1/templates", json={**body, "name": f"b{i}"},
+                        headers=people["alice"])
+        assert r.status_code == 201, r.text
+    r = client.post("/api/v1/templates", json={**body, "name": "overflow"},
+                    headers=people["alice"])
+    assert r.status_code == 429
+    assert r.json()["error"]["code"] == "rate_limited"
+    assert int(r.headers["Retry-After"]) >= 1
+    # another user keeps their own budget
+    r2 = client.post("/api/v1/templates", json=body, headers=people["bob"])
+    assert r2.status_code == 201, r2.text
+
+
+def test_template_update_shares_the_write_budget(client, people, food_ids,
+                                                 monkeypatch):
+    """PUT counts against the SAME key as POST — swapping verbs must not
+    refresh the budget; /log does NOT consume it (diary path)."""
+    monkeypatch.setattr(
+        templates_router, "get_settings",
+        lambda: type(
+            "S", (),
+            {"max_private_recipes_default": 999,
+             "template_write_rate_max": 3,
+             "rate_limit_window_seconds": 900},
+        )(),
+    )
+    body = {"name": "Mix bowl", "servings": 1,
+            "ingredients": [{"food_id": food_ids[0], "grams": 100}]}
+    created = client.post("/api/v1/templates", json=body,
+                          headers=people["alice"]).json()
+    assert client.put(f"/api/v1/templates/{created['id']}",
+                      json={"servings": 2},
+                      headers=people["alice"]).status_code == 200
+    assert client.post("/api/v1/templates", json=body,
+                       headers=people["alice"]).status_code == 201  # 3rd hit
+    # budget spent (create + update + create): next WRITE 429s...
+    r = client.put(f"/api/v1/templates/{created['id']}", json={"servings": 3},
+                   headers=people["alice"])
+    assert r.status_code == 429
+    # ...but LOG (a meal write, different budget) still succeeds
+    assert client.post(
+        f"/api/v1/templates/{created['id']}/log",
+        json={"date": "2024-01-20", "time": "12:00", "servings": 1},
+        headers=people["alice"],
+    ).status_code == 201
+
+
+
+def test_template_rate_floor_is_validated_and_binds_at_one():
+    """Item 7: a 0 rate budget would silently block EVERYTHING — invalid at
+    startup; the edge value 1 allows exactly one write per window."""
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    knobs = ("rate_limit_max", "rate_limit_window_seconds",
+             "login_rate_limit_max", "login_fail_throttle_max",
+             "pat_create_rate_max", "scan_miss_rate_max",
+             "custom_food_rate_max", "template_write_rate_max")
+    defaults = Settings()
+    for knob in knobs:
+        assert getattr(defaults, knob) >= 1
+        with pytest.raises(ValidationError):
+            Settings(**{knob: 0})
+        with pytest.raises(ValidationError):
+            Settings(**{knob: -5})
+
+
+def test_template_rate_one_allows_exactly_one_write(client, people, food_ids,
+                                                     monkeypatch):
+    monkeypatch.setattr(
+        templates_router, "get_settings",
+        lambda: type(
+            "S", (),
+            {"max_private_recipes_default": 999,
+             "template_write_rate_max": 1,
+             "rate_limit_window_seconds": 900},
+        )(),
+    )
+    body = {"name": "Floor bowl", "servings": 1,
+            "ingredients": [{"food_id": food_ids[0], "grams": 100}]}
+    assert client.post("/api/v1/templates", json=body,
+                       headers=people["alice"]).status_code == 201
+    assert client.post("/api/v1/templates", json=body,
+                       headers=people["alice"]).status_code == 429

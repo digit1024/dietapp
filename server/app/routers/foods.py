@@ -101,34 +101,32 @@ async def search(
         "pagination": agg.offset_pagination_meta(page, limit, total),
     }
     if include_history:
-        # Sections, per the frozen contract: recent ITEM signatures + past
-        # MEALS (re-log targets) + matching TEMPLATES. All three are the
-        # CALLER's own data (templates ride the shared-visibility read); every
-        # ranking rule lives in the domain (aggregate.history_* /
-        # templates.list_templates), the router only composes sections.
+        # Sections, per the frozen contract — P6c factored the composition
+        # into ONE shared builder (templates.build_history_sections) so the
+        # dedicated GET /foods/history can never drift shape from the fusion.
         _lang, folded, tokens = await foods.query_context(conn, user.id, q)
-        recent = await agg.history_recent_items(conn, user.id, folded, tokens)
-        meals = await agg.history_past_meals(conn, user.id, folded, tokens)
-        page_data = await templates.list_templates(
-            conn, user.id, page=1, limit=agg.HISTORY_TEMPLATES_CAP, q=q
+        out["history"] = await templates.build_history_sections(
+            conn, user.id, folded=folded, tokens=tokens, name_query=q
         )
-        out["history"] = {
-            "recent_items": recent,
-            "past_meals": meals,
-            "templates": [
-                {
-                    "id": t["id"],
-                    "name": t["name"],
-                    "servings": t["servings"],
-                    "is_global": t["is_global"],
-                    "totals": t["totals"],
-                    "item_count": len(t["ingredients"]),
-                    "updated_at": t["updated_at"],
-                }
-                for t in page_data["items"]
-            ],
-        }
     return out
+
+
+@router.get("/foods/history")
+async def history(
+    user: User = Depends(current_user),
+    conn=Depends(db_conn),
+):
+    """P6c: the composer's recall sections WITHOUT a query.
+
+    The includeHistory fusion only answers together with a `q`; the empty
+    composer state (recent chips visible before the first keystroke) needed
+    either a client cache or this endpoint. Same section shapes and ranking
+    rules as the fusion minus the query tier (exact-match first), wider item
+    cap (12). Pure recall of the CALLER's own 30-day data; nothing global.
+    """
+    return await templates.build_history_sections(
+        conn, user.id, items_cap=agg.HISTORY_OPEN_ITEMS_CAP
+    )
 
 
 @router.get("/foods/barcode/{code}")

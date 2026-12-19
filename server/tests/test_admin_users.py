@@ -434,6 +434,8 @@ def test_audit_vocabulary_is_pinned():
         "user.set_role",
         "user.set_quota",
         "user.reset_password",
+        "user.delete",  # P6c manage_users delete CLI (also pinned complete
+                        # by tests/test_manage_users.py)
         "registration.enable",
         "registration.disable",
     )
