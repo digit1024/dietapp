@@ -8,6 +8,7 @@ import '../../theme.dart';
 import 'widgets/admin_audit_tab.dart';
 import 'widgets/admin_error_view.dart';
 import 'widgets/admin_recipes_tab.dart';
+import 'widgets/admin_registration_card.dart';
 import 'widgets/admin_users_tab.dart';
 
 /// The administration panel, reachable only from Settings for an admin.
@@ -105,8 +106,20 @@ class AdminScreen extends ConsumerWidget {
             ],
           ),
         ),
-        body: const TabBarView(
-          children: [AdminUsersTab(), AdminRecipesTab(), AdminAuditTab()],
+        body: const Column(
+          children: [
+            // The registration flag is instance-wide, not a list, so it sits
+            // above the tabs instead of becoming a fourth one.
+            Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: AdminRegistrationCard(),
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [AdminUsersTab(), AdminRecipesTab(), AdminAuditTab()],
+              ),
+            ),
+          ],
         ),
       ),
     );

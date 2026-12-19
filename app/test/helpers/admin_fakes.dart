@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dietapp/data/repositories/admin_repository.dart';
 import 'package:dietapp/domain/models/admin_user.dart';
 import 'package:dietapp/domain/models/audit_entry.dart';
@@ -53,6 +55,7 @@ class FakeAdminRepository implements AdminRepository {
     List<AdminUser>? users,
     List<AuditEntry>? audit,
     List<Recipe>? recipes,
+    this.registrationEnabled = false,
   }) : users = users ?? [],
        audit = audit ?? [],
        recipes = recipes ?? [];
@@ -92,6 +95,33 @@ class FakeAdminRepository implements AdminRepository {
   int? updatedRecipeId;
   Recipe? updatedRecipe;
   int? deletedRecipeId;
+
+  // --- Self-registration flag ------------------------------------------------
+
+  /// The state the fake server currently holds. A successful POST adopts the
+  /// requested value unless [registrationFlagConfirmsTo] overrides it (the
+  /// "server-confirmed value wins" case).
+  bool registrationEnabled;
+
+  /// When set, a successful POST resolves to THIS value instead of the
+  /// requested one, mirroring a server that resolves the flag differently.
+  bool? registrationFlagConfirmsTo;
+
+  /// Thrown by `getRegistrationFlag` (the card's load path).
+  Object? registrationFlagError;
+
+  /// Thrown by `setRegistrationFlag` (the card's write path).
+  Object? registrationFlagSetError;
+
+  /// When set, both calls wait for it, which keeps the card in its in-flight
+  /// state while a test inspects the switch.
+  Completer<void>? registrationFlagGate;
+
+  int getRegistrationFlagCalls = 0;
+  int setRegistrationFlagCalls = 0;
+
+  /// The value the UI asked the server to store, or null when never written.
+  bool? lastRegistrationFlag;
 
   @override
   Future<AdminUserPage> listUsers({int page = 1, int limit = 20}) async {
@@ -221,6 +251,24 @@ class FakeAdminRepository implements AdminRepository {
   Future<void> deleteRecipe(int id) async {
     if (actionError != null) throw actionError!;
     deletedRecipeId = id;
+  }
+
+  @override
+  Future<bool> getRegistrationFlag() async {
+    getRegistrationFlagCalls++;
+    if (registrationFlagGate != null) await registrationFlagGate!.future;
+    if (registrationFlagError != null) throw registrationFlagError!;
+    return registrationEnabled;
+  }
+
+  @override
+  Future<bool> setRegistrationFlag(bool enabled) async {
+    setRegistrationFlagCalls++;
+    lastRegistrationFlag = enabled;
+    if (registrationFlagGate != null) await registrationFlagGate!.future;
+    if (registrationFlagSetError != null) throw registrationFlagSetError!;
+    registrationEnabled = registrationFlagConfirmsTo ?? enabled;
+    return registrationEnabled;
   }
 }
 

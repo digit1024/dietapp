@@ -11,6 +11,10 @@ class MemoryAuthStorage implements AuthStorageBase {
   String _baseUrl;
   late String? _token;
 
+  /// The same per-server shape as [AuthStorage]; a test can seed it through
+  /// [saveRememberedUsername] before pumping a screen.
+  final Map<String, String> _usernames = {};
+
   @override
   Future<String?> getToken() async => _token;
 
@@ -27,8 +31,29 @@ class MemoryAuthStorage implements AuthStorageBase {
   Future<void> saveBaseUrl(String url) async => _baseUrl = url;
 
   @override
+  String? getRememberedUsername(String baseUrl) {
+    final username = _usernames[normalizeServerUrl(baseUrl)];
+    return (username == null || username.isEmpty) ? null : username;
+  }
+
+  @override
+  Future<void> saveRememberedUsername(String baseUrl, String username) async {
+    final name = username.trim();
+    final key = normalizeServerUrl(baseUrl);
+    if (name.isEmpty) {
+      _usernames.remove(key);
+    } else {
+      _usernames[key] = name;
+    }
+  }
+
+  @override
+  Future<void> clearRememberedUsernames() async => _usernames.clear();
+
+  @override
   Future<void> clearAll() async {
     _token = null;
     _baseUrl = AppConfig.defaultServer;
+    _usernames.clear();
   }
 }

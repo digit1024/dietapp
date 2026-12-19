@@ -25,6 +25,30 @@ abstract final class TestKeys {
   static const loginServer = Key('login_server');
   static const loginTestConnection = Key('login_test_connection');
 
+  /// The secondary "Create account" action on the login screen.
+  static const loginCreateAccount = Key('login_create_account');
+
+  // Self-registration (public flow). The admin registration card keys above are
+  // a different surface and stay untouched.
+  static const registerScreen = Key('register_screen');
+  static const registerStatusLoading = Key('register_status_loading');
+  static const registerDisabled = Key('register_disabled');
+  static const registerStatusError = Key('register_status_error');
+  static const registerStatusRetry = Key('register_status_retry');
+  static const registerUsername = Key('register_username');
+  static const registerEmail = Key('register_email');
+  static const registerPassword = Key('register_password');
+  static const registerConfirmPassword = Key('register_confirm_password');
+  static const registerSubmit = Key('register_submit');
+  static const registerError = Key('register_error');
+  static const registerBackToLogin = Key('register_back_to_login');
+
+  // Approval pending (after registering or after a correct-password login on a
+  // pending account).
+  static const pendingScreen = Key('pending_screen');
+  static const pendingBackToLogin = Key('pending_back_to_login');
+  static const pendingHero = Key('pending_hero');
+
   // Onboarding gate
   static const gateScreen = Key('gate_screen');
   static const gateSplash = Key('gate_splash');
@@ -266,6 +290,19 @@ abstract final class TestKeys {
   static const adminRoleUser = Key('admin_role_user');
   static const adminRoleAdmin = Key('admin_role_admin');
   static const adminRoleSubmit = Key('admin_role_submit');
+
+  /// The self-registration card above the admin tabs, its switch, and the
+  /// confirmation each direction requires.
+  static const adminRegistrationCard = Key('admin_registration_card');
+  static const adminRegistrationSwitch = Key('admin_registration_switch');
+  static const adminRegistrationError = Key('admin_registration_error');
+  static const adminRegistrationRetry = Key('admin_registration_retry');
+  static const adminRegistrationEnableConfirm = Key(
+    'admin_registration_enable_confirm',
+  );
+  static const adminRegistrationDisableConfirm = Key(
+    'admin_registration_disable_confirm',
+  );
 
   // API tokens (personal access tokens, B8b)
   static const tokensScreen = Key('tokens_screen');

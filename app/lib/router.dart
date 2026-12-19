@@ -12,6 +12,8 @@ import 'features/onboarding/onboarding_screen.dart';
 import 'features/onboarding/profile_provider.dart';
 import 'features/recipes/recipe_editor_screen.dart';
 import 'features/recipes/recipes_screen.dart';
+import 'features/registration/pending_approval_screen.dart';
+import 'features/registration/registration_screen.dart';
 import 'features/settings/goals_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
@@ -30,16 +32,25 @@ String sanitizeFrom(String? raw, {String fallback = '/today'}) {
   if (raw == null || raw.isEmpty) return fallback;
   if (!raw.startsWith('/') || raw.startsWith('//')) return fallback;
   final path = raw.split('?').first;
-  if (path == '/login' ||
+  if (_isAuthSurface(path) ||
       path == '/gate' ||
       path == '/onboarding' ||
-      path.startsWith('/login/') ||
       path.startsWith('/gate/') ||
       path.startsWith('/onboarding/')) {
     return fallback;
   }
   return raw;
 }
+
+/// The screens a signed-out user is allowed on — and the ones a signed-in user
+/// must be sent off (`/today`), so a redirect can never loop.
+bool _isAuthSurface(String path) =>
+    path == '/login' ||
+    path == '/register' ||
+    path == '/registration' ||
+    path.startsWith('/login/') ||
+    path.startsWith('/register/') ||
+    path.startsWith('/registration/');
 
 /// Bumped when the session flips so [GoRouter] re-runs its redirect without
 /// being rebuilt (rebuilding would drop the whole navigation stack).
@@ -60,15 +71,19 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final loggedIn = ref.read(isLoggedInProvider);
       final location = state.matchedLocation;
-      final onLogin = location == '/login';
+      final onAuth = _isAuthSurface(location);
       final onGate = location == '/gate';
       final onOnboarding = location == '/onboarding';
 
       if (!loggedIn) {
-        if (!onLogin) return '/login';
+        // Signing in, registering, and waiting for approval are all reachable
+        // without a session; everything else is not.
+        if (!onAuth) return '/login';
         return null;
       }
-      if (onLogin) return '/today';
+      // A live session never needs the auth surfaces; sending it to /today is
+      // also what stops these public routes from looping the redirect.
+      if (onAuth) return '/today';
 
       final profile = ref.read(profileProvider);
       final status = profile.status;
@@ -117,6 +132,19 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
+      // Public: a signed-out user must be able to register (and wait for
+      // approval) without a session. The password never travels in the URL;
+      // only the username does, URL-encoded by `Uri`.
+      GoRoute(path: '/register', builder: (_, _) => const RegistrationScreen()),
+      GoRoute(
+        path: '/registration/pending',
+        builder: (_, state) => PendingApprovalScreen(
+          source: ApprovalPendingSource.fromWire(
+            state.uri.queryParameters['source'],
+          ),
+          username: state.uri.queryParameters['username'],
+        ),
+      ),
       GoRoute(
         path: '/gate',
         parentNavigatorKey: _rootNavigatorKey,

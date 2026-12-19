@@ -23,6 +23,7 @@ import 'package:dietapp/router.dart';
 import 'package:dietapp/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
@@ -118,6 +119,7 @@ Widget wrapWithProviders(
   String? sessionNotice,
   ProfileSeed? profileSeed,
   String? initialLocation,
+  List<Override> overrides = const [],
 }) {
   // A non-empty username AND role keep `currentUsernameProvider` and
   // `currentAccountProvider` off the network (both short-circuit when the
@@ -147,7 +149,7 @@ Widget wrapWithProviders(
       : ProfileGateStatus.done;
   final gateSeed =
       profileSeed ?? ProfileSeed(token: session.token, status: inferredStatus);
-  final overrides = [
+  final allOverrides = [
     authStorageProvider.overrideWithValue(
       authStorage ??
           MemoryAuthStorage(baseUrl: session.baseUrl, token: session.token),
@@ -174,8 +176,9 @@ Widget wrapWithProviders(
       selectedDateProvider.overrideWith(() => SelectedDate(selectedDate)),
     if (weekEnd != null)
       weekEndDateProvider.overrideWith(() => WeekEndDate(weekEnd)),
+    ...overrides,
   ];
-  return ProviderScope(overrides: overrides, child: child);
+  return ProviderScope(overrides: allOverrides, child: child);
 }
 
 /// Mounts a single screen behind a router with stubbed sibling routes.
@@ -200,9 +203,12 @@ Future<void> pumpScreen(
   ProfileSeed? profileSeed,
   ProfileDraft? draft,
   Size surface = const Size(460, 1200),
+  Brightness brightness = Brightness.light,
   bool settle = true,
+  List<Override> overrides = const [],
+  Map<String, Object> prefs = const {},
 }) async {
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(prefs);
   registerFallbacks();
   if (draft != null) {
     final token = authState?.token ?? profileSeed?.token ?? harnessToken;
@@ -215,6 +221,17 @@ Future<void> pumpScreen(
       GoRoute(path: '/', builder: (_, _) => screen),
       GoRoute(path: '/today', builder: (_, _) => const StubScreen(_stubToday)),
       GoRoute(path: '/login', builder: (_, _) => const StubScreen(_stubLogin)),
+      // The public registration surfaces a screen under test may navigate to.
+      // The pending stub keeps the query string so a test can assert the copy
+      // source (`?source=register|login`) and the carried username.
+      GoRoute(
+        path: '/register',
+        builder: (_, _) => const StubScreen('stub:/register'),
+      ),
+      GoRoute(
+        path: '/registration/pending',
+        builder: (_, state) => StubScreen('stub:${state.uri}'),
+      ),
       GoRoute(
         path: '/goals',
         builder: (_, _) => const StubScreen('stub:/goals'),
@@ -265,7 +282,7 @@ Future<void> pumpScreen(
   await tester.pumpWidget(
     wrapWithProviders(
       MaterialApp.router(
-        theme: themeData(brightness: Brightness.light),
+        theme: themeData(brightness: brightness),
         routerConfig: router,
       ),
       meals: meals,
@@ -284,6 +301,7 @@ Future<void> pumpScreen(
       weekEnd: weekEnd,
       sessionNotice: sessionNotice,
       profileSeed: profileSeed,
+      overrides: overrides,
     ),
   );
   if (settle) {

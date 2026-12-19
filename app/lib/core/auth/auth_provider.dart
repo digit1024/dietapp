@@ -3,6 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config.dart';
 import 'auth_storage_base.dart';
 
+// `normalizeServerUrl` lives with the storage contract (the remembered-username
+// key uses it) and stays visible to existing importers of this file.
+export 'auth_storage_base.dart' show normalizeServerUrl;
+
 /// What the client knows about the current session.
 class AuthState {
   const AuthState({
@@ -10,6 +14,7 @@ class AuthState {
     this.token,
     this.username = '',
     this.role = '',
+    this.rememberedUsername = '',
   });
 
   final String? token;
@@ -21,6 +26,12 @@ class AuthState {
   final String role;
   final String baseUrl;
 
+  /// The login form's pre-fill for [baseUrl]: the last username the SERVER
+  /// confirmed (sign-in, registration, or a correct password with a pending
+  /// account). Deliberately separate from [username], which is the signed-in
+  /// identity and is cleared on sign-out; this one survives sign-out.
+  final String rememberedUsername;
+
   bool get isAuthenticated => (token ?? '').isNotEmpty;
 
   AuthState copyWith({
@@ -28,12 +39,14 @@ class AuthState {
     String? username,
     String? role,
     String? baseUrl,
+    String? rememberedUsername,
     bool clearToken = false,
   }) => AuthState(
     token: clearToken ? null : (token ?? this.token),
     username: clearToken ? '' : (username ?? this.username),
     role: clearToken ? '' : (role ?? this.role),
     baseUrl: baseUrl ?? this.baseUrl,
+    rememberedUsername: rememberedUsername ?? this.rememberedUsername,
   );
 }
 
@@ -66,11 +79,30 @@ class AuthNotifier extends Notifier<AuthState> {
       token: token,
       username: username,
       role: role,
+      // Signing in never forgets the pre-fill; callers record a new one with
+      // [rememberUsername] before (or after) this call.
+      rememberedUsername: state.rememberedUsername,
     );
+  }
+
+  /// Records [username] as the login pre-fill for the current server: persists
+  /// it and mirrors it into the state.
+  ///
+  /// ONLY call this after the server confirmed the credentials (sign-in,
+  /// registration, or `account_pending`) — never after a `401`, a validation
+  /// failure, or a network failure.
+  Future<void> rememberUsername(String username) async {
+    final name = username.trim();
+    if (name.isEmpty) return;
+    await _storage.saveRememberedUsername(state.baseUrl, name);
+    state = state.copyWith(rememberedUsername: name);
   }
 
   /// Also the 401 handler: an expired or revoked token clears the session and
   /// the router redirect sends the user to `/login`.
+  ///
+  /// The remembered username is NOT session state: it survives this, so the
+  /// login form still knows who was last signed in on this server.
   Future<void> signOut() async {
     await _storage.clearToken();
     if (state.isAuthenticated || state.username.isNotEmpty) {
@@ -81,18 +113,18 @@ class AuthNotifier extends Notifier<AuthState> {
   Future<void> setBaseUrl(String url) async {
     final normalized = normalizeServerUrl(url);
     await _storage.saveBaseUrl(normalized);
-    state = state.copyWith(baseUrl: normalized);
+    // Pointing at another server means another account history: re-resolve the
+    // pre-fill from that server's entry instead of carrying the old one over.
+    state = state.copyWith(
+      baseUrl: normalized,
+      rememberedUsername: _storage.getRememberedUsername(normalized) ?? '',
+    );
   }
 
   void setUsername(String username) {
     state = state.copyWith(username: username);
   }
 }
-
-/// Trims and drops trailing slashes so `http://host/` and `http://host` build
-/// the same request URLs.
-String normalizeServerUrl(String url) =>
-    url.trim().replaceAll(RegExp(r'/+$'), '');
 
 /// Overridden in `bootstrapApp()` with a real store and in tests with
 /// `MemoryAuthStorage`.

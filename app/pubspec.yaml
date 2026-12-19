@@ -31,3 +31,8 @@ flutter:
   assets:
     - assets/illustrations/onboarding/light/
     - assets/illustrations/onboarding/dark/
+    # Self-registration flow artwork (pending approval). Registered per theme
+    # directory, mirroring the onboarding entries: a directory entry does not
+    # include subdirectories.
+    - assets/illustrations/registration/light/
+    - assets/illustrations/registration/dark/

@@ -23,6 +23,12 @@ class AppConfig {
   static const kToken = 'dietapp.token';
   static const kServer = 'dietapp.server';
 
+  /// The last server-confirmed username, as a JSON object keyed by normalized
+  /// server URL (`{"http://host:8000": "alice"}`). Per server because the app
+  /// can point at a different backend at any time. Not a credential: it only
+  /// pre-fills the login form and survives sign-out.
+  static const kUsernames = 'dietapp.usernames';
+
   /// Offline read-through caches of the server-owned settings (B3): the daily
   /// goals blob and the preferences blob (language/theme/units/week start).
   static const kGoals = 'dietapp.goals';

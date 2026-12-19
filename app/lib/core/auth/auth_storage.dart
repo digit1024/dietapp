@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config.dart';
@@ -36,8 +38,52 @@ class AuthStorage implements AuthStorageBase {
       _prefs.setString(AppConfig.kServer, url);
 
   @override
+  String? getRememberedUsername(String baseUrl) {
+    final username = _readUsernames()[normalizeServerUrl(baseUrl)];
+    return (username == null || username.isEmpty) ? null : username;
+  }
+
+  @override
+  Future<void> saveRememberedUsername(String baseUrl, String username) async {
+    final name = username.trim();
+    final key = normalizeServerUrl(baseUrl);
+    final usernames = _readUsernames();
+    if (name.isEmpty) {
+      if (usernames.remove(key) == null) return;
+    } else {
+      if (usernames[key] == name) return;
+      usernames[key] = name;
+    }
+    await _prefs.setString(AppConfig.kUsernames, jsonEncode(usernames));
+  }
+
+  @override
+  Future<void> clearRememberedUsernames() =>
+      _prefs.remove(AppConfig.kUsernames);
+
+  @override
   Future<void> clearAll() async {
     await clearToken();
     await _prefs.remove(AppConfig.kServer);
+    await clearRememberedUsernames();
+  }
+
+  /// The stored `{serverUrl: username}` map. A corrupt or hand-edited value
+  /// degrades to "nothing remembered" instead of breaking the login screen.
+  Map<String, String> _readUsernames() {
+    final raw = _prefs.getString(AppConfig.kUsernames);
+    if (raw == null || raw.isEmpty) return {};
+    Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      return {};
+    }
+    if (decoded is! Map) return {};
+    return {
+      for (final entry in decoded.entries)
+        if (entry.value is String && (entry.value as String).isNotEmpty)
+          entry.key.toString(): entry.value as String,
+    };
   }
 }

@@ -21,11 +21,19 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  // Prefilled with `admin`, the bootstrap account every server seeds — a
-  // convenience for the self-hosting owner on a fresh install.
-  final _username = TextEditingController(text: 'admin');
+  // No hardcoded default: the field starts empty on a fresh install and is
+  // pre-filled only with the last username THIS server confirmed.
+  late final TextEditingController _username;
   final _password = TextEditingController();
   bool _obscure = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _username = TextEditingController(
+      text: ref.read(authStateProvider).rememberedUsername,
+    );
+  }
 
   @override
   void dispose() {
@@ -35,10 +43,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _submit() async {
-    final signedIn = await ref
+    final outcome = await ref
         .read(loginControllerProvider.notifier)
         .signIn(username: _username.text, password: _password.text);
-    if (signedIn && mounted) context.go('/today');
+    if (!mounted) return;
+    switch (outcome) {
+      case LoginOutcome.signedIn:
+        context.go('/today');
+      case LoginOutcome.pending:
+        context.go(_pendingLocation(_username.text));
+      case LoginOutcome.failed:
+        break;
+    }
+  }
+
+  /// The approval screen after a correct password on a pending account. The
+  /// username rides along as a query parameter so a reload keeps its context;
+  /// the password never leaves this widget.
+  String _pendingLocation(String username) {
+    final name = username.trim();
+    return Uri(
+      path: '/registration/pending',
+      queryParameters: {
+        'source': 'login',
+        if (name.isNotEmpty) 'username': name,
+      },
+    ).toString();
   }
 
   Future<void> _editServer() async {
@@ -50,7 +80,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
     if (url == null) return;
     await ref.read(authStateProvider.notifier).setBaseUrl(url);
-    if (mounted) showAppSnackBar(context, 'Server URL updated');
+    if (!mounted) return;
+    // Another server, another account history: show that server's pre-fill.
+    _username.text = ref.read(authStateProvider).rememberedUsername;
+    showAppSnackBar(context, 'Server URL updated');
   }
 
   @override
@@ -169,7 +202,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           : const Text('Sign in'),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 4),
+                  // Registration is always discoverable from here
+                  // (docs/REGISTRATION_FLOWS.md §1). Secondary: signing in
+                  // stays the only primary action on this screen.
+                  TextButton.icon(
+                    key: TestKeys.loginCreateAccount,
+                    onPressed: state.busy
+                        ? null
+                        : () => context.go('/register'),
+                    icon: const Icon(Icons.person_add_alt, size: 18),
+                    label: Text(
+                      'Create account',
+                      style: AppText.ui(size: 14, weight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                   // Self-hosting helpers. Secondary on purpose: signing in is
                   // the only primary action on this screen.
                   if (!kIsWeb)

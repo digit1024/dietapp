@@ -20,9 +20,13 @@ Future<void> bootstrapApp() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final storage = await AuthStorage.create();
+  final baseUrl = storage.getBaseUrl();
   final session = AuthState(
-    baseUrl: storage.getBaseUrl(),
+    baseUrl: baseUrl,
     token: await storage.getToken(),
+    // Read once, before `runApp`, so the login form is already pre-filled on
+    // the very first frame (there is no loading state on that screen).
+    rememberedUsername: storage.getRememberedUsername(baseUrl) ?? '',
   );
   const cache = SettingsCache();
   final seed = SettingsSeed(

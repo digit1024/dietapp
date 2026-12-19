@@ -107,6 +107,26 @@ class AdminRepository {
     return (total: _totalOf(body, items.length), items: items);
   }
 
+  // --- Self-registration ----------------------------------------------------
+
+  /// Whether the instance currently accepts sign-ups
+  /// (`GET /api/v1/admin/registration`).
+  Future<bool> getRegistrationFlag() async {
+    final body = await _client.getMap('/api/v1/admin/registration');
+    return _enabledOf(body);
+  }
+
+  /// Enables or disables self-registration and returns the state the server
+  /// resolved afterwards (`POST /api/v1/admin/registration`). The server wins:
+  /// the card renders this answer, never the requested one.
+  Future<bool> setRegistrationFlag(bool enabled) async {
+    final body = await _client.postMap(
+      '/api/v1/admin/registration',
+      body: {'enabled': enabled},
+    );
+    return _enabledOf(body);
+  }
+
   // --- Global (shared) recipes ---------------------------------------------
 
   Future<AdminRecipePage> listRecipes({int page = 1, int limit = 20}) async {
@@ -145,6 +165,19 @@ class AdminRepository {
 
   int _totalOf(Map<String, dynamic> body, int fallback) =>
       (body['total'] as num?)?.toInt() ?? fallback;
+
+  /// Defensive read of the flag's one field. Anything the contract does not
+  /// describe (a missing key, an unexpected type) resolves to `false`, which is
+  /// the conservative answer: it never claims registration is open.
+  bool _enabledOf(Map<String, dynamic> body) {
+    final value = body['enabled'];
+    return switch (value) {
+      bool enabled => enabled,
+      num count => count != 0,
+      String text => text.toLowerCase() == 'true',
+      _ => false,
+    };
+  }
 }
 
 final adminRepositoryProvider = Provider<AdminRepository>(

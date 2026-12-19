@@ -22,6 +22,15 @@ final adminRecipesProvider = FutureProvider.autoDispose
       (ref, page) => ref.watch(adminRepositoryProvider).listRecipes(page: page),
     );
 
+/// The instance-wide self-registration flag (`GET /api/v1/admin/registration`).
+///
+/// The admin card renders only this server-confirmed value: a toggle calls
+/// `AdminActions.setRegistrationFlag`, which invalidates this provider, so the
+/// refetch — not the requested value — is what the switch ends up showing.
+final adminRegistrationProvider = FutureProvider.autoDispose<bool>(
+  (ref) => ref.watch(adminRepositoryProvider).getRegistrationFlag(),
+);
+
 /// Resolve one shared recipe by id from the paged admin list: the admin API
 /// has no single-recipe GET, so a deep link (web reload/bookmark) with no
 /// `extra` must page until it finds the row. Throws [SharedRecipeNotFound] when
@@ -162,6 +171,26 @@ class AdminActions extends Notifier<AdminActionState> {
     } on ApiException catch (e) {
       state = AdminActionState(error: e.message);
       return false;
+    }
+  }
+
+  /// Enable or disable self-registration. Returns the state the server
+  /// confirmed, or null when the call failed (the message is in [state]).
+  ///
+  /// The card re-reads [adminRegistrationProvider] for its switch and the audit
+  /// log for the entry the server writes, so neither keeps a stale answer.
+  Future<bool?> setRegistrationFlag(bool enabled) async {
+    try {
+      final confirmed = await ref
+          .read(adminRepositoryProvider)
+          .setRegistrationFlag(enabled);
+      ref.invalidate(adminRegistrationProvider);
+      ref.invalidate(adminAuditProvider);
+      state = const AdminActionState();
+      return confirmed;
+    } on ApiException catch (e) {
+      state = AdminActionState(error: e.message);
+      return null;
     }
   }
 }
