@@ -44,7 +44,6 @@ class TemplateComposerScreen extends ConsumerWidget {
       return _host(
         context,
         const ComposerOpenArgs(mode: ComposerMode.templateCreate),
-        title: 'New My Meal',
       );
     }
     return ref
@@ -69,7 +68,6 @@ class TemplateComposerScreen extends ConsumerWidget {
           data: (recipe) => _host(
             context,
             ComposerOpenArgs(mode: ComposerMode.templateEdit, template: recipe),
-            title: 'Edit My Meal',
             key: ValueKey('template-composer-${recipe.id}'),
           ),
         );
@@ -78,12 +76,14 @@ class TemplateComposerScreen extends ConsumerWidget {
   Widget _host(
     BuildContext context,
     ComposerOpenArgs args, {
-    required String title,
     Key? key,
   }) {
+    // P7a: back chevron ONLY — the composer header renders the title
+    // ('New My Meal' / 'Edit My Meal') and the pick-mode scan. A titled
+    // AppBar here doubled both (the Log-tab bug class).
     return Scaffold(
       key: TestKeys.templateComposer,
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(),
       body: ComposerHost(
         key: key,
         args: args,

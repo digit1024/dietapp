@@ -27,10 +27,8 @@ import 'manual_line_form.dart';
 /// sections, fixed totals bar above the keyboard. The BACK LADDER is a route
 /// concern and lives in `composer_sheet.dart`, not here.
 class ComposerView extends ConsumerStatefulWidget {
-  const ComposerView({super.key, this.modal = true, this.onSaved});
+  const ComposerView({super.key, this.onSaved});
 
-  /// Modal chrome: the close button appears; the embedded host omits it.
-  final bool modal;
   final void Function(ComposerSaved saved)? onSaved;
 
   @override
@@ -238,22 +236,22 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // P7a: ONE header, ever. Hosts (Log tab, template pages) must not add
+        // their own titled AppBar — the sheet's close arrow and a pushed
+        // route's back chevron are chrome affordances, not headers.
         Row(
           children: [
-            if (widget.modal)
-              IconButton(
-                key: TestKeys.composerClose,
-                tooltip: 'Close',
-                icon: const Icon(Icons.close),
-                onPressed: () => Navigator.pop(context),
-              ),
             Expanded(
-              child: Text(switch (s.mode) {
-                ComposerMode.create => 'Log meal',
-                ComposerMode.editMeal => 'Edit meal',
-                ComposerMode.templateCreate => 'New My Meal',
-                ComposerMode.templateEdit => 'Edit My Meal',
-              }, style: AppText.display(size: 20)),
+              child: Text(
+                switch (s.mode) {
+                  ComposerMode.create => 'Log meal',
+                  ComposerMode.editMeal => 'Edit meal',
+                  ComposerMode.templateCreate => 'New My Meal',
+                  ComposerMode.templateEdit => 'Edit My Meal',
+                },
+                key: TestKeys.composerTitle,
+                style: AppText.display(size: 20),
+              ),
             ),
             IconButton(
               key: TestKeys.composerScan,

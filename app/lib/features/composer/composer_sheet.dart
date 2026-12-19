@@ -124,7 +124,6 @@ class ComposerHost extends ConsumerWidget {
     return ProviderScope(
       overrides: _surfaceOverrides(args),
       child: ComposerView(
-        modal: false,
         onSaved: onSaved ?? (saved) => showMealLoggedActions(context, saved),
       ),
     );
@@ -256,7 +255,7 @@ class _ComposerSheetState extends ConsumerState<_ComposerSheet> {
               // No onSaved: the view waits the dismiss delay and pops WITH
               // the result; openComposerSheet turns that into the snack bar
               // in the caller's scope.
-              child: ComposerView(modal: false),
+              child: const ComposerView(),
             ),
           ],
         ),

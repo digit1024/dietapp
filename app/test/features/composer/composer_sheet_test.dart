@@ -705,9 +705,9 @@ void main() {
       await openSheet(tester);
       await tapFinder(tester, find.byKey(TestKeys.composerScan));
       await tester.pumpAndSettle();
-      // the composer pushes /scan?pick=1 (the harness stub answers the route;
-      // the pick flag itself is pinned by router wiring + scan screen tests)
-      expect(find.text('stub:/scan'), findsOneWidget);
+      // P7a: the stub echoes the full uri — the pick flag itself is now
+      // pinned, not just the route.
+      expect(find.text('stub:/scan?pick=1'), findsOneWidget);
       expect(find.byKey(TestKeys.composerSheet), findsNothing);
     });
   });

@@ -226,7 +226,7 @@ void main() {
     verifyNever(() => foods.fetchByBarcode(any()));
   });
 
-  testWidgets('the log-flow entry action opens the scan screen', (
+  testWidgets('the log-flow entry action opens the scan screen in PICK mode', (
     tester,
   ) async {
     await pumpScreen(
@@ -235,9 +235,12 @@ void main() {
       foods: foods,
       meals: MockMealRepository(),
     );
-    await tapFinder(tester, find.byKey(TestKeys.logScanAction));
+    await tapFinder(tester, find.byKey(TestKeys.composerScan));
     await tester.pumpAndSettle();
-    expect(find.text('stub:/scan'), findsOneWidget);
+    // P7a: the composer header is the tab's only scan entry, and it picks a
+    // food back into the open composer instead of running the standalone
+    // log-a-meal journey.
+    expect(find.text('stub:/scan?pick=1'), findsOneWidget);
   });
 
   testWidgets('a network failure keeps the form and offers retry that hits '

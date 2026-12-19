@@ -50,6 +50,12 @@ void main() {
     expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
     // the old two-mode screen copy is gone
     expect(find.text('Log manually'), findsNothing);
+    // P7a: the doubled header is dead — the tab has no AppBar of its own and
+    // the composer header is the ONLY title (the totals-bar button reading
+    // "Log meal" is the action label, not a header).
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byKey(TestKeys.composerTitle), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Log meal'), findsNothing);
   });
 
   testWidgets('uses a NavigationRail from 860px up', (tester) async {

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/config/test_keys.dart';
 import '../composer/composer_controller.dart';
@@ -13,6 +12,11 @@ import '../today/today_provider.dart';
 /// machine and keys as the modal sheet, no close affordance (a tab has no
 /// dismiss); after a save the host rebuilds a fresh composer for the next
 /// meal, mirroring the sheet's dismiss.
+///
+/// P7a: NO AppBar. The composer's own header (title + pick-mode scan) is the
+/// ONE header — an outer titled bar doubled both the title and the scan
+/// button, and the two scans behaved differently (full journey vs composer
+/// add). Tab identity rides on the nav bar.
 class LogMealScreen extends ConsumerStatefulWidget {
   const LogMealScreen({super.key});
 
@@ -28,18 +32,6 @@ class _LogMealScreenState extends ConsumerState<LogMealScreen> {
     final date = ref.watch(selectedDateIsoProvider);
     return Scaffold(
       key: TestKeys.logScreen,
-      appBar: AppBar(
-        title: const Text('Log meal'),
-        actions: [
-          // Scan stays a peer entry (unchanged journey), one tap.
-          IconButton(
-            key: TestKeys.logScanAction,
-            tooltip: 'Scan barcode',
-            icon: const Icon(Icons.qr_code_scanner),
-            onPressed: () => context.push('/scan'),
-          ),
-        ],
-      ),
       body: SafeArea(
         child: ComposerHost(
           key: ValueKey('log-host-$_session'),

@@ -279,7 +279,7 @@ Future<void> pumpScreen(
       // The scan journey routes (P3) a screen under test pushes to: the
       // stubs echo the passed payload so a test can assert what was handed
       // to the next screen, not only that navigation happened.
-      GoRoute(path: '/scan', builder: (_, _) => const StubScreen('stub:/scan')),
+      GoRoute(path: '/scan', builder: (_, s) => StubScreen('stub:${s.uri}')),
       GoRoute(
         path: '/scan/review',
         builder: (_, state) => StubScreen(

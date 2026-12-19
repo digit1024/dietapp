@@ -159,6 +159,10 @@ abstract final class TestKeys {
   static const composerName = Key('composer_name');
   static const composerSearch = Key('composer_search');
   static const composerScan = Key('composer_scan');
+
+  /// The composer's own header title (P7a): the single source of the screen
+  /// name, so hosts cannot double it with an AppBar title.
+  static const composerTitle = Key('composer_title');
   static const composerTotalsBar = Key('composer_totals_bar');
   static const composerKcal = Key('composer_kcal');
   static const composerCount = Key('composer_count');
@@ -238,12 +242,12 @@ abstract final class TestKeys {
   static Key mealItemsPanel(int id) => Key('meal_items_$id');
   static Key groupAddSlot(String type) => Key('group_add_$type');
 
-  // Log meal (food search)
+  // Log meal (composer host; P7a: the tab has no AppBar — the composer's own
+  // header carries the title and the pick-mode scan, key composerScan).
   static const logScreen = Key('log_screen');
-  static const logScanAction = Key('log_scan_action');
 
-  /// Scan entry action, placed on the Today and Log app bars (never on both
-  /// screens at once, so one key is fine — named for the Today placement too).
+  /// Scan entry action on the Today app bar (the Log tab's duplicate entry
+  /// died with P7a's header dedup).
   static const todayScanAction = Key('today_scan_action');
 
   /// Inline P5 gate notice: the query is below the trigram floor, so the

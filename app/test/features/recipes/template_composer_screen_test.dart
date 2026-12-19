@@ -110,7 +110,8 @@ void main() {
       expect(find.byKey(TestKeys.composerServings), findsOneWidget);
       expect(find.byKey(TestKeys.composerDescription), findsOneWidget);
       expect(find.byKey(TestKeys.composerTimeChip), findsNothing);
-      expect(find.text('New My Meal'), findsWidgets);
+      // P7a: exactly one title — the composer header, not an AppBar twin.
+      expect(find.text('New My Meal'), findsOneWidget);
     });
 
     testWidgets('saves through the templates repository — never the diary', (
@@ -209,7 +210,7 @@ void main() {
         foods: foods,
         recipes: recipes,
       );
-      expect(find.text('Edit My Meal'), findsWidgets);
+      expect(find.text('Edit My Meal'), findsOneWidget);
       expect(find.text('2 items ·'), findsOneWidget);
       expect(fieldValue(tester, TestKeys.composerName), 'Bowl');
 
