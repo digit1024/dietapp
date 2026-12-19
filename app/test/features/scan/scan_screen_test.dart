@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dietapp/core/api/api_exception.dart';
+import 'package:dietapp/features/composer/composer_common.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/food.dart';
 import 'package:dietapp/features/log_meal/log_meal_screen.dart';
@@ -8,6 +9,7 @@ import 'package:dietapp/features/scan/camera_handle.dart';
 import 'package:dietapp/features/scan/scan_provider.dart';
 import 'package:dietapp/features/scan/scan_screen.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/material.dart' show MaterialApp, Scaffold, TextButton;
 import 'package:go_router/go_router.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,9 +45,10 @@ void main() {
     WidgetTester tester, {
     ScanState? initial,
     bool keyboardStart = true,
+    bool pick = false,
   }) => pumpScreen(
     tester,
-    ScanScreen(startWithKeyboard: keyboardStart),
+    ScanScreen(startWithKeyboard: keyboardStart, pick: pick),
     foods: foods,
     overrides: [
       // Seed the keyboard phase (what web/denial land on) so no camera frame
@@ -127,6 +130,86 @@ void main() {
     // The stub echoes the normalized details.code from the 404 envelope (D2).
     expect(find.text('stub:/scan/manual/4001234500008'), findsOneWidget);
     verify(() => foods.reportScanMiss('4001234500008')).called(1);
+  });
+
+  testWidgets('F3: pick=true is FORWARDED into the miss payload (route map)', (
+    tester,
+  ) async {
+    when(() => foods.fetchByBarcode(any())).thenThrow(miss);
+    await pumpScan(tester, pick: true);
+    await enterTextAt(tester, TestKeys.scanCodeField, '4001234500008');
+    await tapFinder(tester, find.byKey(TestKeys.scanSubmit));
+    await tester.pumpAndSettle();
+    // The harness stub echoes the payload: the ladder below the miss screen
+    // (custom-food rung) pops ComposerMissCustom back, not into review.
+    expect(find.text('stub:/scan/manual/4001234500008:pick'), findsOneWidget);
+  });
+
+  testWidgets('B2: pick mode FORWARDS the child screen pop payload to the '
+      'composer caller (no discard + re-arm)', (tester) async {
+    when(() => foods.fetchByBarcode(any())).thenThrow(miss);
+    Object? forwarded = 'nothing';
+    final router = GoRouter(
+      initialLocation: '/',
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (homeCtx, _) => Scaffold(
+            body: TextButton(
+              key: const Key('pusher'),
+              onPressed: () async {
+                forwarded = await homeCtx.push<Object?>('/scan?pick=1');
+              },
+              child: const Text('push'),
+            ),
+          ),
+        ),
+        GoRoute(
+          path: '/scan',
+          builder: (ctx, state) => ScanScreen(
+            // exactly the production mapping (router.dart reads pick=1)
+            pick: state.uri.queryParameters['pick'] == '1',
+            startWithKeyboard: true,
+          ),
+        ),
+        GoRoute(
+          path: '/scan/manual',
+          builder: (ctx, _) => Scaffold(
+            body: TextButton(
+              key: const Key('emit'),
+              onPressed: () => Navigator.pop(
+                ctx,
+                const ComposerMissCustom(name: 'Weird bar'),
+              ),
+              child: const Text('emit'),
+            ),
+          ),
+        ),
+        GoRoute(
+          path: '/scan/review',
+          builder: (_, _) => const StubScreen('stub:/scan/review'),
+        ),
+      ],
+    );
+    setSurface(tester, const Size(460, 1200));
+    await tester.pumpWidget(
+      wrapWithProviders(MaterialApp.router(routerConfig: router), foods: foods),
+    );
+    await tester.pumpAndSettle();
+
+    await tapFinder(tester, find.byKey(const Key('pusher')));
+    await enterTextAt(tester, TestKeys.scanCodeField, '4001234500008');
+    await tapFinder(tester, find.byKey(TestKeys.scanSubmit));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('emit')), findsOneWidget);
+
+    // The miss screen pops with the sentinel; the SCAN screen must forward it
+    // to its own caller instead of re-arming (the old bug swallowed it).
+    await tapFinder(tester, find.byKey(const Key('emit')));
+    await tester.pumpAndSettle();
+    expect(forwarded, isA<ComposerMissCustom>());
+    expect((forwarded as ComposerMissCustom).name, 'Weird bar');
+    expect(find.byKey(TestKeys.scanCodeField), findsNothing); // screen exited
   });
 
   testWidgets('malformed input reports inline and never hits the network', (

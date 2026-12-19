@@ -59,6 +59,29 @@ Future<void> settle(WidgetTester tester, {int maxSeconds = 10}) async {
   }
 }
 
+/// Polls (advancing frames by pumping) until [finder] matches, failing only
+/// after [maxSeconds] — the anti-flake replacement for "blind settle, then
+/// assert" (F2): a slow response delays the assertion, it never races it.
+Future<void> waitFor(
+  WidgetTester tester,
+  Finder finder, {
+  int maxSeconds = 15,
+  String? reason,
+}) async {
+  const step = Duration(milliseconds: 100);
+  final limit = maxSeconds * 10;
+  for (var i = 0; finder.evaluate().isEmpty; i++) {
+    if (i >= limit) {
+      fail(
+        'Timed out after $maxSeconds waiting for $finder'
+        '${reason == null ? '' : ' ($reason)'}',
+      );
+    }
+    await tester.pump(step);
+  }
+  await settle(tester);
+}
+
 /// Scrolls the nearest list until [finder] is built, then brings it into view.
 /// Needed because a ListView only builds what is on screen.
 Future<void> reveal(WidgetTester tester, Finder finder) async {

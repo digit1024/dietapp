@@ -84,7 +84,7 @@ void main() {
     await pumpRecipes(tester, FakeRecipesRepository());
 
     expect(find.byKey(TestKeys.recipesEmpty), findsOneWidget);
-    expect(find.text('No recipes yet'), findsOneWidget);
+    expect(find.text('No My Meals yet'), findsOneWidget);
   });
 
   testWidgets('shows the loading state while the list is in flight', (
@@ -149,14 +149,38 @@ void main() {
     expect(find.byKey(TestKeys.recipesPageNext), findsNothing);
   });
 
-  testWidgets('tapping a card opens that recipe', (tester) async {
+  testWidgets('P6b: a card TAP expands Log/Edit in place; Edit then opens '
+      'the composer editor route', (tester) async {
     final recipes = FakeRecipesRepository(
       privateRecipes: [sampleRecipe(id: 5)],
     );
     await pumpRecipes(tester, recipes);
 
     await tapFinder(tester, find.byKey(TestKeys.recipeCard(5)));
+    // expansion — not navigation
+    expect(find.text('stub:/recipes/5'), findsNothing);
+    expect(find.byKey(TestKeys.recipeLogButton(5)), findsOneWidget);
+    expect(find.byKey(TestKeys.recipeEditButton(5)), findsOneWidget);
+    expect(find.byKey(TestKeys.recipeDeleteButton(5)), findsOneWidget);
+
+    await tapFinder(tester, find.byKey(TestKeys.recipeEditButton(5)));
     expect(find.text('stub:/recipes/5'), findsOneWidget);
+  });
+
+  testWidgets('Log opens the date/time dialog and logs through the repo', (
+    tester,
+  ) async {
+    final recipes = FakeRecipesRepository(
+      privateRecipes: [sampleRecipe(id: 5, name: 'Oat bowl')],
+    );
+    await pumpRecipes(tester, recipes);
+
+    await tapFinder(tester, find.byKey(TestKeys.recipeCard(5)));
+    await tapFinder(tester, find.byKey(TestKeys.recipeLogButton(5)));
+    expect(find.textContaining('Oat bowl'), findsWidgets); // dialog titles it
+    await tapFinder(tester, find.byKey(TestKeys.recipeLogConfirm));
+    await tester.pumpAndSettle();
+    expect(recipes.logCalls, 1);
   });
 
   testWidgets('the New recipe action opens the editor route', (tester) async {

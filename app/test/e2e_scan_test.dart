@@ -77,14 +77,22 @@ void main() {
       expect(find.byKey(TestKeys.reviewScreen), findsOneWidget);
       expect(find.text(name), findsWidgets);
 
-      // Invariant: the journey ends in a logged meal (unit canonical 'g').
+      // Invariant: the journey ends in a logged meal — since P6b the review
+      // card saves through the v2 composite endpoint (ONE catalog line,
+      // food_id + canonical grams; docs/STACK.md §4).
       await tester.tap(find.byKey(TestKeys.reviewSave));
       await settle(tester, maxSeconds: 15);
       final summary = await api.getSummary(ApiTestHelper.isoDate());
-      final names = ((summary['meals'] as List?) ?? [])
-          .map((m) => (m as Map)['meal_name'])
-          .toList();
-      expect(names, contains(name));
+      final meals = ((summary['meals'] as List?) ?? [])
+          .cast<Map<String, dynamic>>();
+      final logged = meals.firstWhere(
+        (m) => (m['name'] ?? m['meal_name']) == name,
+        orElse: () => const <String, dynamic>{},
+      );
+      expect(logged['id'], isNotNull);
+      final items = (logged['items'] as List?) ?? const [];
+      expect(items, hasLength(1));
+      expect(((items.first as Map)['unit']), 'g'); // canonical grams (B2)
     },
   );
 
@@ -114,10 +122,86 @@ void main() {
     await settle(tester, maxSeconds: 15);
 
     final summary = await api.getSummary(ApiTestHelper.isoDate());
-    final names = ((summary['meals'] as List?) ?? [])
-        .map((m) => (m as Map)['meal_name'])
-        .toList();
-    expect(names, contains('${ApiTestHelper.mealPrefix}ScannedBar'));
+    final meals = ((summary['meals'] as List?) ?? [])
+        .cast<Map<String, dynamic>>();
+    final logged = meals.firstWhere(
+      (m) =>
+          (m['name'] ?? m['meal_name']) ==
+          '${ApiTestHelper.mealPrefix}ScannedBar',
+      orElse: () => const <String, dynamic>{},
+    );
+    expect(logged['id'], isNotNull);
+    // P6b: the miss path saves ONE free-text v2 line (no catalog id).
+    final items = (logged['items'] as List?) ?? const [];
+    expect(items, hasLength(1));
+    expect((items.first as Map)['food_id'], isNull);
+  });
+
+  testWidgets('scanning FROM the composer (pick mode) stages a primed line '
+      'and saves a composite meal', (tester) async {
+    final probe = await _findOffBarcode(foods);
+    if (probe == null) {
+      markTestSkipped('no Open Food Facts product on the server to scan');
+      return;
+    }
+    final (code, name) = probe;
+    final today = ApiTestHelper.isoDate();
+    final before = await api.mealIdsOn(today);
+
+    // The REAL router: /scan?pick=1 is route wiring, absent from the
+    // standalone pump above.
+    await launchTestApp(
+      tester,
+      baseUrl: apiUrl,
+      token: api.token,
+      username: api.loggedInUsername,
+      surface: const Size(500, 1400),
+    );
+    await goToLog(tester);
+    await waitForLoaded(tester);
+
+    await tester.tap(find.byKey(TestKeys.composerScan));
+    await settle(tester, maxSeconds: 15);
+    await tester.enterText(find.byKey(TestKeys.scanCodeField), code);
+    await tester.tap(find.byKey(TestKeys.scanSubmit));
+    await settle(tester, maxSeconds: 15);
+
+    // PICK mode: the screen pops the Food straight back into the composer —
+    // no review card, one staged line at its default portion, the line
+    // editor primed open.
+    expect(find.byKey(TestKeys.reviewScreen), findsNothing);
+    // F2: the pop→line staging is a route result round trip — poll for it.
+    await waitFor(tester, find.text('1 item ·'), reason: 'the picked line');
+
+    await tester.enterText(
+      find.byKey(TestKeys.composerName),
+      '${ApiTestHelper.mealPrefix}PickedScan',
+    );
+    await tester.tap(find.byKey(TestKeys.composerSave));
+    // F2: poll for the caller snack instead of a blind settle.
+    await waitFor(
+      tester,
+      find.byKey(TestKeys.loggedUndo),
+      reason: 'the logged snack',
+    );
+
+    final summary = await api.getSummary(today);
+    final meals = ((summary['meals'] as List?) ?? [])
+        .cast<Map<String, dynamic>>();
+    final logged = meals.firstWhere(
+      (m) =>
+          (m['name'] ?? m['meal_name']) ==
+          '${ApiTestHelper.mealPrefix}PickedScan',
+      orElse: () => const <String, dynamic>{},
+    );
+    final items = (logged['items'] as List?) ?? const [];
+    expect(items, hasLength(1));
+    expect((items.first as Map)['label'], name);
+
+    final added = (await api.mealIdsOn(today)).difference(before);
+    for (final id in added) {
+      await api.deleteMeal(id);
+    }
   });
 }
 

@@ -129,7 +129,7 @@ void main() {
     expect(find.text('${ApiTestHelper.mealPrefix}DeleteMe'), findsNothing);
   });
 
-  testWidgets('updates a meal, macros included, from the edit sheet', (
+  testWidgets('updates a meal through the composer EDIT mode (P6b)', (
     tester,
   ) async {
     await api.cleanupTestMeals();
@@ -138,90 +138,129 @@ void main() {
       mealName: '${ApiTestHelper.mealPrefix}EditMe',
       calories: 200,
     );
-
     await launch(tester);
     await reveal(tester, find.text('${ApiTestHelper.mealPrefix}EditMe'));
+    // P6b: a tile tap EXPANDS the items panel; Edit opens the composer.
     await tester.tap(find.text('${ApiTestHelper.mealPrefix}EditMe'));
-    await settle(tester, maxSeconds: 15);
+    await settle(tester);
+    await reveal(tester, find.byKey(TestKeys.mealEdit(id)));
+    await tester.tap(find.byKey(TestKeys.mealEdit(id)));
+    // F2: poll for the sheet instead of a fixed settle — a slow POST/refresh
+    // cannot make the next tap hit a stale tree.
+    await waitFor(
+      tester,
+      find.byKey(TestKeys.composerSheet),
+      reason: 'edit sheet',
+    );
 
     await tester.enterText(
-      find.byKey(TestKeys.manualName),
+      find.byKey(TestKeys.composerName),
       '${ApiTestHelper.mealPrefix}Edited',
     );
-    await tester.enterText(find.byKey(TestKeys.manualCalories), '555');
-    await tester.enterText(find.byKey(TestKeys.manualProtein), '42');
-    await tester.tap(find.byKey(TestKeys.editMealSave));
-    await settle(tester, maxSeconds: 15);
-
-    expect(find.text('${ApiTestHelper.mealPrefix}Edited'), findsOneWidget);
-    // Scoped to the edited meal's tile: when the day holds only this meal the
-    // group header total ALSO renders "555 kcal", so an unscoped
-    // textContaining finder is ambiguous (same fix as the host e2e suite).
+    // A composite record needs at least one item — this legacy flat meal has
+    // none, so stage one by hand (100 g at 123 kcal/100).
+    await reveal(tester, find.byKey(TestKeys.composerManualAdd));
+    await tester.tap(find.byKey(TestKeys.composerManualAdd));
+    await settle(tester);
+    await tester.enterText(find.byKey(TestKeys.manualLineLabel), 'Beans');
+    await tester.enterText(find.byKey(TestKeys.manualLineCalories), '123');
+    await reveal(tester, find.byKey(TestKeys.manualLineAdd));
+    await tester.tap(find.byKey(TestKeys.manualLineAdd));
+    await settle(tester);
+    await tester.tap(find.byKey(TestKeys.composerSave));
+    await waitFor(
+      tester,
+      find.text('${ApiTestHelper.mealPrefix}Edited'),
+      reason: 'the renamed tile after the PATCH round trip',
+    );
+    // Scoped to the edited tile: the group header would render "123 kcal"
+    // too on a day holding only this meal.
     expect(
       find.descendant(
         of: find.byKey(TestKeys.mealTile(id)),
-        matching: find.text('555 kcal'),
+        matching: find.text('123 kcal'),
       ),
       findsOneWidget,
     );
   });
 
-  testWidgets('logs a meal by hand', (tester) async {
+  testWidgets('logs a meal by hand through the composer', (tester) async {
     await api.cleanupTestMeals();
     await launch(tester);
+    // P6b: the Log tab embeds the composer — the old "Log manually" mode is
+    // gone; the manual door is a composer line.
     await goToLog(tester);
-    await tester.tap(find.text('Log manually'));
-    await settle(tester, maxSeconds: 15);
-
-    await reveal(tester, find.byKey(TestKeys.manualName));
     await tester.enterText(
-      find.byKey(TestKeys.manualName),
+      find.byKey(TestKeys.composerName),
       '${ApiTestHelper.mealPrefix}Manual',
     );
-    await tester.enterText(find.byKey(TestKeys.manualCalories), '321');
-    await tester.enterText(find.byKey(TestKeys.manualTime), '12:30');
-    await tester.tap(find.byKey(TestKeys.manualSubmit));
-    await settle(tester, maxSeconds: 15);
-
-    final meals = await api.mealsOn(ApiTestHelper.isoDate());
-    final logged = meals.firstWhere(
-      (meal) => meal['meal_name'] == '${ApiTestHelper.mealPrefix}Manual',
+    await reveal(tester, find.byKey(TestKeys.composerManualAdd));
+    await tester.tap(find.byKey(TestKeys.composerManualAdd));
+    await settle(tester);
+    await tester.enterText(find.byKey(TestKeys.manualLineLabel), 'Hand soup');
+    await tester.enterText(find.byKey(TestKeys.manualLineGrams), '100');
+    await tester.enterText(find.byKey(TestKeys.manualLineCalories), '321');
+    await reveal(tester, find.byKey(TestKeys.manualLineAdd));
+    await tester.tap(find.byKey(TestKeys.manualLineAdd));
+    await settle(tester);
+    await tester.tap(find.byKey(TestKeys.composerSave));
+    await waitFor(
+      tester,
+      find.byKey(TestKeys.loggedUndo),
+      reason: 'the logged snack',
     );
-    expect((logged['calories'] as num).toDouble(), 321);
-    expect(logged['meal_type'], 'lunch');
+
+    final summary = await api.getSummary(ApiTestHelper.isoDate());
+    final meals = (summary['meals'] as List).cast<Map<String, dynamic>>();
+    final logged = meals.firstWhere(
+      (meal) =>
+          (meal['name'] ?? meal['meal_name']) ==
+          '${ApiTestHelper.mealPrefix}Manual',
+    );
+    expect((logged['calories'] as num).toDouble(), closeTo(321, 0.5));
   });
 
-  testWidgets('searches a food and logs it when the food DB is populated', (
-    tester,
-  ) async {
+  testWidgets('logs a searched food through the composer when the food DB '
+      'is populated', (tester) async {
     if (!await api.hasFoodSearchResults('chicken')) {
-      // The food table is empty on this server; there is nothing to search.
+      // No food data imported — nothing to search, so there is nothing to
+      // prove.
       return;
     }
     await api.cleanupTestMeals();
     final today = ApiTestHelper.isoDate();
     final before = await api.mealIdsOn(today);
-
     await launch(tester);
     await goToLog(tester);
 
-    final search = find.byKey(TestKeys.logSearch);
-    expect(search, findsOneWidget);
+    final search = find.byKey(TestKeys.composerSearch);
     await tester.tap(search);
     await tester.enterText(search, 'chicken');
-    await settle(tester, maxSeconds: 20);
+    // F2: poll for the FIRST result row rather than a fixed settle.
+    await waitFor(
+      tester,
+      find.byKey(TestKeys.composerFoodResult(0)),
+      reason: 'search results for chicken',
+    );
 
-    final first = find.byKey(TestKeys.foodResult(0));
+    final first = find.byKey(TestKeys.composerFoodResult(0));
     await reveal(tester, first);
     expect(first, findsOneWidget);
+    // tap = expand IN PLACE with the default amount primed…
     await tester.tap(first);
-    await settle(tester, maxSeconds: 15);
-
-    await tester.tap(find.byKey(TestKeys.logSaveMeal));
-    await settle(tester, maxSeconds: 15);
-
-    await goToToday(tester);
-    expect(find.byKey(TestKeys.todayEmpty), findsNothing);
+    await settle(tester);
+    final addButton = find
+        .descendant(of: first, matching: find.text('Add'))
+        .first;
+    await reveal(tester, addButton);
+    await tester.tap(addButton);
+    await waitFor(tester, find.text('1 item ·'), reason: 'the staged line');
+    await tester.tap(find.byKey(TestKeys.composerSave));
+    await waitFor(
+      tester,
+      find.byKey(TestKeys.loggedUndo),
+      reason: 'the logged snack',
+    );
 
     final added = (await api.mealIdsOn(today)).difference(before);
     expect(added, isNotEmpty);

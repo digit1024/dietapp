@@ -2,8 +2,11 @@ import 'package:dietapp/core/api/api_client.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/data/repositories/meal_repository.dart';
 import 'package:dietapp/domain/models/food.dart';
-import 'package:dietapp/features/log_meal/log_meal_screen.dart';
+import 'package:dietapp/domain/models/food_history.dart';
+import 'package:dietapp/features/composer/composer_controller.dart';
+import 'package:dietapp/features/composer/composer_sheet.dart';
 import 'package:dietapp/features/scan/review_product_screen.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -11,11 +14,11 @@ import '../../helpers/app_harness.dart';
 
 class _MockApiClient extends Mock implements ApiClient {}
 
-/// Same product, same 100 g logging amount, reached through the two logging
-/// paths. The review card offers it as a 100 g chip choice; the search panel
-/// models it as the implicit 100 g portion at quantity 1. The record carries
-/// the full macro quartet so the two wire bodies can be compared field by
-/// field; the missing-nutrient case is pinned by its own test below.
+/// The same catalog product at the same 100 g, logged through the two P6b
+/// surfaces: the barcode review card and the composer's search expansion.
+/// Both speak the SAME v2 wire (docs/STACK.md §4): a catalog line is
+/// `food_id` + grams and NOTHING else — snapshots are the server's job
+/// (snapshot-not-trusted), so the surfaces cannot diverge by construction.
 const _musliJson = {
   'id': 7,
   'description': 'Fruit musli',
@@ -36,7 +39,17 @@ void main() {
   setUp(() {
     client = _MockApiClient();
     when(() => client.postMap('/api/v1/meals', body: any(named: 'body')))
-        .thenAnswer((_) async => {'id': 42});
+        .thenAnswer(
+          (_) async => {
+            'id': 42,
+            'date': '2026-12-17',
+            'time': '12:00',
+            'meal_name': 'Fruit musli',
+            'quantity': 100,
+            'unit': 'g',
+            'calories': 360,
+          },
+        );
   });
 
   Map<String, dynamic> capturedBody() =>
@@ -48,12 +61,12 @@ void main() {
           ).captured.single
           as Map<String, dynamic>;
 
-  testWidgets('the review save POSTs the canonical wire body: unit g, gram '
-      'quantity, scaled macros (P3a item 9)', (tester) async {
+  testWidgets('the review save POSTs the v2 body: ONE catalog line, food_id '
+      '+ canonical grams, zero client macros', (tester) async {
     final food = Food.fromJson({
       ..._musliJson,
       'portion_options': [
-        {'key': 'serving', 'grams': 100.0},
+        {'key': '100g', 'grams': 100.0},
       ],
     });
     await pumpScreen(
@@ -67,52 +80,23 @@ void main() {
     await tester.pumpAndSettle();
 
     final body = capturedBody();
-    expect(body['unit'], 'g');
-    expect(body['quantity'], 100);
-    expect(body['meal_name'], 'Fruit musli');
     expect(body['date'], '2026-12-17');
+    expect(body['name'], 'Fruit musli');
     expect(body['time'], matches(RegExp(r'^\d{2}:\d{2}$')));
-    // 100 g of 360/9/66/6 per 100 g — the scaled macros, on the WIRE.
-    expect(body['calories'], closeTo(360, 0.01));
-    expect(body['protein'], closeTo(9, 0.01));
-    expect(body['carbs'], closeTo(66, 0.01));
-    expect(body['fat'], closeTo(6, 0.01));
-    expect(body.containsKey('mealName'), isFalse); // canonical keys only
+    expect(body.containsKey('meal_name'), isFalse); // v2 keys, no v1 flat
+    expect(body.containsKey('calories'), isFalse);
+    final item = (body['items'] as List).single as Map;
+    expect(item['food_id'], 7);
+    expect(item['grams'], 100);
+    expect(item.containsKey('unit'), isFalse); // g is the wire default (B2)
+    for (final key in ['calories', 'protein', 'carbs', 'fat']) {
+      expect(item.containsKey(key), isFalse, reason: '$key left the client');
+    }
   });
 
-  testWidgets('a nutrient the record does not carry stays ABSENT from the '
-      'wire body instead of turning into a zero', (tester) async {
-    final food = Food.fromJson({
-      'id': 7,
-      'description': 'Rice cakes',
-      'calories': 400.0,
-      'protein': 8.0,
-      'fat': 1.0, // carbs missing
-      'portion_options': [
-        {'key': 'serving', 'grams': 50.0},
-      ],
-    });
-    await pumpScreen(
-      tester,
-      ReviewProductScreen(food: food),
-      meals: MealRepository(client),
-      selectedDate: DateTime(2026, 12, 17),
-    );
-
-    await tapFinder(tester, find.byKey(TestKeys.reviewSave));
-    await tester.pumpAndSettle();
-
-    final body = capturedBody();
-    expect(body['quantity'], 50);
-    expect(body['calories'], closeTo(200, 0.01));
-    expect(body.containsKey('carbs'), isFalse); // null never becomes 0
-    expect(body['protein'], closeTo(4, 0.01));
-    expect(body['fat'], closeTo(0.5, 0.01));
-  });
-
-  testWidgets('N1 parity: the search panel sends the SAME macro body for the '
-      'same grams — the two logging paths cannot diverge', (tester) async {
-    // Path A: barcode review card, 100 g chosen directly.
+  testWidgets('the composer sends the SAME catalog line for the same '
+      'product + grams — the two surfaces cannot diverge', (tester) async {
+    // Path A: barcode review card at the 100 g portion.
     final reviewFood = Food.fromJson({
       ..._musliJson,
       'portion_options': [
@@ -120,46 +104,124 @@ void main() {
       ],
     });
     final foods = MockFoodRepository();
-    when(
-      () => foods.search(any()),
-    ).thenAnswer((_) async => (total: 1, items: [Food.fromJson(_musliJson)]));
-    when(() => foods.getById(any()))
-        .thenAnswer((_) async => Food.fromJson(_musliJson));
-    final reviewMeals = MealRepository(client);
+    when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
+        .thenAnswer(
+          (_) async =>
+              FoodSearchPage(total: 1, items: [Food.fromJson(_musliJson)]),
+        );
+    // Both pumpScreen calls pass the SAME override shape: the harness rebuilds
+    // one root ProviderScope and Riverpod forbids changing its override count.
     await pumpScreen(
       tester,
       ReviewProductScreen(food: reviewFood),
-      meals: reviewMeals,
-      foods: foods, // same override shape for both pumpScreens
+      meals: MealRepository(client),
+      foods: foods,
       selectedDate: DateTime(2026, 12, 17),
     );
     await tapFinder(tester, find.byKey(TestKeys.reviewSave));
     await tester.pumpAndSettle();
     final reviewBody = Map<String, dynamic>.from(capturedBody());
 
-    // Path B: food search panel, 100 g portion × quantity 1.
+    // Drain the review path's 4 s undo snackbar — it would otherwise cover
+    // the composer's totals bar in the second host.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // Path B: composer — search, tap the result, add at the default 100 g.
+    final secondClient = _MockApiClient();
+    when(() => secondClient.postMap('/api/v1/meals', body: any(named: 'body')))
+        .thenAnswer(
+          (_) async => {
+            'id': 43,
+            'date': '2026-12-17',
+            'time': '12:00',
+            'meal_name': 'Fruit musli',
+            'quantity': 100,
+            'unit': 'g',
+            'calories': 360,
+          },
+        );
     await pumpScreen(
       tester,
-      const LogMealScreen(),
-      meals: MealRepository(client),
+      Scaffold(
+        body: ComposerHost(
+          args: ComposerOpenArgs(mode: ComposerMode.create, date: '2026-12-17'),
+        ),
+      ),
+      meals: MealRepository(secondClient),
       foods: foods,
       selectedDate: DateTime(2026, 12, 17),
     );
-    await tester.enterText(find.byKey(TestKeys.logSearch), 'musli');
-    await tester.pump(const Duration(milliseconds: 450));
+    await enterTextAt(tester, TestKeys.composerSearch, 'musli');
+    await tester.pump(const Duration(milliseconds: 350)); // debounce 300
     await tester.pumpAndSettle();
-    await tapFinder(tester, find.byKey(TestKeys.foodResult(0)));
-    // Default: the first portion (100 g) at quantity 1 — same total grams.
-    await tapFinder(tester, find.byKey(TestKeys.logSaveMeal));
+    await tapFinder(tester, find.byKey(TestKeys.composerFoodResult(0)));
+    // Default portion (no serving option → 100 g) primed in the field.
+    await tapFinder(
+      tester,
+      find.byKey(TestKeys.composerExpansionAdd('food-7')),
+    );
     await tester.pumpAndSettle();
-    final panelBody = capturedBody();
+    await tapFinder(tester, find.byKey(TestKeys.composerSave));
+    await tester.pumpAndSettle();
 
-    for (final key in ['calories', 'protein', 'carbs', 'fat']) {
-      expect(panelBody[key], reviewBody[key], reason: '$key diverged');
-    }
-    expect(panelBody['meal_name'], reviewBody['meal_name']);
-    // The units DIFFER by design (portion modifier vs canonical g) — the
-    // macro math is what must never diverge.
-    expect(reviewBody['unit'], 'g');
+    final composerBody =
+        verify(
+              () => secondClient.postMap(
+                '/api/v1/meals',
+                body: captureAny(named: 'body'),
+              ),
+            ).captured.single
+            as Map<String, dynamic>;
+    final composerItem = (composerBody['items'] as List).single as Map;
+    final reviewItem = (reviewBody['items'] as List).single as Map;
+    expect(composerItem, reviewItem); // {food_id: 7, grams: 100} both
+    expect(composerBody['date'], reviewBody['date']);
+    expect(composerBody['time'], matches(RegExp(r'^\d{2}:\d{2}$')));
+  });
+
+  testWidgets('a free-text line carries its OWN per-100 macros; a mixed '
+      'meal sends both kinds and the template hint never blocks save', (
+    tester,
+  ) async {
+    final client2 = _MockApiClient();
+    when(() => client2.postMap('/api/v1/meals', body: any(named: 'body')))
+        .thenAnswer((_) async => {'id': 44});
+    await pumpScreen(
+      tester,
+      Scaffold(
+        body: ComposerHost(
+          args: ComposerOpenArgs(mode: ComposerMode.create, date: '2026-12-17'),
+        ),
+      ),
+      meals: MealRepository(client2),
+      foods: MockFoodRepository(),
+      selectedDate: DateTime(2026, 12, 17),
+    );
+    await tapFinder(tester, find.byKey(TestKeys.composerManualAdd));
+    await enterTextAt(tester, TestKeys.manualLineLabel, 'Goulash soup');
+    await enterTextAt(tester, TestKeys.manualLineGrams, '250');
+    await enterTextAt(tester, TestKeys.manualLineCalories, '80');
+    await enterTextAt(tester, TestKeys.manualLineProtein, '5');
+    await tapFinder(tester, find.byKey(TestKeys.manualLineAdd));
+    await tester.pumpAndSettle();
+    await tapFinder(tester, find.byKey(TestKeys.composerSave));
+    await tester.pumpAndSettle();
+
+    final body =
+        verify(
+              () => client2.postMap(
+                '/api/v1/meals',
+                body: captureAny(named: 'body'),
+              ),
+            ).captured.single
+            as Map<String, dynamic>;
+    final item = (body['items'] as List).single as Map;
+    expect(item['label'], 'Goulash soup');
+    expect(item['grams'], 250);
+    expect(item.containsKey('unit'), isFalse); // g is the wire default
+    expect(item['calories'], 80);
+    expect(item['protein'], 5);
+    expect(item.containsKey('food_id'), isFalse);
   });
 }

@@ -209,12 +209,63 @@ class CountingMealRepository implements MealRepository {
     return WeeklySummary.fromJson({'end_date': endDate, 'days': days});
   }
 
-  @override
-  Future<Meal> createMeal(Meal meal) async => meal;
+  int createV2Calls = 0;
+  Map<String, dynamic>? lastCreateBody;
+  int patchCalls = 0;
+  int? patchedId;
+  Map<String, dynamic>? lastPatchBody;
+  int relogCalls = 0;
+  int? reloggedId;
+  String? relogDate;
+  Meal? createResult;
 
   @override
-  Future<Meal> updateMeal(Meal meal) async => meal;
+  Future<Meal> getMeal(int id) async =>
+      createResult ?? _fallback(id, 'Stored meal');
+
+  @override
+  Future<Meal> createMealV2(Map<String, dynamic> body) async {
+    createV2Calls++;
+    lastCreateBody = body;
+    return createResult ?? _mealFromBody(7, body);
+  }
+
+  @override
+  Future<Meal> patchMeal(int id, Map<String, dynamic> body) async {
+    patchCalls++;
+    patchedId = id;
+    lastPatchBody = body;
+    return _mealFromBody(id, body);
+  }
+
+  @override
+  Future<Meal> relogMeal(int id, {String? date}) async {
+    relogCalls++;
+    reloggedId = id;
+    relogDate = date;
+    return _fallback(id, 'Re-logged meal');
+  }
 
   @override
   Future<void> deleteMeal(int id) async {}
+
+  Meal _fallback(int id, String name) => Meal(
+    id: id,
+    date: '2026-12-19',
+    time: '12:00',
+    mealName: name,
+    quantity: 1,
+    unit: 'serving',
+    calories: 100,
+  );
+
+  Meal _mealFromBody(int id, Map<String, dynamic> body) => Meal(
+    id: id,
+    date: (body['date'] as String?) ?? '2026-12-19',
+    time: (body['time'] as String?) ?? '12:00',
+    mealName: (body['name'] as String?) ?? 'Composer meal',
+    quantity: 1,
+    unit: 'serving',
+    calories: 42,
+  );
 }

@@ -273,8 +273,8 @@ void main() {
           days: any(named: 'days'),
         ),
       );
-      verifyNever(() => meals.createMeal(any()));
-      verifyNever(() => meals.updateMeal(any()));
+      verifyNever(() => meals.createMealV2(any()));
+      verifyNever(() => meals.patchMeal(any(), any()));
       verifyNever(() => meals.deleteMeal(any()));
       verifyNever(() => settings.fetch());
       verifyNever(

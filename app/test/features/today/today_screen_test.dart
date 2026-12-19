@@ -1,6 +1,7 @@
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/daily_summary.dart';
+import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/features/today/today_screen.dart';
 import 'package:flutter/material.dart';
@@ -224,5 +225,143 @@ void main() {
     );
 
     expect(find.byKey(TestKeys.todayPersonalizeCard), findsNothing);
+  });
+
+  group('P6b card expand / edit / re-log', () {
+    DailySummary composite() => DailySummary.fromJson({
+      'date': '2026-12-09',
+      'meal_count': 1,
+      'total_calories': 660,
+      'meals': [
+        {
+          'id': 9,
+          'date': '2026-12-09',
+          'time': '12:30',
+          'meal_name': 'Wrap night',
+          'name': 'Wrap night',
+          'quantity': 1,
+          'unit': 'serving',
+          'calories': 660,
+          'meal_type': 'lunch',
+          'items': [
+            {
+              'id': 1,
+              'position': 1,
+              'label': 'Tortilla',
+              'grams': 120,
+              'unit': 'g',
+              'food_id': 4,
+              'macro_snapshot': {'calories': 300.0},
+              'macros': {'calories': 360},
+            },
+            {
+              'id': 2,
+              'position': 2,
+              'label': 'Sztuka legacy',
+              'grams': 2,
+              'unit': 'sztuka',
+              'macro_snapshot': {'calories': 15000.0},
+              'macros': {'calories': 300},
+            },
+          ],
+          'totals': {'calories': 660},
+        },
+      ],
+    });
+
+    Future<void> pumpComposite(WidgetTester tester) async {
+      when(() => meals.getDailySummary(any()))
+          .thenAnswer((_) async => composite());
+      await pumpScreen(
+        tester,
+        const TodayScreen(),
+        meals: meals,
+        selectedDate: selected,
+      );
+    }
+
+    testWidgets('a tile tap expands the READ-ONLY items panel with Edit + '
+        'Re-log; legacy units render verbatim', (tester) async {
+      await pumpComposite(tester);
+      expect(find.byKey(TestKeys.mealItemsPanel(9)), findsNothing);
+      await tapFinder(tester, find.byKey(TestKeys.mealTile(9)));
+      expect(find.byKey(TestKeys.mealItemsPanel(9)), findsOneWidget);
+      expect(
+        find.textContaining('Tortilla · 120 g · 360 kcal'),
+        findsOneWidget,
+      );
+      // the frozen legacy line keeps its stored unit, un-converted
+      expect(
+        find.textContaining('Sztuka legacy · 2 sztuka · 300 kcal'),
+        findsOneWidget,
+      );
+      expect(find.byKey(TestKeys.mealEdit(9)), findsOneWidget);
+      expect(find.byKey(TestKeys.mealRelog(9)), findsOneWidget);
+    });
+
+    testWidgets('Edit opens the composer seeded from the meal items', (
+      tester,
+    ) async {
+      await pumpComposite(tester);
+      await tapFinder(tester, find.byKey(TestKeys.mealTile(9)));
+      await tapFinder(tester, find.byKey(TestKeys.mealEdit(9)));
+      expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
+      expect(find.text('2 items ·'), findsOneWidget);
+      expect(find.text('Edit meal'), findsOneWidget);
+      // H2: opening a LOGGED meal shows the wire totals at once — the line
+      // previews seed from macro_snapshot, not 0 kcal. (Scoped: the tile and
+      // group header legitimately render the same number.)
+      expect(
+        find.descendant(
+          of: find.byKey(TestKeys.composerSheet),
+          matching: find.text('660 kcal'),
+        ),
+        findsOneWidget,
+      );
+      // (the P/C/F strip only knows what the snapshots carry; this fixture's
+      // legacy line has calories-only snapshots, which is honest)
+      // cancel semantics: back over an UNCHANGED composer exits with no draft
+      await tester.binding.handlePopRoute(); // collapse none → focus none →
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.composerSheet), findsNothing);
+      verifyNever(() => meals.createMealV2(any()));
+    });
+
+    testWidgets('Re-log POSTs the copy and offers undo (server carries '
+        'snapshots)', (tester) async {
+      when(() => meals.relogMeal(any(), date: any(named: 'date'))).thenAnswer(
+        (_) async => Meal.fromJson({
+          'id': 10,
+          'date': '2026-12-09',
+          'time': '20:15',
+          'meal_name': 'Wrap night',
+        }),
+      );
+      when(() => meals.deleteMeal(any())).thenAnswer((_) async {});
+      await pumpComposite(tester);
+      await tapFinder(tester, find.byKey(TestKeys.mealTile(9)));
+      await tapFinder(tester, find.byKey(TestKeys.mealRelog(9)));
+      await tester.pumpAndSettle();
+      verify(() => meals.relogMeal(9, date: null)).called(1);
+      expect(find.textContaining('Re-logged Wrap night'), findsOneWidget);
+      await tapFinder(tester, find.text('Undo'));
+      await tester.pumpAndSettle();
+      verify(() => meals.deleteMeal(10)).called(1);
+    });
+
+    testWidgets('every group header carries the slot "+" composer', (
+      tester,
+    ) async {
+      await pumpToday(tester);
+      for (final type in ['breakfast', 'lunch', 'dinner']) {
+        expect(find.byKey(TestKeys.groupAddSlot(type)), findsOneWidget);
+      }
+      await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
+      expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
+      // the slot primes the type band's default time
+      expect(find.text('12:30'), findsWidgets);
+      // sheet title + the FAB label both read "Log meal"
+      expect(find.text('Log meal'), findsWidgets);
+    });
   });
 }

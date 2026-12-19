@@ -278,7 +278,7 @@ void main() {
   test('listRecipes maps global recipes', () async {
     when(
       () => client.getMap(
-        '/api/v1/admin/recipes',
+        '/api/v1/admin/templates',
         queryParameters: any(named: 'queryParameters'),
       ),
     ).thenAnswer(
@@ -295,7 +295,7 @@ void main() {
 
   test('createRecipe posts the create payload', () async {
     when(
-      () => client.postMap('/api/v1/admin/recipes', body: any(named: 'body')),
+      () => client.postMap('/api/v1/admin/templates', body: any(named: 'body')),
     ).thenAnswer((_) async => recipeJson(id: 20));
 
     final recipe = await repository.createRecipe(
@@ -309,7 +309,7 @@ void main() {
     final body =
         verify(
               () => client.postMap(
-                '/api/v1/admin/recipes',
+                '/api/v1/admin/templates',
                 body: captureAny(named: 'body'),
               ),
             ).captured.single
@@ -323,7 +323,8 @@ void main() {
 
   test('updateRecipe puts to the id path', () async {
     when(
-      () => client.putMap('/api/v1/admin/recipes/3', body: any(named: 'body')),
+      () =>
+          client.putMap('/api/v1/admin/templates/3', body: any(named: 'body')),
     ).thenAnswer((_) async => recipeJson(id: 3));
 
     await repository.updateRecipe(
@@ -331,16 +332,17 @@ void main() {
       const Recipe(id: 3, name: 'Edited', servings: 1),
     );
     verify(
-      () => client.putMap('/api/v1/admin/recipes/3', body: any(named: 'body')),
+      () =>
+          client.putMap('/api/v1/admin/templates/3', body: any(named: 'body')),
     ).called(1);
   });
 
   test('deleteRecipe deletes the id path', () async {
-    when(() => client.deleteForEmpty('/api/v1/admin/recipes/4'))
+    when(() => client.deleteForEmpty('/api/v1/admin/templates/4'))
         .thenAnswer((_) async {});
 
     await repository.deleteRecipe(4);
-    verify(() => client.deleteForEmpty('/api/v1/admin/recipes/4')).called(1);
+    verify(() => client.deleteForEmpty('/api/v1/admin/templates/4')).called(1);
   });
 
   test('propagates ApiException (403/409/422) unchanged', () async {

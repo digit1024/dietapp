@@ -48,7 +48,7 @@ void main() {
     test('sends scope/pagination, omits a blank q and maps the page', () async {
       when(
         () => client.getMap(
-          '/api/v1/recipes',
+          '/api/v1/templates',
           queryParameters: any(named: 'queryParameters'),
         ),
       ).thenAnswer(
@@ -64,7 +64,7 @@ void main() {
       final params =
           verify(
                 () => client.getMap(
-                  '/api/v1/recipes',
+                  '/api/v1/templates',
                   queryParameters: captureAny(named: 'queryParameters'),
                 ),
               ).captured.single
@@ -80,7 +80,7 @@ void main() {
     test('forwards a trimmed q and the shared scope', () async {
       when(
         () => client.getMap(
-          '/api/v1/recipes',
+          '/api/v1/templates',
           queryParameters: any(named: 'queryParameters'),
         ),
       ).thenAnswer((_) async => {'total': 0, 'items': <dynamic>[]});
@@ -90,7 +90,7 @@ void main() {
       final params =
           verify(
                 () => client.getMap(
-                  '/api/v1/recipes',
+                  '/api/v1/templates',
                   queryParameters: captureAny(named: 'queryParameters'),
                 ),
               ).captured.single
@@ -101,7 +101,7 @@ void main() {
   });
 
   test('get maps a single recipe', () async {
-    when(() => client.getMap('/api/v1/recipes/7'))
+    when(() => client.getMap('/api/v1/templates/7'))
         .thenAnswer((_) async => recipeJson(id: 7, name: 'Rice'));
 
     final recipe = await repository.get(7);
@@ -110,7 +110,7 @@ void main() {
   });
 
   test('create posts the create payload', () async {
-    when(() => client.postMap('/api/v1/recipes', body: any(named: 'body')))
+    when(() => client.postMap('/api/v1/templates', body: any(named: 'body')))
         .thenAnswer((_) async => recipeJson(id: 20));
 
     final recipe = await repository.create(
@@ -125,7 +125,7 @@ void main() {
     final body =
         verify(
               () => client.postMap(
-                '/api/v1/recipes',
+                '/api/v1/templates',
                 body: captureAny(named: 'body'),
               ),
             ).captured.single
@@ -138,7 +138,7 @@ void main() {
   });
 
   test('update puts the partial payload to the id path', () async {
-    when(() => client.putMap('/api/v1/recipes/3', body: any(named: 'body')))
+    when(() => client.putMap('/api/v1/templates/3', body: any(named: 'body')))
         .thenAnswer((_) async => recipeJson(id: 3, name: 'Updated'));
 
     await repository.update(
@@ -149,7 +149,7 @@ void main() {
     final body =
         verify(
               () => client.putMap(
-                '/api/v1/recipes/3',
+                '/api/v1/templates/3',
                 body: captureAny(named: 'body'),
               ),
             ).captured.single
@@ -160,16 +160,16 @@ void main() {
   });
 
   test('delete calls the empty-body delete on the id path', () async {
-    when(() => client.deleteForEmpty('/api/v1/recipes/4'))
+    when(() => client.deleteForEmpty('/api/v1/templates/4'))
         .thenAnswer((_) async {});
 
     await repository.delete(4);
-    verify(() => client.deleteForEmpty('/api/v1/recipes/4')).called(1);
+    verify(() => client.deleteForEmpty('/api/v1/templates/4')).called(1);
   });
 
   test('log posts date/time/servings and maps the created meal', () async {
     when(
-      () => client.postMap('/api/v1/recipes/9/log', body: any(named: 'body')),
+      () => client.postMap('/api/v1/templates/9/log', body: any(named: 'body')),
     ).thenAnswer(
       (_) async => {
         'id': 55,
@@ -192,7 +192,7 @@ void main() {
     final body =
         verify(
               () => client.postMap(
-                '/api/v1/recipes/9/log',
+                '/api/v1/templates/9/log',
                 body: captureAny(named: 'body'),
               ),
             ).captured.single
@@ -204,7 +204,7 @@ void main() {
   });
 
   test('propagates ApiException from the client unchanged', () async {
-    when(() => client.getMap('/api/v1/recipes/1')).thenThrow(
+    when(() => client.getMap('/api/v1/templates/1')).thenThrow(
       ApiException('Recipe not found', code: 'not_found', statusCode: 404),
     );
 

@@ -12,11 +12,14 @@ import '../../helpers/app_harness.dart';
 void main() {
   late MockMealRepository meals;
 
-  setUpAll(registerFallbacks);
+  setUpAll(() {
+    registerFallbacks();
+    registerFallbackValue(<String, dynamic>{});
+  });
 
   setUp(() {
     meals = MockMealRepository();
-    when(() => meals.createMeal(any()))
+    when(() => meals.createMealV2(any()))
         .thenAnswer((_) async => Meal.fromJson({'id': 11}));
   });
 
@@ -57,19 +60,34 @@ void main() {
     expect(fieldValue(tester, TestKeys.manualName), 'Oat crunch');
   });
 
-  testWidgets('submitting logs the meal and routes to the day', (tester) async {
+  testWidgets('P6b: submitting POSTS a v2 ONE-line free-text body, converting '
+      'the typed per-MEAL macros to the per-100 wire basis', (tester) async {
     await pumpMiss(tester, const ScanMissPayload('4001234500008'));
     await enterTextAt(tester, TestKeys.manualName, 'Oat crunch');
-    await enterTextAt(tester, TestKeys.manualCalories, '210');
+    await enterTextAt(tester, TestKeys.manualQuantity, '70');
+    await enterTextAt(tester, TestKeys.manualCalories, '280');
     await tapFinder(tester, find.byKey(TestKeys.missSubmit));
     await tester.pumpAndSettle();
 
-    final meal =
-        verify(() => meals.createMeal(captureAny())).captured.single as Meal;
-    expect(meal.mealName, 'Oat crunch');
-    expect(meal.calories, 210);
-    expect(meal.date, '2026-12-17');
+    final body =
+        verify(() => meals.createMealV2(captureAny())).captured.single
+            as Map<String, dynamic>;
+    expect(body['date'], '2026-12-17');
+    expect(body['name'], 'Oat crunch');
+    final item = (body['items'] as List).single as Map;
+    expect(item['label'], 'Oat crunch');
+    expect(item['grams'], 70);
+    expect(item['unit'], 'serving'); // the blank form unit rides along
+    expect(item['calories'], closeTo(400, 0.01)); // 280 × 100 / 70
+    expect(item.containsKey('food_id'), isFalse); // manual line, no catalog id
     expect(find.text('stub:/today'), findsOneWidget);
+  });
+
+  testWidgets('the ladder keeps its final rung: Create custom food', (
+    tester,
+  ) async {
+    await pumpMiss(tester, const ScanMissPayload('4001234500008'));
+    expect(find.byKey(TestKeys.composerCustomEntry), findsOneWidget);
   });
 
   testWidgets('validation keeps the user on the form (no silent failure)', (
@@ -78,7 +96,7 @@ void main() {
     await pumpMiss(tester, const ScanMissPayload('4001234500008'));
     await tapFinder(tester, find.byKey(TestKeys.missSubmit));
     await tester.pumpAndSettle();
-    verifyNever(() => meals.createMeal(any()));
+    verifyNever(() => meals.createMealV2(any()));
     expect(find.text('Enter a meal name'), findsOneWidget);
   });
 }

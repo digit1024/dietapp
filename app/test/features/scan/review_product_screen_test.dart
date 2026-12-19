@@ -51,11 +51,14 @@ Food _musli({
 void main() {
   late MockMealRepository meals;
 
-  setUpAll(registerFallbacks);
+  setUpAll(() {
+    registerFallbacks();
+    registerFallbackValue(<String, dynamic>{});
+  });
 
   setUp(() {
     meals = MockMealRepository();
-    when(() => meals.createMeal(any()))
+    when(() => meals.createMealV2(any()))
         .thenAnswer((_) async => Meal.fromJson({'id': 9}));
   });
 
@@ -125,34 +128,33 @@ void main() {
     expect(fieldValue(tester, TestKeys.reviewGramsField), '250');
   });
 
-  testWidgets('save logs unit g with grams quantity and scaled macros', (
-    tester,
-  ) async {
+  testWidgets('P6b: save POSTs the v2 composite body — ONE catalog line, '
+      'food_id + canonical grams, NO client macros', (tester) async {
     await pumpReview(tester, _musli());
-    // serving = 40 g → kcal 360 * 0.4 = 144, protein 3.6, carbs 26.4, fat 2.4
     await tapFinder(tester, find.byKey(TestKeys.reviewSave));
     await tester.pumpAndSettle();
 
-    final meal =
-        verify(() => meals.createMeal(captureAny())).captured.single as Meal;
-    expect(meal.unit, 'g'); // flaw #4 fix: canonical gram unit, always
-    expect(meal.quantity, 40);
-    expect(
-      meal.mealName,
-      'Fruit musli',
-    ); // display name (the server resolved it)
-    expect(meal.date, '2026-12-17');
-    expect(meal.calories, closeTo(144, 0.01));
-    expect(meal.protein, closeTo(3.6, 0.01));
-    expect(meal.carbs, closeTo(26.4, 0.01));
-    expect(meal.fat, closeTo(2.4, 0.01));
+    final body =
+        verify(() => meals.createMealV2(captureAny())).captured.single
+            as Map<String, dynamic>;
+    expect(body['date'], '2026-12-17');
+    expect(body['time'], matches(RegExp(r'^\d{2}:\d{2}$')));
+    expect(body['name'], 'Fruit musli');
+    final item = (body['items'] as List).single as Map;
+    expect(item['food_id'], 7);
+    expect(item['grams'], 40); // the chosen portion, canonical grams
+    expect(item.containsKey('unit'), isFalse); // g is the wire default (B2)
+    // snapshot-not-trusted: the client sends NO macros for catalog lines.
+    for (final key in ['calories', 'protein', 'carbs', 'fat']) {
+      expect(item.containsKey(key), isFalse, reason: '$key leaked client-side');
+    }
     // The journey ends in the logged day, not a dangling screen.
     expect(find.text('stub:/today'), findsOneWidget);
   });
 
   testWidgets('a failed save shows the error, keeps the card, and re-arms '
       'the button (no silent loss, no navigation)', (tester) async {
-    when(() => meals.createMeal(any())).thenThrow(
+    when(() => meals.createMealV2(any())).thenThrow(
       ApiException('The server rejected the meal', code: 'validation_error'),
     );
     await pumpReview(tester, _musli());
@@ -170,7 +172,7 @@ void main() {
     expect(button.onPressed, isNotNull);
 
     // A corrected retry lands the meal.
-    when(() => meals.createMeal(any()))
+    when(() => meals.createMealV2(any()))
         .thenAnswer((_) async => Meal.fromJson({'id': 10}));
     await tapFinder(tester, find.byKey(TestKeys.reviewSave));
     await tester.pumpAndSettle();

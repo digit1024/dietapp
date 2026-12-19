@@ -293,6 +293,7 @@ Future<void> pumpScreen(
         builder: (_, state) => StubScreen(
           state.extra is ScanMissPayload
               ? 'stub:/scan/manual/${(state.extra as ScanMissPayload).code}'
+                    '${(state.extra as ScanMissPayload).pick ? ':pick' : ''}'
               : 'stub:/scan/manual/-',
         ),
       ),
