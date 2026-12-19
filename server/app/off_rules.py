@@ -27,7 +27,7 @@ Contents:
 * Display-preference SQL fragments — ONE textual source for the deterministic
   display-row pick: ``legacy_display_order_sql()`` (the ``(lang='en') DESC,
   lang`` rule the retired ``foods_legacy`` view, the 0007 downgrade and
-  ``recipes.py`` share byte-exactly — the view itself is dropped by 0008, its
+  ``templates.py`` share byte-exactly — the view itself is dropped by 0008, its
   textual copies live on only in the immutable migrations, pinned verbatim by
   ``test_off_normalize``) and ``lang_tier_sql()`` (the P2 user-language
   fallback chain: user lang → product main lang → any real lang → ``xx`` last,
@@ -276,13 +276,54 @@ def user_display_order_sql(lang_expr: str, main_expr: str) -> str:
 
 
 # The pre-P2 (legacy) rule, VERBATIM as the (P3b-retired) foods_legacy view
-# LATERAL, the 0007 downgrade backfill and recipes.py all order: prefer 'en',
-# else lowest lang. recipes.py builds its subquery from this function so the
+# LATERAL, the 0007 downgrade backfill and templates.py all order: prefer 'en',
+# else lowest lang. templates.py builds its subquery from this function so the
 # two copies cannot drift; the textual copies inside 0007 and 0008's downgrade
 # STAY (migration history is immutable) and are pinned verbatim equal to each
 # other by tests/test_off_normalize.py.
 def legacy_display_order_sql(alias: str = "t") -> str:
     return f"({alias}.lang = 'en') DESC, {alias}.lang"
+
+
+# --- custom-food visibility (P6a) ---------------------------------------------
+
+def custom_visibility_sql(alias: str) -> str:
+    """The one predicate that decides which ``foods`` rows a USER may discover
+    (docs/STACK.md §4/§6a, plan P6a): everything that is not ``custom`` stays
+    shared exactly as before; a ``custom`` row stamped with
+    ``origin_data.created_by`` (every POST /foods row) is visible ONLY to its
+    creator; a ``custom`` row WITHOUT the stamp is legacy shared content —
+    the 0010 legacy-Sample cohort was already searchable for everyone pre-P6,
+    and a shared template's lines must stay renderable by detail reads.
+
+    The stamp binds as TEXT (``origin_data->>'created_by' = %s`` with
+    ``str(user_id)``): a jsonb number and a jsonb string both surface through
+    ``->>`` as the same digits, so the comparison can never cast-fail on junk.
+    Use for single-row reads (detail/barcode/snapshot lookups), where the
+    ``alias`` row is already in the plan. The search chains use
+    ``hidden_custom_not_in_sql`` instead — same partition, one initplan.
+    """
+    return (
+        f"({alias}.source <> 'custom'"
+        f" OR NOT (COALESCE({alias}.origin_data, '{{}}'::jsonb) ? 'created_by')"
+        f" OR {alias}.origin_data->>'created_by' = %s)"
+    )
+
+
+def hidden_custom_not_in_sql(food_id_expr: str) -> str:
+    """Search-chain form of the SAME rule, shaped for the rank legs: a
+    NON-correlated NOT IN over the (tiny, stamped-``custom`` only) hidden id
+    set. The subquery is an initplan evaluated once per statement — no
+    per-candidate PK probe, no forced ``foods`` join in the trigram scans —
+    so the P2 tier-chain plan shape (docs/STACK.md §6a) is untouched for
+    OFF/FDC traffic. Binds ONE parameter: the caller's user id as text.
+    ``id`` is never NULL so NOT IN can no-op on a NULL list element."""
+    return (
+        f"{food_id_expr} NOT IN (SELECT c.id FROM foods c"
+        "   WHERE c.source = 'custom'"
+        "     AND COALESCE(c.origin_data, '{}'::jsonb) ? 'created_by'"
+        "     AND c.origin_data->>'created_by' IS DISTINCT FROM %s)"
+    )
 
 
 def scan_miss_insert_sql() -> str:

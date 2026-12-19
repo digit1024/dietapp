@@ -137,6 +137,14 @@ class Settings(BaseSettings):
     # — it exists to stop a scripted flood, not to throttle honest shopping.
     scan_miss_rate_max: int = 30
 
+    # P6a (custom foods): per-user budget of POST /foods over
+    # RATE_LIMIT_WINDOW_SECONDS (write-amplifier guard, the scan-miss pattern)
+    # and the instance default for the PER-USER custom-food quota — the quota
+    # reuses the template mechanism (users.max_private_recipes override when
+    # non-null, else this default; docs/STACK.md §4 Foods).
+    custom_food_rate_max: int = 20
+    max_custom_foods_default: int = 500
+
     @field_validator("db_schema")
     @classmethod
     def _validate_db_schema(cls, v: str) -> str:

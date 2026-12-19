@@ -6,15 +6,56 @@ HTTP); this is the single mapping onto status codes and the standard
 and safe: a raw psycopg error (SQL, constraint DDL, server details) must
 never reach a client — unique violations arrive here pre-translated to
 DuplicateField by users.create_user.
+
+P6a additions: `validation_http` lets a router that validates a shape-
+dispatched body itself (POST /meals v1/v2 union) answer pydantic failures in
+the IDENTICAL 422 envelope the global RequestValidationError handler produces
+(the sanitiser `_json_safe` moved here with that duty; app.main imports it
+back, keeping its historical module path).
 """
 
-from fastapi import HTTPException
+import math
+from typing import Any
 
-from .. import profile, recipes, tokens, users
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from pydantic import ValidationError
+
+from .. import aggregate, foods, profile, templates, tokens, users
 
 
 def error_envelope(code: str, message: str, details: dict | None = None) -> dict:
     return {"code": code, "message": message, "details": details or {}}
+
+
+def json_safe(value: Any) -> Any:
+    """Recursively strip anything a JSON response body cannot carry.
+
+    (Moved verbatim from app/main.py, where the global 422 handler still
+    imports it under the historical name `_json_safe`; shape-dispatched
+    routers validating a body themselves need the same guarantee.)"""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else repr(value)
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    return repr(value)
+
+
+def validation_http(exc: ValidationError) -> HTTPException:
+    """A manually-raised pydantic validation failure → the standard 422
+    envelope, byte-comparable to the global handler's output."""
+    return HTTPException(
+        status_code=422,
+        detail=error_envelope(
+            "validation_error",
+            "Request validation failed",
+            {"errors": json_safe(jsonable_encoder(exc.errors()))},
+        ),
+    )
 
 
 def translate_user_error(exc: users.UserError) -> HTTPException:
@@ -96,35 +137,64 @@ def translate_token_error(exc: tokens.TokenError) -> HTTPException:
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))
 
 
-def translate_recipe_error(exc: recipes.RecipeError) -> HTTPException:
-    """Recipe-domain errors → HTTP. Nothing here echoes SQL or internals.
+def translate_template_error(exc: Exception) -> HTTPException:
+    """Template-domain errors → HTTP (P6a rename of translate_recipe_error;
+    the ENVELOPES are unchanged — old clients keep their codes). Nothing here
+    echoes SQL or internals.
 
-    * unknown food id: 422 `invalid_food` (a referenced entity does not exist;
-      details lists the offending ids)
-    * private-recipe quota hit: 409 `quota_exceeded` (details carries the limit)
+    Also accepts the meals-domain errors the composite log path can raise
+    (aggregate.MealUnknownFood / aggregate.InvalidMeal): same mappings, one
+    funnel.
+
+    * unknown food id: 422 `invalid_food` (a referenced entity does not exist
+      — or is invisible to the caller; details lists the offending ids)
+    * private-template quota hit: 409 `quota_exceeded` (details carries the
+      limit; the users.max_private_recipes column name predates the rename)
     * anything else from the domain validator: 422 `validation_error`
     """
-    if isinstance(exc, recipes.QuotaExceeded):
+    if isinstance(exc, (templates.QuotaExceeded,)):
         return HTTPException(
             409,
             error_envelope(
                 "quota_exceeded",
-                "Private recipe limit reached",
+                "Private template limit reached",
                 {"limit": exc.limit},
             ),
         )
-    if isinstance(exc, recipes.UnknownFood):
+    if isinstance(exc, (templates.UnknownFood, aggregate.MealUnknownFood)):
         return HTTPException(
             422,
             error_envelope(
                 "invalid_food",
-                "Recipe references a food that does not exist",
+                "Template references a food that does not exist",
                 {"food_ids": exc.food_ids},
             ),
         )
-    if isinstance(exc, recipes.InvalidRecipe):
+    if isinstance(exc, (templates.InvalidTemplate, aggregate.InvalidMeal)):
         return HTTPException(
             422, error_envelope("validation_error", str(exc), {"field": exc.field})
         )
     # Unknown domain error: generic 500 envelope, no internals.
+    return HTTPException(500, error_envelope("internal_error", "Internal server error"))
+
+
+def translate_food_error(exc: foods.FoodError) -> HTTPException:
+    """Custom-food domain errors → HTTP (P6a).
+
+    * quota hit: 409 `quota_exceeded` (same envelope as templates — one
+      machine token for "storage quota", details carries the limit)
+    * shape violation: 422 `validation_error` with the offending field."""
+    if isinstance(exc, foods.CustomQuotaExceeded):
+        return HTTPException(
+            409,
+            error_envelope(
+                "quota_exceeded",
+                "Custom food limit reached",
+                {"limit": exc.limit},
+            ),
+        )
+    if isinstance(exc, foods.InvalidCustomFood):
+        return HTTPException(
+            422, error_envelope("validation_error", str(exc), {"field": exc.field})
+        )
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))

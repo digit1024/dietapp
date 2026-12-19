@@ -306,7 +306,7 @@ async def record_audit(conn, actor_id: int | None, action: str, target_user_id: 
                        detail: str | None = None) -> None:
     """Append one admin_audit_log row. `actor_id` is NULL for operations that
     did not come from an API admin session (e.g. scripts/manage_users.py).
-    `target_user_id` is NULL when no account is affected (global-recipe and
+    `target_user_id` is NULL when no account is affected (global-template and
     runtime-flag changes). `detail` must never contain a password, hash, or
     token."""
     await conn.execute(

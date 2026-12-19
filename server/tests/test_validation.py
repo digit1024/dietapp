@@ -36,8 +36,12 @@ from app.models import (
     MealUpdate,
     PreferencesIn,
     QuotaIn,
-    RecipeCreate,
-    RecipeUpdate,
+    CustomFoodIn,
+    MealCreateV2,
+    MealItemIn,
+    MealPatch,
+    TemplateCreate,
+    TemplateUpdate,
     TokenOut,
 )
 
@@ -197,9 +201,17 @@ def test_update_validates_supplied_fields():
     with pytest.raises(ValidationError):
         MealUpdate(date="not-a-date")
     with pytest.raises(ValidationError):
-        MealUpdate(quantity=0)
+        MealUpdate(quantity=-1)
     with pytest.raises(ValidationError):
         MealUpdate(time="99:99")
+    # P6a N1: quantity=0 and unit="" are the installed client's re-sent row
+    # MODEL sentinels (meal.dart fromJson defaults on composite rows) — they
+    # validate (the domain treats them as "omit → recompute mirrors from
+    # items", aggregate.update_meal); whitespace junk units do not.
+    assert MealUpdate(quantity=0).quantity == 0
+    assert MealUpdate(unit="").unit == ""
+    with pytest.raises(ValidationError):
+        MealUpdate(unit="   ")
 
 
 def test_update_rejects_explicit_null_for_required_columns():
@@ -254,7 +266,8 @@ def test_error_detail_defaults_to_empty_details():
 # Every request model that accepts a number from a client.
 NUMERIC_REQUEST_MODELS = (
     MealCreate, MealUpdate, GoalsIn, PreferencesIn, QuotaIn,
-    IngredientIn, RecipeCreate, RecipeUpdate,
+    IngredientIn, TemplateCreate, TemplateUpdate,
+    MealItemIn, MealCreateV2, MealPatch, CustomFoodIn,
 )
 
 # A minimal VALID body per model, so a rejection is unambiguously about the
@@ -266,11 +279,18 @@ VALID_BASE = {
     PreferencesIn: {},
     QuotaIn: {"max_private_recipes": 1},
     IngredientIn: {"food_id": 1, "grams": 100},
-    RecipeCreate: {
+    TemplateCreate: {
         "name": "Probe", "servings": 1,
         "ingredients": [{"food_id": 1, "grams": 100}],
     },
-    RecipeUpdate: {},
+    TemplateUpdate: {},
+    MealItemIn: {"grams": 100, "label": "Probe", "calories": 100},
+    MealCreateV2: {
+        "date": "2024-01-15",
+        "items": [{"grams": 100, "label": "Probe", "calories": 100}],
+    },
+    MealPatch: {},
+    CustomFoodIn: {"name": "Probe", "calories": 100},
 }
 
 
@@ -311,7 +331,7 @@ def test_the_numeric_field_walk_finds_the_fields_it_should():
     assert _numeric_fields(MealCreate, int) == []
     assert _numeric_fields(IngredientIn, float) == ["grams"]
     assert _numeric_fields(IngredientIn, int) == ["food_id"]
-    assert _numeric_fields(RecipeCreate, float) == ["servings"]
+    assert _numeric_fields(TemplateCreate, float) == ["servings"]
 
 
 @pytest.mark.parametrize("model", NUMERIC_REQUEST_MODELS)

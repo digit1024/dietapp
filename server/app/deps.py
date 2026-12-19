@@ -238,6 +238,12 @@ PAT_CREATE_LIMITER = SlidingWindowLimiter()
 # loose — legit shopping produces dozens of misses per window, and the point
 # is stopping loops, not throttling shoppers. In-process like the others.
 SCAN_MISS_LIMITER = SlidingWindowLimiter()
+# Per-USER custom-food budget (P6a): POST /foods writes a real catalog product
+# (foods + food_texts), so an authenticated flood is a write amplifier with a
+# growing search surface. Keyed by user id like the others; the cap is the
+# scan-miss pattern, the setting is CUSTOM_FOOD_RATE_MAX. In-process like the
+# rest.
+CUSTOM_FOOD_LIMITER = SlidingWindowLimiter()
 
 
 def reset_rate_limits() -> None:
@@ -247,6 +253,7 @@ def reset_rate_limits() -> None:
     LOGIN_FAIL_LIMITER.reset()
     PAT_CREATE_LIMITER.reset()
     SCAN_MISS_LIMITER.reset()
+    CUSTOM_FOOD_LIMITER.reset()
 
 
 def _login_fail_key(username: str) -> str:

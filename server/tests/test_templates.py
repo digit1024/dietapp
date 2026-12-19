@@ -1,4 +1,8 @@
-"""Recipes (B4): private/shared meal templates.
+"""Templates (B4 "recipes", P6a rename): private/shared meal templates.
+
+The /recipes alias surface, its Deprecation headers and the retired-name audit
+vocabulary are pinned in tests/test_p6a_compat.py; THIS file is the live
+/templates contract (identical payloads — the alias must not fork behaviour).
 
 Covers the behaviour the API promises:
 
@@ -7,8 +11,8 @@ Covers the behaviour the API promises:
 * tenant isolation — A sees own private + global, never B's, and a foreign id
   is a byte-identical 404 for GET/PUT/DELETE;
 * the admin global library — only owner_id IS NULL rows are reachable, a
-  private recipe id is a 404, and every global change is audited;
-* the private-recipe quota, including the per-user override and a lowered
+  private template id is a 404, and every global change is audited;
+* the private-template quota, including the per-user override and a lowered
   override not deleting rows;
 * validation of foods, grams, servings, ingredient counts, name and
   description.
@@ -32,17 +36,17 @@ from conftest import (
 
 from app import aggregate as agg
 from app import off_rules
-from app import recipes as domain
-from app.routers import recipes as recipes_router
+from app import templates as domain
+from app.routers import templates as templates_router
 
-API = "/api/v1/recipes"
-ADMIN_API = "/api/v1/admin/recipes"
+API = "/api/v1/templates"
+ADMIN_API = "/api/v1/admin/templates"
 
 ALICE_PASS = "alice-pass-123"
 BOB_PASS = "bob-pass-1234"
 
 
-def _recipe(food_ids, *, name="Test Recipe", description="desc", servings=2,
+def _template(food_ids, *, name="Test Template", description="desc", servings=2,
             ingredients=None):
     return {
         "name": name,
@@ -119,8 +123,8 @@ def _set_quota(client, admin, user_id, value):
 # ---------------------------------------------------------------------------
 
 
-def test_create_private_recipe_computes_totals_and_per_serving(client, people, food_ids):
-    body = _create(client, people["alice"], _recipe(food_ids))
+def test_create_private_template_computes_totals_and_per_serving(client, people, food_ids):
+    body = _create(client, people["alice"], _template(food_ids))
 
     # 150 g chicken + 50 g oil, divided into 2 servings.
     assert body["is_global"] is False
@@ -135,7 +139,7 @@ def test_create_private_recipe_computes_totals_and_per_serving(client, people, f
     assert "owner_id" not in body and "user_id" not in body
     with sync_conn() as conn:
         row = conn.execute(
-            "SELECT owner_id, created_by FROM recipes WHERE id = %s", (body["id"],)
+            "SELECT owner_id, created_by FROM templates WHERE id = %s", (body["id"],)
         ).fetchone()
     assert row["owner_id"] == people["alice_id"]
     assert row["created_by"] == people["alice_id"]
@@ -144,7 +148,7 @@ def test_create_private_recipe_computes_totals_and_per_serving(client, people, f
 def test_ingredients_carry_per_100g_and_contribution_macros(client, people, food_ids):
     """A client edit screen gets everything it needs without an N+1
     `/foods/{id}` fetch: per-ingredient `per_100g` plus this line's `macros`."""
-    body = _create(client, people["alice"], _recipe(food_ids))
+    body = _create(client, people["alice"], _template(food_ids))
     chicken, oil = body["ingredients"]
     assert chicken["per_100g"] == _macros(
         calories=100.0, protein=10.0, carbs=20.0, fat=5.0
@@ -160,7 +164,7 @@ def test_ingredients_carry_per_100g_and_contribution_macros(client, people, food
     assert oil["macros"] == _macros(
         calories=100.0, protein=0.0, carbs=0.0, fat=10.0
     )
-    # The per-line contributions add up to the recipe totals.
+    # The per-line contributions add up to the template totals.
     for field in ("calories", "protein", "carbs", "fat"):
         assert round(chicken["macros"][field] + oil["macros"][field], 2) == (
             body["totals"][field]
@@ -174,11 +178,11 @@ def test_ingredient_display_name_follows_the_survivor_rule(client, auth, people)
     exists today in the fragment `off_rules.legacy_display_order_sql` plus
     its immutable migration copies (0007's view LATERAL/_display_text_subquery
     /ix_food_texts_display_pick, recreated verbatim by 0008's downgrade);
-    this is the behaviour pin for the recipes.py copy — if it drifts, recipe
+    this is the behaviour pin for the templates.py copy — if it drifts, template
     lines would silently display a different text than search/detail show for
     one product. P3b re-pin: the old cross-check read the view; the view is
     gone, so the SQL side runs the FRAGMENT against food_texts (the exact
-    subquery shape recipes.py embeds), and the wire side cross-checks the
+    subquery shape templates.py embeds), and the wire side cross-checks the
     P2 detail endpoint — which resolves through the per-user chain but must
     land on the same row for these products (an 'en' caller on an
     en-present product: tier 0; on an en-less product: lowest real lang)."""
@@ -198,7 +202,7 @@ def test_ingredient_display_name_follows_the_survivor_rule(client, auth, people)
          "calories": 60.0},
     ]))
     assert multi != no_en
-    body = _create(client, people["alice"], _recipe(
+    body = _create(client, people["alice"], _template(
         [multi, no_en], servings=1,
         ingredients=[{"food_id": multi, "grams": 100},
                      {"food_id": no_en, "grams": 100}],
@@ -208,7 +212,7 @@ def test_ingredient_display_name_follows_the_survivor_rule(client, auth, people)
         "Kefir, classic",  # fallback: lowest lang, deterministic
     ]
     # Cross-check against the surviving rule text: the same fragment
-    # evaluated in SQL must agree on the same two texts — recipe lines,
+    # evaluated in SQL must agree on the same two texts — template lines,
     # search and detail never disagree.
     with sync_conn() as conn:
         picked = {}
@@ -246,7 +250,7 @@ def test_null_food_macros_count_as_zero(client, people, food_ids):
     body = _create(
         client,
         people["alice"],
-        _recipe(food_ids, servings=1,
+        _template(food_ids, servings=1,
                 ingredients=[{"food_id": food_ids[2], "grams": 250}]),
     )
     assert body["totals"] == _macros()
@@ -254,8 +258,8 @@ def test_null_food_macros_count_as_zero(client, people, food_ids):
 
 
 def test_per_serving_scales_with_servings(client, people, food_ids):
-    two = _create(client, people["alice"], _recipe(food_ids, servings=2))
-    four = _create(client, people["alice"], _recipe(food_ids, servings=4))
+    two = _create(client, people["alice"], _template(food_ids, servings=2))
+    four = _create(client, people["alice"], _template(food_ids, servings=4))
     assert two["totals"] == four["totals"]  # same ingredients
     assert four["per_serving"]["calories"] == two["totals"]["calories"] / 4
     assert four["per_serving"]["fat"] == round(two["totals"]["fat"] / 4, 2)
@@ -269,7 +273,7 @@ def test_macros_are_rounded_to_two_decimals(client, people):
     body = _create(
         client,
         people["alice"],
-        _recipe([food_id], servings=3,
+        _template([food_id], servings=3,
                 ingredients=[{"food_id": food_id, "grams": 50}]),
     )
     # 33.333 * 50 / 100 = 16.6665 → 16.67; /3 = 5.5555 → 5.56.
@@ -287,9 +291,9 @@ def test_macros_are_rounded_to_two_decimals(client, people):
 
 
 def test_list_is_own_private_plus_global_never_other_users(client, people, food_ids):
-    alice_private = _create(client, people["alice"], _recipe(food_ids, name="Alice private"))
-    bob_private = _create(client, people["bob"], _recipe(food_ids, name="Bob private"))
-    shared = _create_global(client, people["admin"], _recipe(food_ids, name="Shared"))
+    alice_private = _create(client, people["alice"], _template(food_ids, name="Alice private"))
+    bob_private = _create(client, people["bob"], _template(food_ids, name="Bob private"))
+    shared = _create_global(client, people["admin"], _template(food_ids, name="Shared"))
 
     def names(headers):
         body = client.get(API, headers=headers).json()
@@ -302,9 +306,9 @@ def test_list_is_own_private_plus_global_never_other_users(client, people, food_
 
 
 def test_list_scope_private_and_global(client, people, food_ids):
-    alice_private = _create(client, people["alice"], _recipe(food_ids, name="Alice private"))
-    _create(client, people["bob"], _recipe(food_ids, name="Bob private"))
-    shared = _create_global(client, people["admin"], _recipe(food_ids, name="Shared"))
+    alice_private = _create(client, people["alice"], _template(food_ids, name="Alice private"))
+    _create(client, people["bob"], _template(food_ids, name="Bob private"))
+    shared = _create_global(client, people["admin"], _template(food_ids, name="Shared"))
 
     private = client.get(API, headers=people["alice"], params={"scope": "private"}).json()
     assert [i["id"] for i in private["items"]] == [alice_private["id"]]
@@ -323,18 +327,18 @@ def test_list_scope_private_and_global(client, people, food_ids):
     assert everything["total"] == 2
 
 
-def test_list_scope_cannot_address_another_users_private_recipes(client, people, food_ids):
-    _create(client, people["alice"], _recipe(food_ids, name="Alice private"))
-    bob_private = _create(client, people["bob"], _recipe(food_ids, name="Bob private"))
+def test_list_scope_cannot_address_another_users_private_templates(client, people, food_ids):
+    _create(client, people["alice"], _template(food_ids, name="Alice private"))
+    bob_private = _create(client, people["bob"], _template(food_ids, name="Bob private"))
     for scope in ("private", "global", "all"):
         body = client.get(API, headers=people["alice"], params={"scope": scope}).json()
         assert bob_private["id"] not in {i["id"] for i in body["items"]}
 
 
 def test_list_name_search_is_case_and_accent_insensitive(client, people, food_ids):
-    _create(client, people["alice"], _recipe(food_ids, name="Mięso mielone"))
-    _create(client, people["alice"], _recipe(food_ids, name="Chicken soup"))
-    shared = _create_global(client, people["admin"], _recipe(food_ids, name="MIESO pieczeń"))
+    _create(client, people["alice"], _template(food_ids, name="Mięso mielone"))
+    _create(client, people["alice"], _template(food_ids, name="Chicken soup"))
+    shared = _create_global(client, people["admin"], _template(food_ids, name="MIESO pieczeń"))
 
     def names(**params):
         body = client.get(API, headers=people["alice"], params=params).json()
@@ -356,8 +360,8 @@ def test_list_name_search_is_case_and_accent_insensitive(client, people, food_id
 
 def test_list_search_pagination_counts_the_filtered_set(client, people, food_ids):
     for i in range(3):
-        _create(client, people["alice"], _recipe(food_ids, name=f"Soup {i}"))
-    _create(client, people["alice"], _recipe(food_ids, name="Stew"))
+        _create(client, people["alice"], _template(food_ids, name=f"Soup {i}"))
+    _create(client, people["alice"], _template(food_ids, name="Stew"))
     body = client.get(
         API, headers=people["alice"], params={"q": "soup", "page": 2, "limit": 2}
     ).json()
@@ -389,8 +393,8 @@ def test_list_rejects_nul_in_q_with_a_422(client, people):
 
 
 def test_cross_tenant_access_is_404_and_byte_identical_to_missing(client, people, food_ids):
-    bob_recipe = _create(client, people["bob"], _recipe(food_ids, name="Bob secret"))
-    foreign = f"{API}/{bob_recipe['id']}"
+    bob_template = _create(client, people["bob"], _template(food_ids, name="Bob secret"))
+    foreign = f"{API}/{bob_template['id']}"
     missing = f"{API}/999999999"
 
     alice = people["alice"]
@@ -409,14 +413,14 @@ def test_cross_tenant_access_is_404_and_byte_identical_to_missing(client, people
     assert foreign_del.status_code == missing_del.status_code == 404
     assert foreign_del.json() == missing_del.json()
 
-    # Bob's recipe is untouched and still readable by Bob.
+    # Bob's template is untouched and still readable by Bob.
     bob_view = client.get(foreign, headers=people["bob"])
     assert bob_view.status_code == 200
     assert bob_view.json()["name"] == "Bob secret"
 
 
-def test_cannot_modify_a_global_recipe_through_the_user_surface(client, people, food_ids):
-    shared = _create_global(client, people["admin"], _recipe(food_ids, name="Shared"))
+def test_cannot_modify_a_global_template_through_the_user_surface(client, people, food_ids):
+    shared = _create_global(client, people["admin"], _template(food_ids, name="Shared"))
     url = f"{API}/{shared['id']}"
     # Readable by all authenticated users…
     assert client.get(url, headers=people["alice"]).status_code == 200
@@ -426,8 +430,8 @@ def test_cannot_modify_a_global_recipe_through_the_user_surface(client, people, 
     assert client.get(url, headers=people["alice"]).json()["name"] == "Shared"
 
 
-def test_owner_can_update_and_delete_own_private_recipe(client, people, food_ids):
-    created = _create(client, people["alice"], _recipe(food_ids, name="Before"))
+def test_owner_can_update_and_delete_own_private_template(client, people, food_ids):
+    created = _create(client, people["alice"], _template(food_ids, name="Before"))
     url = f"{API}/{created['id']}"
 
     updated = client.put(
@@ -455,7 +459,7 @@ def test_owner_can_update_and_delete_own_private_recipe(client, people, food_ids
 
 
 def test_empty_update_is_a_no_op(client, people, food_ids):
-    created = _create(client, people["alice"], _recipe(food_ids, name="Steady"))
+    created = _create(client, people["alice"], _template(food_ids, name="Steady"))
     r = client.put(f"{API}/{created['id']}", headers=people["alice"], json={})
     assert r.status_code == 200
     assert r.json()["name"] == "Steady"
@@ -469,7 +473,7 @@ def test_empty_update_is_a_no_op(client, people, food_ids):
 
 def test_admin_global_mutations_are_audited(client, people, food_ids):
     shared = _create_global(
-        client, people["admin"], _recipe(food_ids, name="Shared soup")
+        client, people["admin"], _template(food_ids, name="Shared soup")
     )
     r = client.put(
         f"{ADMIN_API}/{shared['id']}",
@@ -485,20 +489,20 @@ def test_admin_global_mutations_are_audited(client, people, food_ids):
             " FROM admin_audit_log ORDER BY id"
         ).fetchall()
     assert [r["action"] for r in rows] == [
-        "recipe.create", "recipe.update", "recipe.delete",
+        "template.create", "template.update", "template.delete",
     ]
     assert all(r["actor_user_id"] == people["admin_id"] for r in rows)
     assert all(r["target_user_id"] is None for r in rows)  # no target user
-    assert f"recipe_id={shared['id']}" in rows[0]["detail"]
+    assert f"template_id={shared['id']}" in rows[0]["detail"]
     assert "Shared soup" in rows[0]["detail"]
 
 
-def test_admin_cannot_reach_any_private_recipe(client, people, food_ids):
-    private = _create(client, people["alice"], _recipe(food_ids, name="Alice private"))
-    private_url = f"/api/v1/recipes/{private['id']}"
+def test_admin_cannot_reach_any_private_template(client, people, food_ids):
+    private = _create(client, people["alice"], _template(food_ids, name="Alice private"))
+    private_url = f"/api/v1/templates/{private['id']}"
     admin_url = f"{ADMIN_API}/{private['id']}"
 
-    # The admin's user-surface view does not include another user's recipe.
+    # The admin's user-surface view does not include another user's template.
     assert client.get(private_url, headers=people["admin"]).status_code == 404
     # The admin library cannot address it either: 404, not a forbidden mutation.
     assert client.put(admin_url, headers=people["admin"], json={"name": "x"}).status_code == 404
@@ -511,38 +515,38 @@ def test_admin_cannot_reach_any_private_recipe(client, people, food_ids):
 
 
 def test_admin_list_is_global_only(client, people, food_ids):
-    _create(client, people["alice"], _recipe(food_ids, name="Private"))
-    _create_global(client, people["admin"], _recipe(food_ids, name="Global"))
+    _create(client, people["alice"], _template(food_ids, name="Private"))
+    _create_global(client, people["admin"], _template(food_ids, name="Global"))
     body = client.get(ADMIN_API, headers=people["admin"]).json()
     assert [item["name"] for item in body["items"]] == ["Global"]
     assert body["items"][0]["is_global"] is True
 
 
 def test_admin_noop_update_writes_no_audit_row(client, people, food_ids):
-    """An empty PUT changes nothing: no recipe mutation and, crucially, no
+    """An empty PUT changes nothing: no template mutation and, crucially, no
     audit row claiming one happened."""
-    shared = _create_global(client, people["admin"], _recipe(food_ids, name="Steady"))
+    shared = _create_global(client, people["admin"], _template(food_ids, name="Steady"))
 
-    def recipe_audits():
+    def template_audits():
         with sync_conn() as conn:
             return conn.execute(
                 "SELECT action, detail FROM admin_audit_log"
-                " WHERE action LIKE 'recipe.%' ORDER BY id"
+                " WHERE action LIKE 'template.%' ORDER BY id"
             ).fetchall()
 
-    before = recipe_audits()
+    before = template_audits()
     r = client.put(f"{ADMIN_API}/{shared['id']}", headers=people["admin"], json={})
     assert r.status_code == 200, r.text
     assert r.json()["updated_at"] == shared["updated_at"]
-    assert recipe_audits() == before
+    assert template_audits() == before
 
 
 def test_scope_widening_query_params_do_not_widen_visibility(client, people, food_ids):
     """Unknown query parameters (`user_id`, `owner`, `all`, …) are ignored: a
-    caller can never address another tenant's private recipe by naming it."""
-    alice_private = _create(client, people["alice"], _recipe(food_ids, name="Alice private"))
-    bob_private = _create(client, people["bob"], _recipe(food_ids, name="Bob private"))
-    shared = _create_global(client, people["admin"], _recipe(food_ids, name="Shared"))
+    caller can never address another tenant's private template by naming it."""
+    alice_private = _create(client, people["alice"], _template(food_ids, name="Alice private"))
+    bob_private = _create(client, people["bob"], _template(food_ids, name="Bob private"))
+    shared = _create_global(client, people["admin"], _template(food_ids, name="Shared"))
 
     normal = client.get(API, headers=people["alice"], params={"limit": 100}).json()
     widened = client.get(
@@ -573,8 +577,8 @@ def test_scope_widening_query_params_do_not_widen_visibility(client, people, foo
     assert bob_private["id"] not in {item["id"] for item in admin_widened["items"]}
 
 
-def test_recipe_route_surface_has_no_scope_widening_parameter():
-    """Structural guard: no recipe operation may grow a query parameter that
+def test_template_route_surface_has_no_scope_widening_parameter():
+    """Structural guard: no template operation may grow a query parameter that
     selects another owner/tenant (e.g. `user_id`, `owner`). The allowed query
     parameters are pagination (`page`, `limit`) and the B5 list ergonomics
     (`scope`, `q`) — neither can address another tenant. Ids are path-only."""
@@ -583,14 +587,14 @@ def test_recipe_route_surface_has_no_scope_widening_parameter():
     spec = app.openapi()
     permitted = {"page", "limit", "scope", "q"}
     for path, operations in spec["paths"].items():
-        if "recipe" not in path.lower():
+        if "template" not in path.lower():
             continue
         for method, operation in operations.items():
             for param in operation.get("parameters", []):
                 if param["in"] == "query":
                     assert param["name"] in permitted, (method, path, param["name"])
                 elif param["in"] == "path":
-                    assert param["name"] == "recipe_id", (method, path, param["name"])
+                    assert param["name"] == "template_id", (method, path, param["name"])
                 else:
                     # The bearer token dependency adds an `Authorization` header.
                     assert param["in"] == "header", (method, path, param)
@@ -599,21 +603,21 @@ def test_recipe_route_surface_has_no_scope_widening_parameter():
 
 def test_admin_unknown_food_is_a_clean_4xx_and_writes_nothing(client, people, food_ids):
     """The admin create path validates referenced foods too — a bad id is a
-    clean `invalid_food`, not an FK 500, and nothing (recipe or audit) is
+    clean `invalid_food`, not an FK 500, and nothing (template or audit) is
     written."""
     r = client.post(
         ADMIN_API,
         headers=people["admin"],
-        json=_recipe(food_ids, name="Bad", ingredients=[{"food_id": 987654, "grams": 10}]),
+        json=_template(food_ids, name="Bad", ingredients=[{"food_id": 987654, "grams": 10}]),
     )
     assert r.status_code == 422, r.text
     err = r.json()["error"]
     assert err["code"] == "invalid_food"
     assert err["details"]["food_ids"] == [987654]
     with sync_conn() as conn:
-        assert conn.execute("SELECT COUNT(*) AS c FROM recipes").fetchone()["c"] == 0
+        assert conn.execute("SELECT COUNT(*) AS c FROM templates").fetchone()["c"] == 0
         assert conn.execute(
-            "SELECT COUNT(*) AS c FROM admin_audit_log WHERE action LIKE 'recipe.%'"
+            "SELECT COUNT(*) AS c FROM admin_audit_log WHERE action LIKE 'template.%'"
         ).fetchone()["c"] == 0
 
 
@@ -624,10 +628,10 @@ def test_admin_unknown_food_is_a_clean_4xx_and_writes_nothing(client, people, fo
 
 def test_quota_enforced_and_raised_lowered_by_override(client, people, food_ids):
     _set_quota(client, people["admin"], people["alice_id"], 2)
-    _create(client, people["alice"], _recipe(food_ids, name="r1"))
-    _create(client, people["alice"], _recipe(food_ids, name="r2"))
+    _create(client, people["alice"], _template(food_ids, name="r1"))
+    _create(client, people["alice"], _template(food_ids, name="r2"))
 
-    blocked = client.post(API, headers=people["alice"], json=_recipe(food_ids, name="r3"))
+    blocked = client.post(API, headers=people["alice"], json=_template(food_ids, name="r3"))
     assert blocked.status_code == 409, blocked.text
     err = blocked.json()["error"]
     assert err["code"] == "quota_exceeded"
@@ -635,7 +639,7 @@ def test_quota_enforced_and_raised_lowered_by_override(client, people, food_ids)
 
     # Raising the per-user override lifts it.
     _set_quota(client, people["admin"], people["alice_id"], 3)
-    _create(client, people["alice"], _recipe(food_ids, name="r3"))
+    _create(client, people["alice"], _template(food_ids, name="r3"))
 
     # Lowering it below the current count does NOT delete rows; it only blocks
     # further creates.
@@ -643,7 +647,7 @@ def test_quota_enforced_and_raised_lowered_by_override(client, people, food_ids)
     body = client.get(API, headers=people["alice"]).json()
     assert body["total"] == 3
     blocked_again = client.post(
-        API, headers=people["alice"], json=_recipe(food_ids, name="r4")
+        API, headers=people["alice"], json=_template(food_ids, name="r4")
     )
     assert blocked_again.status_code == 409
     assert blocked_again.json()["error"]["details"] == {"limit": 1}
@@ -651,24 +655,24 @@ def test_quota_enforced_and_raised_lowered_by_override(client, people, food_ids)
 
 def test_default_quota_applies_without_an_override(client, people, food_ids, monkeypatch):
     monkeypatch.setattr(
-        recipes_router, "get_settings", lambda: type("S", (), {"max_private_recipes_default": 1})()
+        templates_router, "get_settings", lambda: type("S", (), {"max_private_recipes_default": 1})()
     )
-    _create(client, people["alice"], _recipe(food_ids, name="only"))
-    r = client.post(API, headers=people["alice"], json=_recipe(food_ids, name="extra"))
+    _create(client, people["alice"], _template(food_ids, name="only"))
+    r = client.post(API, headers=people["alice"], json=_template(food_ids, name="extra"))
     assert r.status_code == 409
     assert r.json()["error"]["details"] == {"limit": 1}
 
 
-def test_global_recipes_do_not_count_toward_a_users_quota(client, people, food_ids):
+def test_global_templates_do_not_count_toward_a_users_quota(client, people, food_ids):
     _set_quota(client, people["admin"], people["alice_id"], 1)
-    _create_global(client, people["admin"], _recipe(food_ids, name="g1"))
-    _create_global(client, people["admin"], _recipe(food_ids, name="g2"))
-    _create(client, people["alice"], _recipe(food_ids, name="private"))
+    _create_global(client, people["admin"], _template(food_ids, name="g1"))
+    _create_global(client, people["admin"], _template(food_ids, name="g2"))
+    _create(client, people["alice"], _template(food_ids, name="private"))
     # Alice still has her full private budget: the globals are not hers.
     body = client.get(API, headers=people["alice"]).json()
     assert body["total"] == 3
     assert client.post(
-        API, headers=people["alice"], json=_recipe(food_ids, name="blocked")
+        API, headers=people["alice"], json=_template(food_ids, name="blocked")
     ).status_code == 409
 
 
@@ -684,7 +688,7 @@ def _post_invalid(client, headers, body):
 
 
 def test_unknown_food_is_a_clean_4xx_not_a_500(client, people, food_ids):
-    err = _post_invalid(client, people["alice"], _recipe(
+    err = _post_invalid(client, people["alice"], _template(
         food_ids, ingredients=[{"food_id": 987654, "grams": 100}]
     ))
     assert err["code"] == "invalid_food"
@@ -693,7 +697,7 @@ def test_unknown_food_is_a_clean_4xx_not_a_500(client, people, food_ids):
 
 
 def test_unknown_food_on_update_is_a_clean_4xx(client, people, food_ids):
-    created = _create(client, people["alice"], _recipe(food_ids))
+    created = _create(client, people["alice"], _template(food_ids))
     r = client.put(
         f"{API}/{created['id']}",
         headers=people["alice"],
@@ -708,7 +712,7 @@ def test_unknown_food_on_update_is_a_clean_4xx(client, people, food_ids):
 
 @pytest.mark.parametrize("grams", [0, -1, 100_000.5, 1_000_000])
 def test_ingredient_grams_bounds(client, people, food_ids, grams):
-    err = _post_invalid(client, people["alice"], _recipe(
+    err = _post_invalid(client, people["alice"], _template(
         food_ids, ingredients=[{"food_id": food_ids[0], "grams": grams}]
     ))
     assert err["code"] == "validation_error"
@@ -718,7 +722,7 @@ def test_ingredient_grams_bounds(client, people, food_ids, grams):
 @pytest.mark.parametrize("servings", [0, -2, 1000.5, 1_000_000])
 def test_servings_bounds(client, people, food_ids, servings):
     err = _post_invalid(
-        client, people["alice"], _recipe(food_ids, servings=servings)
+        client, people["alice"], _template(food_ids, servings=servings)
     )
     assert err["code"] == "validation_error"
     assert any(e["loc"][-1] == "servings" for e in err["details"]["errors"])
@@ -727,7 +731,7 @@ def test_servings_bounds(client, people, food_ids, servings):
 @pytest.mark.parametrize("ingredients", [[], [{"food_id": 1, "grams": 1}] * 101])
 def test_ingredient_count_bounds(client, people, food_ids, ingredients):
     err = _post_invalid(
-        client, people["alice"], _recipe(food_ids, ingredients=ingredients)
+        client, people["alice"], _template(food_ids, ingredients=ingredients)
     )
     assert err["code"] == "validation_error"
     assert any(e["loc"][-1] == "ingredients" for e in err["details"]["errors"])
@@ -735,21 +739,21 @@ def test_ingredient_count_bounds(client, people, food_ids, ingredients):
 
 def test_name_must_be_non_empty_and_bounded(client, people, food_ids):
     for name in ("", "   ", "x" * 201):
-        err = _post_invalid(client, people["alice"], _recipe(food_ids, name=name))
+        err = _post_invalid(client, people["alice"], _template(food_ids, name=name))
         assert err["code"] == "validation_error"
         assert any(e["loc"][-1] == "name" for e in err["details"]["errors"])
 
 
 def test_description_is_bounded(client, people, food_ids):
     err = _post_invalid(
-        client, people["alice"], _recipe(food_ids, description="x" * 2001)
+        client, people["alice"], _template(food_ids, description="x" * 2001)
     )
     assert err["code"] == "validation_error"
     assert any(e["loc"][-1] == "description" for e in err["details"]["errors"])
 
 
 def test_update_rejects_explicit_null_for_required_fields(client, people, food_ids):
-    created = _create(client, people["alice"], _recipe(food_ids))
+    created = _create(client, people["alice"], _template(food_ids))
     for field in ("name", "servings", "ingredients"):
         r = client.put(
             f"{API}/{created['id']}", headers=people["alice"], json={field: None}
@@ -765,44 +769,44 @@ def test_update_rejects_explicit_null_for_required_fields(client, people, food_i
 
 @pytest.mark.parametrize("field", ["name", "description"])
 def test_nul_bytes_are_rejected_on_create_and_update(client, people, food_ids, field):
-    err = _post_invalid(client, people["alice"], _recipe(food_ids, **{field: "bad\x00value"}))
+    err = _post_invalid(client, people["alice"], _template(food_ids, **{field: "bad\x00value"}))
     assert err["code"] == "validation_error"
     assert any(e["loc"][-1] == field for e in err["details"]["errors"])
 
-    created = _create(client, people["alice"], _recipe(food_ids))
+    created = _create(client, people["alice"], _template(food_ids))
     r = client.put(
         f"{API}/{created['id']}", headers=people["alice"], json={field: "bad\x00value"}
     )
     assert r.status_code == 422, r.text
     assert r.json()["error"]["code"] == "validation_error"
     assert any(e["loc"][-1] == field for e in r.json()["error"]["details"]["errors"])
-    # The stored recipe (and its read) is untouched and still serialisable.
+    # The stored template (and its read) is untouched and still serialisable.
     after = client.get(f"{API}/{created['id']}", headers=people["alice"])
     assert after.status_code == 200
-    assert after.json()["name"] == "Test Recipe"
+    assert after.json()["name"] == "Test Template"
 
 
 def test_domain_validator_rejects_nul_for_direct_callers():
-    with pytest.raises(domain.InvalidRecipe):
+    with pytest.raises(domain.InvalidTemplate):
         domain._validate_payload(
             {"name": "x\x00y", "servings": 1,
              "ingredients": [{"food_id": 1, "grams": 1}]},
             create=True,
         )
-    with pytest.raises(domain.InvalidRecipe):
+    with pytest.raises(domain.InvalidTemplate):
         domain._validate_payload({"description": "x\x00y"}, create=False)
 
 
-def test_recipe_bounds_are_pinned_equal_across_layers():
+def test_template_bounds_are_pinned_equal_across_layers():
     """The HTTP model bounds and the domain constants are duplicated; a test
     pins them so drift fails loudly (STACK's "pinned equal" rule)."""
     from app import models
 
-    assert models.RECIPE_NAME_MAX == domain.NAME_MAX
-    assert models.RECIPE_DESCRIPTION_MAX == domain.DESCRIPTION_MAX
-    assert models.RECIPE_SERVINGS_MAX == domain.SERVINGS_MAX
+    assert models.TEMPLATE_NAME_MAX == domain.NAME_MAX
+    assert models.TEMPLATE_DESCRIPTION_MAX == domain.DESCRIPTION_MAX
+    assert models.TEMPLATE_SERVINGS_MAX == domain.SERVINGS_MAX
     assert models.INGREDIENT_GRAMS_MAX == domain.GRAMS_MAX
-    assert models.MAX_RECIPE_INGREDIENTS == domain.MAX_INGREDIENTS
+    assert models.MAX_TEMPLATE_INGREDIENTS == domain.MAX_INGREDIENTS
     assert models.INT32_MAX == domain.FOOD_ID_MAX
     assert models.MEAL_NUMERIC_MAX == domain.MEAL_NUMERIC_MAX
 
@@ -820,36 +824,36 @@ def test_recipe_bounds_are_pinned_equal_across_layers():
     match = re.search(
         r"const _adminRecipeLookupPageSize = (\d+);", admin_providers
     )
-    assert match, "admin recipe lookup page-size constant not found"
+    assert match, "admin template lookup page-size constant not found"
     assert int(match.group(1)) == agg.MAX_LIMIT
 
 
-def test_recipe_audit_vocabulary_is_pinned():
-    # The global-recipe writers and this test share one vocabulary; the audit
+def test_template_audit_vocabulary_is_pinned():
+    # The global-template writers and this test share one vocabulary; the audit
     # reader treats it as authoritative.
-    assert domain.RECIPE_AUDIT_ACTIONS == (
-        "recipe.create", "recipe.update", "recipe.delete",
+    assert domain.TEMPLATE_AUDIT_ACTIONS == (
+        "template.create", "template.update", "template.delete",
     )
 
 
 def test_corrupted_non_finite_row_still_reads_as_finite_json(client, people, food_ids):
     """Defence-in-depth: a stored NaN/Infinity (impossible through the API) must
     not turn every read into a 500."""
-    recipe = _create(client, people["alice"], _recipe(food_ids))
+    template = _create(client, people["alice"], _template(food_ids))
     with sync_conn() as conn:
         # Direct SQL can store these; the API cannot. NaN/Infinity compare
         # greater than 0, so the CHECK constraints accept them.
         conn.execute(
-            "UPDATE recipes SET servings = 'NaN'::double precision WHERE id = %s",
-            (recipe["id"],),
+            "UPDATE templates SET servings = 'NaN'::double precision WHERE id = %s",
+            (template["id"],),
         )
         conn.execute(
-            "UPDATE recipe_ingredients SET grams = 'Infinity'::double precision"
-            " WHERE recipe_id = %s",
-            (recipe["id"],),
+            "UPDATE template_items SET grams = 'Infinity'::double precision"
+            " WHERE template_id = %s",
+            (template["id"],),
         )
 
-    r = client.get(f"{API}/{recipe['id']}", headers=people["alice"])
+    r = client.get(f"{API}/{template['id']}", headers=people["alice"])
     assert r.status_code == 200, r.text
     body = strict_json(r.text)
     assert body["servings"] == 1.0  # non-finite -> finite default, same as _macros
@@ -865,7 +869,7 @@ def test_corrupted_non_finite_row_still_reads_as_finite_json(client, people, foo
     strict_json(listing.text)  # a strict JSON client can parse it
 
 
-def test_recipe_routes_require_authentication(client):
+def test_template_routes_require_authentication(client):
     body = {"name": "x", "servings": 1, "ingredients": [{"food_id": 1, "grams": 1}]}
     assert client.get(API).status_code == 401
     assert client.post(API, json=body).status_code == 401
@@ -873,25 +877,25 @@ def test_recipe_routes_require_authentication(client):
 
 
 # ---------------------------------------------------------------------------
-# Logging a recipe into the diary (B5 client enabler)
+# Logging a template into the diary (B5 client enabler)
 # ---------------------------------------------------------------------------
 
 
-def _log(client, headers, recipe_id, body, status=201):
-    r = client.post(f"{API}/{recipe_id}/log", headers=headers, json=body)
+def _log(client, headers, template_id, body, status=201):
+    r = client.post(f"{API}/{template_id}/log", headers=headers, json=body)
     assert r.status_code == status, r.text
     return r.json()
 
 
-def test_log_own_private_recipe_creates_a_meal_snapshot(client, people, food_ids):
-    recipe = _create(client, people["alice"], _recipe(food_ids, name="Chicken bowl"))
+def test_log_own_private_template_creates_a_meal_snapshot(client, people, food_ids):
+    template = _create(client, people["alice"], _template(food_ids, name="Chicken bowl"))
     meal = _log(
         client,
         people["alice"],
-        recipe["id"],
+        template["id"],
         {"date": "2024-03-01", "time": "12:30", "servings": 2},
     )
-    # Exactly the POST /meals shape, with the recipe's per-serving macros × 2.
+    # Exactly the POST /meals shape, with the template's per-serving macros × 2.
     assert meal["meal_name"] == "Chicken bowl"
     assert meal["quantity"] == 2.0
     assert meal["unit"] == "serving"
@@ -902,6 +906,14 @@ def test_log_own_private_recipe_creates_a_meal_snapshot(client, people, food_ids
         250.0, 15.0, 30.0, 17.5,
     )
     assert "user_id" not in meal
+    # P6a composite snapshot: one item PER INGREDIENT LINE, grams scaled by
+    # servings / template.servings, per-100g macros frozen from the foods row.
+    assert [i["label"] for i in meal["items"]] == ["Chicken breast", "Olive oil"]
+    assert [i["grams"] for i in meal["items"]] == [150.0, 50.0]  # factor = 2/2
+    assert [i["food_id"] for i in meal["items"]] == [food_ids[0], food_ids[1]]
+    assert meal["items"][0]["macro_snapshot"]["calories"] == 100.0  # per 100 g
+    assert meal["items"][0]["macro_snapshot"]["source"] == "food"
+    assert meal["totals"]["calories"] == 250.0
 
     # The diary now holds it, owned by the caller.
     diary = client.get(
@@ -915,8 +927,8 @@ def test_log_own_private_recipe_creates_a_meal_snapshot(client, people, food_ids
     assert row["user_id"] == people["alice_id"]
 
 
-def test_log_global_recipe_creates_a_snapshot_for_the_caller(client, people, food_ids):
-    shared = _create_global(client, people["admin"], _recipe(food_ids, name="Shared stew"))
+def test_log_global_template_creates_a_snapshot_for_the_caller(client, people, food_ids):
+    shared = _create_global(client, people["admin"], _template(food_ids, name="Shared stew"))
     meal = _log(
         client,
         people["alice"],
@@ -924,7 +936,7 @@ def test_log_global_recipe_creates_a_snapshot_for_the_caller(client, people, foo
         {"date": "2024-03-02", "time": "18:45", "servings": 1},
     )
     assert meal["meal_name"] == "Shared stew"
-    # Recipe totals are 250 kcal over 2 servings; logging 1 serving = 125 kcal.
+    # Template totals are 250 kcal over 2 servings; logging 1 serving = 125 kcal.
     assert meal["calories"] == 125.0
     with sync_conn() as conn:
         row = conn.execute(
@@ -933,10 +945,10 @@ def test_log_global_recipe_creates_a_snapshot_for_the_caller(client, people, foo
     assert row["user_id"] == people["alice_id"]  # never the admin/global owner
 
 
-def test_log_foreign_private_recipe_is_404_like_a_missing_one(client, people, food_ids):
-    bob_recipe = _create(client, people["bob"], _recipe(food_ids, name="Bob secret"))
+def test_log_foreign_private_template_is_404_like_a_missing_one(client, people, food_ids):
+    bob_template = _create(client, people["bob"], _template(food_ids, name="Bob secret"))
     body = {"date": "2024-03-01", "time": "12:30", "servings": 1}
-    foreign = client.post(f"{API}/{bob_recipe['id']}/log", headers=people["alice"], json=body)
+    foreign = client.post(f"{API}/{bob_template['id']}/log", headers=people["alice"], json=body)
     missing = client.post(f"{API}/999999999/log", headers=people["alice"], json=body)
     assert foreign.status_code == missing.status_code == 404
     assert foreign.json() == missing.json()
@@ -946,9 +958,9 @@ def test_log_foreign_private_recipe_is_404_like_a_missing_one(client, people, fo
 
 @pytest.mark.parametrize("servings", [0, -1, 1000.5, 1_000_000])
 def test_log_rejects_invalid_servings(client, people, food_ids, servings):
-    recipe = _create(client, people["alice"], _recipe(food_ids))
+    template = _create(client, people["alice"], _template(food_ids))
     r = client.post(
-        f"{API}/{recipe['id']}/log",
+        f"{API}/{template['id']}/log",
         headers=people["alice"],
         json={"date": "2024-03-01", "time": "12:30", "servings": servings},
     )
@@ -966,9 +978,9 @@ def test_log_rejects_invalid_servings(client, people, food_ids, servings):
     ("time", "12:60"),
 ])
 def test_log_rejects_invalid_date_or_time(client, people, food_ids, field, value):
-    recipe = _create(client, people["alice"], _recipe(food_ids))
+    template = _create(client, people["alice"], _template(food_ids))
     body = {"date": "2024-03-01", "time": "12:30", "servings": 1, field: value}
-    r = client.post(f"{API}/{recipe['id']}/log", headers=people["alice"], json=body)
+    r = client.post(f"{API}/{template['id']}/log", headers=people["alice"], json=body)
     assert r.status_code == 422, r.text
     assert any(
         e["loc"][-1] == field for e in r.json()["error"]["details"]["errors"]
@@ -976,16 +988,18 @@ def test_log_rejects_invalid_date_or_time(client, people, food_ids, field, value
     assert client.get("/api/v1/meals", headers=people["alice"]).json()["total"] == 0
 
 
-def test_log_pathological_recipe_is_rejected_not_stored(client, people, food_ids):
-    """A tiny `servings` with large `grams` blows the derived per-serving macros
-    far past models.MEAL_NUMERIC_MAX. The snapshot bypasses MealCreate, so the
-    domain must enforce the same bound POST /meals does. It rejects (rather
-    than clamping) — the same outcome a direct POST /meals with those values
-    would get — and nothing is written to the diary."""
-    recipe = _create(
+def test_log_pathological_template_is_rejected_not_stored(client, people, food_ids):
+    """A tiny `servings` with large `grams` blows the per-serving line far past
+    the diary item bound. P6a composite logging snapshots ONE ITEM PER LINE, so
+    the refusal moved from the summed macros (pre-P6a: `calories` over
+    models.MEAL_NUMERIC_MAX) to the LINE (grams over the 0011 CHECK band, field
+    `grams`) — a stricter, earlier refusal of the same absurd write; nothing
+    lands in the diary either way (both bounds stay enforced: see the totals
+    guard behind the line guard in templates.log_template)."""
+    template = _create(
         client,
         people["alice"],
-        _recipe(
+        _template(
             food_ids,
             servings=0.01,
             ingredients=[{"food_id": food_ids[0], "grams": 100_000}],
@@ -993,24 +1007,24 @@ def test_log_pathological_recipe_is_rejected_not_stored(client, people, food_ids
     )
     # Chicken is 100 kcal / 100 g: 100 000 g → 100 000 kcal total, / 0.01
     # servings → 10 000 000 kcal per serving, ten times the meal ceiling.
-    assert recipe["per_serving"]["calories"] == 10_000_000.0
+    assert template["per_serving"]["calories"] == 10_000_000.0
 
     r = client.post(
-        f"{API}/{recipe['id']}/log",
+        f"{API}/{template['id']}/log",
         headers=people["alice"],
         json={"date": "2024-03-01", "time": "12:30", "servings": 1},
     )
     assert r.status_code == 422, r.text
     err = r.json()["error"]
     assert err["code"] == "validation_error"
-    assert err["details"] == {"field": "calories"}
+    assert err["details"] == {"field": "grams"}
     assert client.get("/api/v1/meals", headers=people["alice"]).json()["total"] == 0
 
 
 def test_log_rejects_unknown_fields(client, people, food_ids):
-    recipe = _create(client, people["alice"], _recipe(food_ids))
+    template = _create(client, people["alice"], _template(food_ids))
     r = client.post(
-        f"{API}/{recipe['id']}/log",
+        f"{API}/{template['id']}/log",
         headers=people["alice"],
         json={
             "date": "2024-03-01",
@@ -1088,7 +1102,7 @@ def test_round_and_finite_helpers_never_emit_non_finite():
      "ingredients": [{"food_id": 1, "grams": 100_000.5}]},
 ])
 def test_domain_validation_rejects_bad_payloads(data):
-    with pytest.raises(domain.InvalidRecipe):
+    with pytest.raises(domain.InvalidTemplate):
         domain._validate_payload(data, create=True)
 
 
@@ -1098,16 +1112,16 @@ def test_domain_partial_validation_accepts_an_empty_patch():
 
 @pytest.mark.anyio
 async def test_empty_helper_inputs(aconn):
-    assert await domain._ingredients_by_recipe(aconn, []) == {}
-    await domain._ensure_foods_exist(aconn, [])  # no ids → no query, no raise
+    assert await domain._ingredients_by_template(aconn, [], 1) == {}
+    await domain._ensure_foods_exist(aconn, [], 1)  # no ids → no query, no raise
     totals, per_serving = domain._macros([], 0)  # invalid servings is guarded
     assert totals == _macros()
     assert per_serving == _macros()
 
 
 @pytest.mark.anyio
-async def test_get_global_recipe_missing_returns_none(aconn):
-    assert await domain.get_global_recipe(aconn, 999999999) is None
+async def test_get_global_template_missing_returns_none(aconn):
+    assert await domain.get_global_template(aconn, 999999999, 1) is None
 
 
 def test_absurd_food_macros_do_not_break_the_computation():
@@ -1130,22 +1144,22 @@ def _noop_ensure():
 def test_create_food_fk_race_is_a_clean_4xx(client, people, food_ids, monkeypatch):
     # Simulate the food being deleted between the existence check and the
     # insert: the FK violation must be translated, and the transaction rollback
-    # must leave no orphan recipe behind.
+    # must leave no orphan template behind.
     monkeypatch.setattr(domain, "_ensure_foods_exist", _noop_ensure())
     r = client.post(
         API,
         headers=people["alice"],
-        json=_recipe(food_ids, ingredients=[{"food_id": 987654, "grams": 10}]),
+        json=_template(food_ids, ingredients=[{"food_id": 987654, "grams": 10}]),
     )
     assert r.status_code == 422, r.text
     assert r.json()["error"]["code"] == "invalid_food"
     assert r.json()["error"]["details"]["food_ids"] == [987654]
     with sync_conn() as conn:
-        assert conn.execute("SELECT COUNT(*) AS c FROM recipes").fetchone()["c"] == 0
+        assert conn.execute("SELECT COUNT(*) AS c FROM templates").fetchone()["c"] == 0
 
 
 def test_update_food_fk_race_is_a_clean_4xx(client, people, food_ids, monkeypatch):
-    created = _create(client, people["alice"], _recipe(food_ids))
+    created = _create(client, people["alice"], _template(food_ids))
     monkeypatch.setattr(domain, "_ensure_foods_exist", _noop_ensure())
     r = client.put(
         f"{API}/{created['id']}",
@@ -1164,16 +1178,16 @@ def test_admin_create_food_fk_race_is_a_clean_4xx(client, people, food_ids, monk
     r = client.post(
         ADMIN_API,
         headers=people["admin"],
-        json=_recipe(food_ids, ingredients=[{"food_id": 987654, "grams": 10}]),
+        json=_template(food_ids, ingredients=[{"food_id": 987654, "grams": 10}]),
     )
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "invalid_food"
     with sync_conn() as conn:
-        assert conn.execute("SELECT COUNT(*) AS c FROM recipes").fetchone()["c"] == 0
+        assert conn.execute("SELECT COUNT(*) AS c FROM templates").fetchone()["c"] == 0
 
 
 def test_admin_update_food_fk_race_is_a_clean_4xx(client, people, food_ids, monkeypatch):
-    shared = _create_global(client, people["admin"], _recipe(food_ids))
+    shared = _create_global(client, people["admin"], _template(food_ids))
     monkeypatch.setattr(domain, "_ensure_foods_exist", _noop_ensure())
     r = client.put(
         f"{ADMIN_API}/{shared['id']}",
@@ -1187,7 +1201,7 @@ def test_admin_update_food_fk_race_is_a_clean_4xx(client, people, food_ids, monk
 
 
 def test_update_can_replace_only_the_ingredients(client, people, food_ids):
-    created = _create(client, people["alice"], _recipe(food_ids))
+    created = _create(client, people["alice"], _template(food_ids))
     r = client.put(
         f"{API}/{created['id']}",
         headers=people["alice"],
@@ -1198,7 +1212,7 @@ def test_update_can_replace_only_the_ingredients(client, people, food_ids):
 
 
 def test_admin_update_empty_and_ingredients_only(client, people, food_ids):
-    shared = _create_global(client, people["admin"], _recipe(food_ids))
+    shared = _create_global(client, people["admin"], _template(food_ids))
     url = f"{ADMIN_API}/{shared['id']}"
     # An empty patch is a no-op (audited? no change → no audit row).
     assert client.put(url, headers=people["admin"], json={}).status_code == 200
@@ -1212,10 +1226,10 @@ def test_admin_update_empty_and_ingredients_only(client, people, food_ids):
     assert r.json()["totals"]["calories"] == 100.0
 
 
-def test_invalid_recipe_error_translates_to_a_422_envelope():
-    from app.routers.errors import translate_recipe_error
+def test_invalid_template_error_translates_to_a_422_envelope():
+    from app.routers.errors import translate_template_error
 
-    http_exc = translate_recipe_error(domain.InvalidRecipe("name", "bad name"))
+    http_exc = translate_template_error(domain.InvalidTemplate("name", "bad name"))
     assert http_exc.status_code == 422
     assert http_exc.detail["code"] == "validation_error"
     assert http_exc.detail["details"] == {"field": "name"}
@@ -1226,24 +1240,24 @@ async def test_domain_guards_for_direct_callers(aconn, client, people, food_ids)
     """The direct-caller guards (bad scope/servings/audit action) are not
     reachable over HTTP, where pydantic catches them first — but they protect
     scripts and future internal code, so pin them."""
-    recipe = _create(client, people["alice"], _recipe(food_ids))
-    with pytest.raises(domain.InvalidRecipe):
-        await domain.list_recipes(aconn, people["alice_id"], scope="everything")
-    with pytest.raises(domain.InvalidRecipe):
-        await domain.log_recipe(
-            aconn, people["alice_id"], recipe["id"],
+    template = _create(client, people["alice"], _template(food_ids))
+    with pytest.raises(domain.InvalidTemplate):
+        await domain.list_templates(aconn, people["alice_id"], scope="everything")
+    with pytest.raises(domain.InvalidTemplate):
+        await domain.log_template(
+            aconn, people["alice_id"], template["id"],
             {"date": "2024-03-01", "time": "12:30", "servings": 0},
         )
     with pytest.raises(ValueError):
-        await domain._record_recipe_audit(aconn, 1, "not.a.recipe.action", 1, "x")
+        await domain._record_template_audit(aconn, 1, "not.a.template.action", 1, "x")
 
 
 def test_unknown_domain_errors_fall_back_to_a_generic_500():
     from app import users
-    from app.routers.errors import translate_recipe_error, translate_user_error
+    from app.routers.errors import translate_template_error, translate_user_error
 
     for http_exc in (
-        translate_recipe_error(domain.RecipeError("boom")),
+        translate_template_error(domain.TemplateError("boom")),
         translate_user_error(users.UserError("boom")),
     ):
         assert http_exc.status_code == 500
@@ -1264,6 +1278,195 @@ async def test_empty_food_search_short_circuits(aconn):
     # still be ([], 0), never a 500.
     assert await foods_domain.search_page(aconn, 1, "") == ([], 0)
     # The page fetch keeps its own empty guard (no statement at all).
-    assert await foods_domain._fetch_items(aconn, [], False, "en") == []
+    assert await foods_domain._fetch_items(aconn, [], False, "en", 1) == []
     # The barcode path shares the short-circuit vocabulary: no match -> None.
     assert await foods_domain.find_barcode_product(aconn, "4000000000000") is None
+
+
+# ---------------------------------------------------------------------------
+# P6a review round (B1): a stamped custom product of ANOTHER user is as
+# unaddressable on the template surface as on search/detail/log — write gate,
+# read mask, admin parity, and the unstamped production cohort stays shared.
+# ---------------------------------------------------------------------------
+
+
+def json_text(obj) -> str:
+    import json as _json
+    return _json.dumps(obj)
+
+
+def _stamped_custom(client, headers, name="Alice secret mix"):
+    r = client.post("/api/v1/foods", headers=headers,
+                    json={"name": name, "calories": 444, "protein": 33})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_foreign_stamped_food_is_invalid_food_byte_identical(client, people):
+    """B adding A's stamped custom as an ingredient answers the SAME envelope
+    as a nonexistent id — no existence oracle on dense ids (review B1)."""
+    food_a = _stamped_custom(client, people["alice"])
+    missing = client.post(API, headers=people["bob"], json={
+        "name": "probe missing", "servings": 1,
+        "ingredients": [{"food_id": 987654321, "grams": 10}]})
+    foreign = client.post(API, headers=people["bob"], json={
+        "name": "probe foreign", "servings": 1,
+        "ingredients": [{"food_id": food_a, "grams": 10}]})
+    assert missing.status_code == foreign.status_code == 422
+    assert missing.json()["error"]["code"] == foreign.json()["error"]["code"] \
+        == "invalid_food"
+    # identical envelope apart from the (equally unknowable) id list — exactly
+    # how two nonexistent ids differ; nothing names the row as "private"
+    m, f = missing.json()["error"], foreign.json()["error"]
+    assert m["message"] == f["message"]
+    assert m["details"] == {"food_ids": [987654321]}
+    assert f["details"] == {"food_ids": [food_a]}
+    assert "custom" not in json_text(f) and "private" not in json_text(f)
+
+
+def test_update_gates_without_leakage(client, people, food_ids):
+    food_a = _stamped_custom(client, people["alice"])
+    created = _create(client, people["bob"], _template(food_ids))
+    r = client.put(f"{API}/{created['id']}", headers=people["bob"],
+                   json={"ingredients": [{"food_id": food_a, "grams": 10}]})
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "invalid_food"
+    # the rejected replace left the ORIGINAL lines intact
+    after = client.get(f"{API}/{created['id']}", headers=people["bob"]).json()
+    assert len(after["ingredients"]) == 2
+    assert all(i["food_description"] != "Alice secret mix"
+               for i in after["ingredients"])
+
+
+def test_handwritten_stamped_line_renders_masked(client, people, food_ids):
+    """READ-path rule (fail-VISIBLE mask, docs/STACK.md §4): a template line
+    the viewer cannot see keeps its STRUCTURE (position/grams — the owner's
+    own data) but exposes no product content: label becomes
+    '(removed food)', per_100g/macros are 0 and the line contributes 0 to
+    totals. (Post-fix such a line cannot be API-created — this row is the
+    hand-written transitional shape.)"""
+    food_a = _stamped_custom(client, people["alice"])
+    alice_tpl = _create(client, people["alice"], {
+        "name": "Alice own", "description": None, "servings": 1,
+        "ingredients": [{"food_id": food_a, "grams": 100}]})
+    # creator sees her own line fully (no over-correction)
+    assert alice_tpl["ingredients"][0]["food_description"] == "Alice secret mix"
+    assert alice_tpl["totals"]["calories"] == 444.0
+
+    bob_tpl = _create(client, people["bob"], _template(food_ids))
+    with sync_conn() as conn:
+        conn.execute(
+            "INSERT INTO template_items (template_id, food_id, grams, position)"
+            " VALUES (%s, %s, 100, 9)", (bob_tpl["id"], food_a))
+    body = client.get(f"{API}/{bob_tpl['id']}", headers=people["bob"]).json()
+    ghost = [i for i in body["ingredients"] if i["position"] == 9][0]
+    assert ghost["food_description"] == "(removed food)"
+    assert ghost["per_100g"] == {"calories": 0.0, "protein": 0.0,
+                                 "carbs": 0.0, "fat": 0.0}
+    assert ghost["macros"] == ghost["per_100g"]
+    # totals exclude the masked line: chicken 150 + oil 50 ride through alone
+    assert body["totals"] == _macros(calories=250.0, protein=15.0, carbs=30.0,
+                                     fat=17.5)
+    assert "secret" not in json_text(body) and "444" not in json_text(body)
+
+
+def test_logging_gates_stamped_lines(client, people, food_ids):
+    """Log is fail-CLOSED, not masked: a hand-written invisible line means the
+    whole log is the same 422 invalid_food as an unknown product — masked zero
+    macros must never be snapshotted into the diary as real history."""
+    food_a = _stamped_custom(client, people["alice"])
+    tpl = _create(client, people["bob"], _template(food_ids))
+    with sync_conn() as conn:
+        conn.execute(
+            "INSERT INTO template_items (template_id, food_id, grams, position)"
+            " VALUES (%s, %s, 100, 9)", (tpl["id"], food_a))
+    r = client.post(f"{API}/{tpl['id']}/log", headers=people["bob"],
+                    json={"date": "2024-05-01", "time": "12:00",
+                          "servings": 1})
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "invalid_food"
+    assert err["details"] == {"food_ids": [food_a]}
+    assert client.get("/api/v1/meals", headers=people["bob"]).json()["total"] \
+        == 0
+
+
+def test_admin_global_writes_gate_and_reads_mask(client, people, food_ids):
+    food_a = _stamped_custom(client, people["alice"])
+    r = client.post(ADMIN_API, headers=people["admin"], json={
+        "name": "leaky global", "servings": 1,
+        "ingredients": [{"food_id": food_a, "grams": 10}]})
+    assert r.status_code == 422, r.text
+    # admin validates against the ACTOR's visibility: an admin may not bind the
+    # shared library to a user's private product (the admin invariant extended)
+    assert r.json()["error"]["details"] == {"food_ids": [food_a]}
+
+    tpl = _create(client, people["admin"], _template(food_ids))
+    with sync_conn() as conn:
+        conn.execute("UPDATE templates SET owner_id = NULL WHERE id = %s",
+                     (tpl["id"],))
+        conn.execute("INSERT INTO template_items (template_id, food_id, grams,"
+                     " position) VALUES (%s, %s, 50, 8)", (tpl["id"], food_a))
+    for who in ("admin", "alice", "bob"):
+        body = client.get(f"{API}/{tpl['id']}", headers=people[who]).json()
+        ghost = [i for i in body["ingredients"] if i["position"] == 8][0]
+        if who == "alice":
+            assert ghost["food_description"] == "Alice secret mix"  # creator
+        else:
+            assert ghost["food_description"] == "(removed food)"
+            assert ghost["macros"]["calories"] == 0.0
+
+
+def test_unstamped_legacy_custom_stays_shared_everywhere(client, people):
+    """Production-parity rule: the 0010 legacy-Sample shape (custom WITHOUT a
+    created_by stamp) keeps working on the template surface exactly as the
+    live shared recipe does today (write + read + totals, for every user)."""
+    with sync_conn() as conn:
+        fid = conn.execute(
+            "INSERT INTO foods (source, source_id, calories, origin_data)"
+            " VALUES ('custom', '999000801', 120,"
+            " '{\"data_type\":\"Sample\"}') RETURNING id").fetchone()["id"]
+        conn.execute("INSERT INTO food_texts (food_id, lang, name)"
+                     " VALUES (%s, 'en', 'Legacy sample bread')", (fid,))
+    tpl = _create(client, people["bob"], {
+        "name": "Sample sandwich", "description": None, "servings": 1,
+        "ingredients": [{"food_id": fid, "grams": 100}]})
+    line = tpl["ingredients"][0]
+    assert line["food_description"] == "Legacy sample bread"
+    assert line["per_100g"]["calories"] == 120.0
+    assert tpl["totals"] == _macros(calories=120.0)
+    # PRIVATE rows stay invisible to others (unchanged); SHARED rows over the
+    # unstamped cohort render for everyone — the live prod shape: the global
+    # 'Sample: Grilled chicken & rice' recipe on 12 unstamped legacy rows.
+    assert client.get(f"{API}/{tpl['id']}",
+                      headers=people["alice"]).status_code == 404
+    with sync_conn() as conn:
+        conn.execute("UPDATE templates SET owner_id = NULL WHERE id = %s",
+                     (tpl["id"],))
+    alice_view = client.get(f"{API}/{tpl['id']}",
+                            headers=people["alice"]).json()
+    assert alice_view["ingredients"][0]["food_description"] \
+        == "Legacy sample bread"
+    assert alice_view["totals"] == _macros(calories=120.0)
+
+
+def test_global_library_list_masks_too(client, people, food_ids):
+    """GET /templates (list fan-out) rides the SAME scoped read — closed on
+    collections, not just the detail route."""
+    food_a = _stamped_custom(client, people["alice"])
+    tpl = _create(client, people["bob"], _template(food_ids))
+    with sync_conn() as conn:
+        conn.execute("UPDATE templates SET owner_id = NULL WHERE id = %s",
+                     (tpl["id"],))
+        conn.execute("INSERT INTO template_items (template_id, food_id, grams,"
+                     " position) VALUES (%s, %s, 50, 7)", (tpl["id"], food_a))
+    listed = client.get(f"{API}?scope=global", headers=people["bob"]).json()
+    item = next(t for t in listed["items"] if t["id"] == tpl["id"])
+    ghosts = [i for i in item["ingredients"] if i["position"] == 7]
+    assert len(ghosts) == 1
+    assert ghosts[0]["food_description"] == "(removed food)"
+    assert "secret" not in json_text(listed)
+    admin_list = client.get(ADMIN_API, headers=people["admin"]).json()
+    aitem = next(t for t in admin_list["items"] if t["id"] == tpl["id"])
+    assert [i for i in aitem["ingredients"] if i["position"] == 7][0][
+        "food_description"] == "(removed food)"

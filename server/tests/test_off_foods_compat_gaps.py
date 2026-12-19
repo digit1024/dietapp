@@ -21,7 +21,7 @@ carriers of the same invariants —
 
 * the one-row-per-product display collapse now lives ONLY in the read paths:
   the per-user display LATERAL in app/foods.py (tier chain) and the legacy
-  rule text ``off_rules.legacy_display_order_sql`` (used by recipes.py). The
+  rule text ``off_rules.legacy_display_order_sql`` (used by templates.py). The
   first test asserts BOTH: the SQL-level collapse through the surviving
   fragment, and the wire-level collapse through search/detail;
 * search returns each product once and agrees with /foods/{id} — unchanged,
@@ -60,7 +60,7 @@ def test_display_collapse_survives_without_the_view(client, auth):
     pinned behaviour splits into its two surviving carriers, asserted here:
 
     1. SQL rule: the legacy display pick — the exact ORDER BY fragment
-       recipes.py builds its subquery from, and the rule 0007's view LATERAL
+       templates.py builds its subquery from, and the rule 0007's view LATERAL
        carried — resolves EXACTLY ONE text row per product, the 'en' one,
        against the merged product;
     2. wire rule: /foods/{id} for a default-language ('en') user answers with

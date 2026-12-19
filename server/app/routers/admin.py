@@ -3,18 +3,21 @@
 THE INVARIANT (owner requirement, enforced by the whole shape of this file):
 an admin may edit users, ban them, approve them, and audit those actions —
 but must NEVER have access to user DATA. There is deliberately no route here
-that touches `meals` rows, `user_settings`, or a user's private recipes: the
+that touches `meals` rows, `user_settings`, or a user's private templates: the
 only user-data reference in the entire module is the bare COUNT(*) inside
 users.list_users, a non-content aggregate. An admin who wants their OWN meals
-or private recipes uses /api/v1/meals and /api/v1/recipes like anyone else and
-sees exactly their own. The route surface is pinned by an enumeration test
+or private templates uses /api/v1/meals and /api/v1/templates like anyone else
+and sees exactly their own. The route surface is pinned by an enumeration test
 (tests/test_tenancy.py) so a careless future addition fails the suite loudly.
 
-B4 adds the **global (shared) recipe library** at /admin/recipes. Every one of
-those handlers filters on `owner_id IS NULL`, so the admin manages only the
-shared library and a private recipe id answers 404 — there is no path by which
-an admin can even address a user's private recipe, let alone read it. Every
-global change writes one admin_audit_log row (target_user_id NULL).
+B4 adds the **global (shared) template library** (P6a name; formerly
+"recipes") at /admin/templates, aliased at the deprecated /admin/recipes for
+one release. Every one of those handlers filters on `owner_id IS NULL`, so the
+admin manages only the shared library and a private template id answers 404 —
+there is no path by which an admin can even address a user's private template,
+let alone read it. Every global change writes one admin_audit_log row
+(`template.create/update/delete` since P6a; pre-rename rows keep their
+historical `recipe.*` strings — audit history is immutable).
 
 Every account-changing action writes one admin_audit_log row inside the same
 transaction (users.py). All routes require the DB-verified admin role via
@@ -26,34 +29,35 @@ with a NULL target. It reads and writes nothing about any user.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.routing import APIRoute
 
-from .. import recipes, runtime_flags, users
+from .. import runtime_flags, templates, users
 from ..deps import db_conn, require_admin
 from ..models import (
     AdminPasswordResetIn,
     AdminUserCreateIn,
     QuotaIn,
-    RecipeCreate,
-    RecipeListOut,
-    RecipeOut,
-    RecipeUpdate,
+    TemplateCreate,
+    TemplateListOut,
+    TemplateOut,
+    TemplateUpdate,
     RegistrationStatusOut,
     RegistrationToggleIn,
     RoleIn,
     SuspendIn,
 )
 from ..users import User
-from .errors import translate_recipe_error, translate_user_error
+from .errors import translate_template_error, translate_user_error
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
 
-def _recipe_not_found() -> HTTPException:
-    # Same 404 for a nonexistent id and for a PRIVATE recipe id: an admin can
+def _template_not_found() -> HTTPException:
+    # Same 404 for a nonexistent id and for a PRIVATE template id: an admin can
     # only address the shared library.
     return HTTPException(
         status_code=404,
-        detail={"code": "not_found", "message": "Recipe not found", "details": {}},
+        detail={"code": "not_found", "message": "Template not found", "details": {}},
     )
 
 
@@ -214,54 +218,92 @@ async def set_registration_flag(
 
 
 # ---------------------------------------------------------------------------
-# Global (shared) recipe library. These handlers operate ONLY on rows with
-# owner_id IS NULL (see app/recipes.py); a private recipe id is a 404 here.
+# Global (shared) template library. These handlers operate ONLY on rows with
+# owner_id IS NULL (see app/templates.py); a private template id is a 404 here.
 # ---------------------------------------------------------------------------
 
 
-@router.get("/recipes", response_model=RecipeListOut)
-async def list_global_recipes(page: int = 1, limit: int = 20, conn=Depends(db_conn)):
-    """The shared/global recipe library (owner_id IS NULL) — no user data."""
-    return await recipes.list_global_recipes(conn, page=page, limit=limit)
-
-
-@router.post("/recipes", status_code=201, response_model=RecipeOut)
-async def create_global_recipe(
-    body: RecipeCreate, actor: User = Depends(require_admin), conn=Depends(db_conn)
+@router.get("/templates", response_model=TemplateListOut)
+async def list_global_templates(
+    page: int = 1, limit: int = 20,
+    actor: User = Depends(require_admin), conn=Depends(db_conn),
 ):
-    """Add a recipe to the shared library; audited as `recipe.create`."""
+    """The shared/global template library (owner_id IS NULL) — no user data.
+    The ACTOR id is passed only as the line-visibility viewer (B1): rows the
+    actor cannot address render masked, never leaked."""
+    return await templates.list_global_templates(
+        conn, actor.id, page=page, limit=limit)
+
+
+@router.post("/templates", status_code=201, response_model=TemplateOut)
+async def create_global_template(
+    body: TemplateCreate, actor: User = Depends(require_admin), conn=Depends(db_conn)
+):
+    """Add a template to the shared library; audited as `template.create`
+    (P6a vocabulary rename: PRE-rename audit rows keep their historical
+    `recipe.*` action strings — audit history is immutable; readers accept
+    both vocabularies, pinned by tests/test_templates.py)."""
     try:
-        return await recipes.create_global_recipe(conn, actor.id, body.model_dump())
-    except recipes.RecipeError as exc:
-        raise translate_recipe_error(exc)
+        return await templates.create_global_template(conn, actor.id, body.model_dump())
+    except templates.TemplateError as exc:
+        raise translate_template_error(exc)
 
 
-@router.put("/recipes/{recipe_id}", response_model=RecipeOut)
-async def update_global_recipe(
-    recipe_id: int,
-    body: RecipeUpdate,
+@router.put("/templates/{template_id}", response_model=TemplateOut)
+async def update_global_template(
+    template_id: int,
+    body: TemplateUpdate,
     actor: User = Depends(require_admin),
     conn=Depends(db_conn),
 ):
-    """Edit a shared recipe; a private recipe id answers 404 (never touchable
-    by an admin). Audited as `recipe.update`."""
+    """Edit a shared template; a private template id answers 404 (never
+    touchable by an admin). Audited as `template.update`."""
     try:
-        recipe = await recipes.update_global_recipe(
-            conn, actor.id, recipe_id, body.model_dump(exclude_unset=True)
+        template = await templates.update_global_template(
+            conn, actor.id, template_id, body.model_dump(exclude_unset=True)
         )
-    except recipes.RecipeError as exc:
-        raise translate_recipe_error(exc)
-    if recipe is None:
-        raise _recipe_not_found()
-    return recipe
+    except templates.TemplateError as exc:
+        raise translate_template_error(exc)
+    if template is None:
+        raise _template_not_found()
+    return template
 
 
-@router.delete("/recipes/{recipe_id}", status_code=204)
-async def delete_global_recipe(
-    recipe_id: int, actor: User = Depends(require_admin), conn=Depends(db_conn)
+@router.delete("/templates/{template_id}", status_code=204)
+async def delete_global_template(
+    template_id: int, actor: User = Depends(require_admin), conn=Depends(db_conn)
 ):
-    """Delete a shared recipe; a private recipe id answers 404. Audited as
-    `recipe.delete`."""
-    if not await recipes.delete_global_recipe(conn, actor.id, recipe_id):
-        raise _recipe_not_found()
+    """Delete a shared template; a private template id answers 404. Audited as
+    `template.delete`."""
+    if not await templates.delete_global_template(conn, actor.id, template_id):
+        raise _template_not_found()
     return Response(status_code=204)
+
+
+def admin_alias_router() -> APIRouter:
+    """Deprecated /admin/recipes mount over the /admin/templates handlers
+    (one release, Deprecation headers — see routers/templates.py)."""
+    from .templates import _alias_marker, deprecation_headers
+
+    alias = APIRouter()
+    for route in router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if "/templates" not in route.path:
+            continue
+        # CRITICAL: copy the ORIGINAL route-level dependencies (the admin
+        # router bakes `Depends(require_admin)` into every route at creation)
+        # — an alias without them would be an UNAUTHENTICATED admin surface.
+        # Pinned by tests/test_tenancy.py::test_non_admin_gets_403_on_every
+        # _admin_route, which probes the live route table (the aliases are in
+        # it). The deprecation marker rides ON TOP of the copied list.
+        alias.add_api_route(
+            route.path.replace("/templates", "/recipes", 1),
+            _alias_marker(route.endpoint),
+            methods=sorted(route.methods),
+            name=f"{route.name}_alias",
+            status_code=route.status_code,
+            response_model=route.response_model,
+            dependencies=[*route.dependencies, Depends(deprecation_headers)],
+        )
+    return alias

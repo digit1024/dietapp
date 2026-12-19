@@ -10,7 +10,7 @@ Two halves:
 * the CROSS-PIN against the pipeline copies these rules must never drift
   from: scripts/off/02_normalize.is_junk_code / validate_product portion
   keys (loaded by path, same harness as test_off_normalize), and the legacy
-  display ORDER BY text that recipes.py now builds from the fragment while
+  display ORDER BY text that templates.py now builds from the fragment while
   the immutable migration copies carry their own literals (0007's view,
   recreated verbatim by 0008's downgrade — the retirement pins live in
   test_off_normalize; the view-vs-05_load pair died with the bridge at P3b).
@@ -257,11 +257,11 @@ def test_portion_keys_superset_of_the_pipeline_vocab():
 
 def test_legacy_display_order_fragment_is_the_pinned_rule_text():
     assert off_rules.legacy_display_order_sql("t") == "(t.lang = 'en') DESC, t.lang"
-    # The recipes.py copy is BUILT from the fragment (no hand-copied literal),
+    # The templates.py copy is BUILT from the fragment (no hand-copied literal;
     # and the retired bridge's own LATERAL text (literal copies inside the
     # immutable 0007/0008 migrations, pinned verbatim-equal to each other by
     # test_off_normalize) carries the same rule.
-    source = (REPO / "server" / "app" / "recipes.py").read_text()
+    source = (REPO / "server" / "app" / "templates.py").read_text()
     assert "legacy_display_order_sql('t')" in source  # single source of truth
     assert "(t.lang = 'en') DESC, t.lang" not in source  # no duplicated literal
     mig = (REPO / "server" / "alembic" / "versions" / "0007_off_foods.py").read_text()

@@ -97,7 +97,7 @@ def _check_no_nul(value: str) -> str:
 
 # Free-text query-string value. A NUL byte cannot be stored in Postgres `text`
 # and, bound straight into a query (e.g. the `fold(%s)` lookup behind food /
-# recipe search), raises a driver DataError that surfaces as a 500. Annotating
+# template search), raises a driver DataError that surfaces as a 500. Annotating
 # the query parameter with this type rejects it at the request boundary, so the
 # standard 422 envelope answers instead. Every free-text search parameter uses
 # this one guard.
@@ -294,7 +294,8 @@ class RoleIn(BaseModel):
 
 
 class QuotaIn(BaseModel):
-    """`max_private_recipes` override for the B4 recipe quota. The field is
+    """`max_private_recipes` override for the B4 template quota (the column
+    name predates the P6a rename and is part of the admin wire contract). The field is
     REQUIRED and may be explicitly null — null resets to the instance
     default, so "omitted" and "clear the override" cannot be confused.
 
@@ -472,6 +473,15 @@ class OnboardingIn(BaseModel):
 
 
 class MealCreate(BaseModel):
+    """POST /meals **v1 body** (the shape installed APKs send).
+
+    P6a compatibility shim: this shape stays accepted for one release and is
+    stored as a header + ONE meal_item, with the flat columns mirrored
+    (docs/STACK.md §4 "Meals v2 / compat matrix"). A body carrying `items`
+    is the v2 shape (MealCreateV2) and is REJECTED here so the router's
+    union dispatch can never half-validate a composite meal.
+    """
+
     model_config = ConfigDict(populate_by_name=True)
 
     date: str = Field(validation_alias="date")
@@ -486,6 +496,16 @@ class MealCreate(BaseModel):
     fiber: Optional[MealNumeric] = None
     sugar: Optional[MealNumeric] = None
     notes: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_v2_items(cls, data):
+        if isinstance(data, dict) and "items" in data:
+            raise ValueError(
+                "a body with `items` is the v2 meal shape (it needs no "
+                "meal_name/quantity/unit/calories)"
+            )
+        return data
 
     @field_validator("date")
     @classmethod
@@ -547,9 +567,18 @@ class MealUpdate(BaseModel):
     def _validate_time(cls, v):
         return None if v is None else _check_time(v)
 
-    @field_validator("meal_name", "unit")
+    @field_validator("meal_name")
     @classmethod
     def _validate_non_blank(cls, v):
+        return None if v is None else _check_non_blank(v)
+
+    @field_validator("unit")
+    @classmethod
+    def _validate_unit_sentinel_ok(cls, v):
+        # '' is the client's "no unit" sentinel (N1, see _validate_quantity);
+        # whitespace-only junk stays a 422.
+        if v == "":
+            return v
         return None if v is None else _check_non_blank(v)
 
     @field_validator("notes")
@@ -560,12 +589,29 @@ class MealUpdate(BaseModel):
     @field_validator("quantity")
     @classmethod
     def _validate_quantity(cls, v):
-        return None if v is None else _check_positive(v)
+        # N1 (review round): the installed client re-sends its WHOLE row model
+        # on PUT, and a composite row reads back into its parser with the
+        # defaults quantity=0 / unit='' (app/lib/domain/models/meal.dart
+        # fromJson). Those sentinels are ACCEPTED here and mean "omit": the
+        # domain then recomputes the mirrors from the meal's items
+        # (aggregate.update_meal), so mixed-version editing a composite row
+        # works instead of dead-ending in a 422. Explicit positive values
+        # keep the unchanged v1 semantics; negatives stay invalid.
+        return v
 
     @field_validator("calories", "protein", "carbs", "fat", "fiber", "sugar")
     @classmethod
     def _validate_non_negative(cls, v):
         return _check_non_negative(v)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_v2_items(cls, data):
+        # Same union-dispatch guard as MealCreate: item edits ride PATCH
+        # (MealPatch), the v1 PUT surface is flat-only.
+        if isinstance(data, dict) and "items" in data:
+            raise ValueError("item edits use the v2 PATCH surface (MealPatch)")
+        return data
 
     @model_validator(mode="after")
     def _reject_explicit_nulls(self):
@@ -577,27 +623,295 @@ class MealUpdate(BaseModel):
         return self
 
 
-# --- Recipes (B4) -----------------------------------------------------------
+# --- Meals v2: composite items (P6a, plan §2) --------------------------------
 #
-# A recipe is a reusable meal template built from `foods` rows (not hand-entered
-# macros), so its macros are computed and scale with the ingredient grams. These
-# are storage-sanity bounds, not diet advice: one ingredient over 100 kg or a
-# recipe with more than 100 lines is a typo, not a meal. `servings` is how many
-# servings the summed ingredient totals represent (> 0).
-RECIPE_NAME_MAX = 200
-RECIPE_DESCRIPTION_MAX = 2000
-RECIPE_SERVINGS_MAX = 1000.0
-INGREDIENT_GRAMS_MAX = 100_000.0  # 100 kg
-MAX_RECIPE_INGREDIENTS = 100
+# A v2 meal is a header + ordered items; the SERVER owns every number that
+# reaches history: catalog items are re-read from `foods` at write time (client
+# macros on a catalog item are IGNORED, never trusted), free-text items carry
+# client-provided per-100 macros flagged origin='manual'. Totals are computed
+# server-side with the existing rounding rule (unrounded per-line
+# macro*grams/100, sum, round(·,2) — docs/STACK.md §4).
+#
+# Bounds are storage sanity, pinned equal to the 0011 CHECK by a test:
+# grams rides the meal_items.grams CHECK (0, 5000]; 50 lines is far past any
+# real composed meal; labels/units are display text.
+MEAL_ITEM_GRAMS_MAX = 5000.0
+MAX_MEAL_ITEMS = 50
+MEAL_ITEM_LABEL_MAX = 200
+MEAL_ITEM_UNIT_MAX = 40
+MEAL_NAME_MAX = 200  # header `name` (the legacy meal_name mirror column)
 
-RecipeServings = Annotated[float, Field(allow_inf_nan=False, gt=0, le=RECIPE_SERVINGS_MAX)]
-IngredientGrams = Annotated[float, Field(allow_inf_nan=False, gt=0, le=INGREDIENT_GRAMS_MAX)]
 # `foods.id` is a bigint identity, but no realistic food database approaches
 # the int32 range; bounding the wire value to int32 matches every other integer
 # field here and keeps an oversized id a clean 422 rather than a DB-error 500.
+# (Defined at the numeric boundary because BOTH surfaces need it: the v2 meal
+# item and the template ingredient.)
 FoodId = Annotated[int, Field(ge=1, le=INT32_MAX)]
 
+MealItemGrams = Annotated[float, Field(allow_inf_nan=False, gt=0, le=MEAL_ITEM_GRAMS_MAX)]
 
+# The only units a CATALOG item may carry (its snapshot is per-100 g/ml —
+# models.MealItemIn enforces, aggregate.CATALOG_UNITS mirrors, tests pin all
+# three plus the 0011 CHECK text equal). Free-text/legacy lines keep the
+# arbitrary-unit vocabulary.
+CATALOG_UNITS = ("g", "ml")
+
+
+class MealItemIn(BaseModel):
+    """One v2 item line.
+
+    * ``food_id`` set → catalog item: the server snapshots that food's
+      per-100 macros and display name; ``label``/``calories``/… sent here are
+      ignored (the snapshot-not-trusted rule, pinned by tests). The catalog
+      row's macros are per 100 g/ml, so a catalog item's ``unit`` is LIMITED
+      to exactly those two (default 'g'); any other unit text is a 422 —
+      accepting it would silently mislabel per-100-g macros as per-100-of-
+      something-else (review B2). Arbitrary legacy units stay READ-ONLY wire
+      values on backfilled/v1-shim lines (their food_id is NULL).
+    * ``food_id`` absent → free-text item: ``label`` is REQUIRED and the
+      caller's per-100 macros are taken verbatim, flagged origin='manual'.
+      Free-text units stay free text ('szt.', 'cup'…): the CALLER defines the
+      unit, so "per 100 of it" is an honest statement of the snapshot.
+    ``macros`` are PER 100 `unit`s (the diary's snapshot convention), not the
+    line total.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    food_id: Optional[FoodId] = None
+    label: Optional[str] = None
+    grams: MealItemGrams
+    unit: Optional[str] = None
+    calories: Optional[MealNumeric] = None
+    protein: Optional[MealNumeric] = None
+    carbs: Optional[MealNumeric] = None
+    fat: Optional[MealNumeric] = None
+    fiber: Optional[MealNumeric] = None
+    sugar: Optional[MealNumeric] = None
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, v):
+        if v is None:
+            return None
+        if len(v) > MEAL_ITEM_LABEL_MAX:
+            raise ValueError(f"label must be at most {MEAL_ITEM_LABEL_MAX} characters")
+        return _check_non_blank(v)
+
+    @field_validator("unit")
+    @classmethod
+    def _validate_unit(cls, v, info):
+        if v is None:
+            # the absent default is 'g' — a legal catalog unit either way
+            return None
+        if len(v) > MEAL_ITEM_UNIT_MAX:
+            raise ValueError(f"unit must be at most {MEAL_ITEM_UNIT_MAX} characters")
+        v = _check_non_blank(v)
+        # B2 (review round): the foods row's macros are per 100 g OR per 100
+        # ml and nothing else — a catalog line may claim no other unit; the
+        # snapshot convention (and the whole read math) stays honest. Raised
+        # from the FIELD validator so the 422 error locates on `unit`.
+        if info.data.get("food_id") is not None and v not in CATALOG_UNITS:
+            raise ValueError(
+                "a catalog item (with food_id) must use unit 'g' or 'ml' — "
+                "the product's macros are per 100 g/ml"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def _free_text_requires_label_and_calories(self):
+        if self.food_id is None:
+            if not self.label:
+                raise ValueError("a free-text item needs a label")
+            if self.calories is None:
+                raise ValueError("a free-text item needs per-100 macros (calories)")
+        return self
+
+
+class MealCreateV2(BaseModel):
+    """POST /meals **v2 body**: {date, time?, name?, notes?, items[1..50]}.
+
+    `time` omitted → the server's current time (meal_type re-derives from it,
+    the rule is unchanged); `name` omitted → the first item's label (the
+    header meal_name mirror stays NOT NULL — every write maintains it)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: str
+    time: Optional[str] = None
+    name: Optional[str] = None
+    notes: Optional[str] = None
+    items: list[MealItemIn] = Field(min_length=1, max_length=MAX_MEAL_ITEMS)
+
+    @field_validator("date")
+    @classmethod
+    def _validate_date(cls, v):
+        return _check_date(v)
+
+    @field_validator("time")
+    @classmethod
+    def _validate_time(cls, v):
+        return None if v is None else _check_time(v)
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v):
+        if v is None:
+            return None
+        if len(v) > MEAL_NAME_MAX:
+            raise ValueError(f"name must be at most {MEAL_NAME_MAX} characters")
+        return _check_non_blank(v)
+
+    @field_validator("notes")
+    @classmethod
+    def _validate_notes(cls, v):
+        return None if v is None else _check_no_nul(v)
+
+
+class MealPatch(BaseModel):
+    """PATCH /meals/{id} — v2 header edit + FULL items[] replace.
+
+    Sending `items` replaces the whole list (positional, the template-lines
+    rule); omitting it leaves the items untouched. An EMPTY items list is a
+    422: a meal without lines is not a meal (consistent with the pre-P6 NOT
+    NULL single-line semantics). `notes` may be explicitly nulled; the other
+    fields may be omitted but not null."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: Optional[str] = None
+    time: Optional[str] = None
+    name: Optional[str] = None
+    notes: Optional[str] = None
+    items: Optional[list[MealItemIn]] = Field(
+        default=None, min_length=1, max_length=MAX_MEAL_ITEMS
+    )
+
+    @field_validator("date")
+    @classmethod
+    def _validate_date(cls, v):
+        return None if v is None else _check_date(v)
+
+    @field_validator("time")
+    @classmethod
+    def _validate_time(cls, v):
+        return None if v is None else _check_time(v)
+
+    @field_validator("name")
+    @classmethod
+    def _validate_name(cls, v):
+        if v is None:
+            return None
+        if len(v) > MEAL_NAME_MAX:
+            raise ValueError(f"name must be at most {MEAL_NAME_MAX} characters")
+        return _check_non_blank(v)
+
+    @field_validator("notes")
+    @classmethod
+    def _validate_notes(cls, v):
+        if v is None:
+            return None
+        return _check_no_nul(v)
+
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self):
+        for name in self.model_fields_set:
+            if name != "notes" and getattr(self, name) is None:
+                raise ValueError(f"{name} may be omitted but must not be null")
+        return self
+
+
+class MealRelogIn(BaseModel):
+    """POST /meals/{id}/relog — server-side copy of the meal's items into a
+    new header. `date` omitted → today (server clock); the new time is the
+    server's current time so the meal_type re-derives. Snapshots are carried
+    verbatim (history is immutable); notes are per-day and NOT copied."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: Optional[str] = None
+
+    @field_validator("date")
+    @classmethod
+    def _validate_date(cls, v):
+        return None if v is None else _check_date(v)
+
+
+# --- Custom foods (P6a) -------------------------------------------------------
+#
+# POST /foods: the user's own free-text product. Lands as
+# foods(source='custom', origin_data.created_by = user id) + a food_texts row
+# in the caller's language. Only API-written custom rows carry created_by —
+# the visibility rule (docs/STACK.md §4/§6a) treats a custom row WITHOUT a
+# created_by stamp as shared catalog content (the 0010 legacy-Sample cohort
+# is exactly that: rows the pre-P6 search already showed to everyone).
+
+CUSTOM_FOOD_NAME_MAX = 200
+CUSTOM_FOOD_BRAND_MAX = 120
+CUSTOM_FOOD_PORTION_LABEL_MAX = 80
+CUSTOM_FOOD_PORTION_GRAMS_MAX = 5000.0
+CustomPortionGrams = Annotated[
+    float, Field(allow_inf_nan=False, gt=0, le=CUSTOM_FOOD_PORTION_GRAMS_MAX)
+]
+
+
+class CustomFoodPortionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=CUSTOM_FOOD_PORTION_LABEL_MAX)
+    grams: Optional[CustomPortionGrams] = None
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, v):
+        return _check_non_blank(v)
+
+
+class CustomFoodIn(BaseModel):
+    """POST /foods body: name + per-100 g macros (calories REQUIRED, the rest
+    optional) + optional brand line and one portion shortcut."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=CUSTOM_FOOD_NAME_MAX)
+    calories: MealNumeric
+    protein: Optional[MealNumeric] = None
+    carbs: Optional[MealNumeric] = None
+    fat: Optional[MealNumeric] = None
+    fiber: Optional[MealNumeric] = None
+    sugar: Optional[MealNumeric] = None
+    brand: Optional[str] = Field(default=None, max_length=CUSTOM_FOOD_BRAND_MAX)
+    portion: Optional[CustomFoodPortionIn] = None
+
+    @field_validator("name", "brand")
+    @classmethod
+    def _validate_text(cls, v):
+        return None if v is None else _check_non_blank(v)
+
+    @field_validator("calories", "protein", "carbs", "fat", "fiber", "sugar")
+    @classmethod
+    def _validate_non_negative(cls, v):
+        return _check_non_negative(v)
+
+
+# --- Templates (B4 recipes, renamed by P6a) ----------------------------------
+#
+# A template is a reusable meal container built from `foods` rows (not
+# hand-entered macros), so its macros are computed and scale with the ingredient
+# grams. These are storage-sanity bounds, not diet advice: one ingredient over
+# 100 kg or a template with more than 100 lines is a typo, not a meal.
+# `servings` is how many servings the summed ingredient totals represent (> 0).
+# The JSON keys are the frozen B4 wire (the word "recipe" survives ONLY inside
+# the deprecated /recipes alias surface and the users.max_private_recipes
+# quota column); the class names speak the new vocabulary.
+TEMPLATE_NAME_MAX = 200
+TEMPLATE_DESCRIPTION_MAX = 2000
+TEMPLATE_SERVINGS_MAX = 1000.0
+INGREDIENT_GRAMS_MAX = 100_000.0  # 100 kg
+MAX_TEMPLATE_INGREDIENTS = 100
+
+TemplateServings = Annotated[float, Field(allow_inf_nan=False, gt=0, le=TEMPLATE_SERVINGS_MAX)]
+IngredientGrams = Annotated[float, Field(allow_inf_nan=False, gt=0, le=INGREDIENT_GRAMS_MAX)]
 class IngredientIn(BaseModel):
     """One ingredient line. Ordering is the LIST order — the server writes
     `position` from the index, so a client never sends (or needs) a position."""
@@ -608,17 +922,18 @@ class IngredientIn(BaseModel):
     grams: IngredientGrams
 
 
-class RecipeCreate(BaseModel):
-    """POST /api/v1/recipes (private) and POST /api/v1/admin/recipes (global)."""
+class TemplateCreate(BaseModel):
+    """POST /api/v1/templates (private) and POST /api/v1/admin/templates
+    (global; the /recipes alias paths are served for one release)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=RECIPE_NAME_MAX)
-    description: Optional[str] = Field(default=None, max_length=RECIPE_DESCRIPTION_MAX)
-    servings: RecipeServings
-    # 1..100 ingredients per recipe. The list order defines `position`.
+    name: str = Field(min_length=1, max_length=TEMPLATE_NAME_MAX)
+    description: Optional[str] = Field(default=None, max_length=TEMPLATE_DESCRIPTION_MAX)
+    servings: TemplateServings
+    # 1..100 ingredients per template. The list order defines `position`.
     ingredients: list[IngredientIn] = Field(
-        min_length=1, max_length=MAX_RECIPE_INGREDIENTS
+        min_length=1, max_length=MAX_TEMPLATE_INGREDIENTS
     )
 
     @field_validator("name")
@@ -632,9 +947,9 @@ class RecipeCreate(BaseModel):
         return None if v is None else _check_no_nul(v)
 
 
-class RecipeUpdate(BaseModel):
-    """PUT /api/v1/recipes/{id} (own private) and
-    PUT /api/v1/admin/recipes/{id} (global).
+class TemplateUpdate(BaseModel):
+    """PUT /api/v1/templates/{id} (own private) and
+    PUT /api/v1/admin/templates/{id} (global).
 
     Partial update: omitted fields stay unchanged. Sending `ingredients`
     REPLACES the whole ingredient list; omitting it leaves the list untouched.
@@ -644,11 +959,11 @@ class RecipeUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: Optional[str] = Field(default=None, min_length=1, max_length=RECIPE_NAME_MAX)
-    description: Optional[str] = Field(default=None, max_length=RECIPE_DESCRIPTION_MAX)
-    servings: Optional[RecipeServings] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=TEMPLATE_NAME_MAX)
+    description: Optional[str] = Field(default=None, max_length=TEMPLATE_DESCRIPTION_MAX)
+    servings: Optional[TemplateServings] = None
     ingredients: Optional[list[IngredientIn]] = Field(
-        default=None, min_length=1, max_length=MAX_RECIPE_INGREDIENTS
+        default=None, min_length=1, max_length=MAX_TEMPLATE_INGREDIENTS
     )
 
     @field_validator("name")
@@ -669,7 +984,7 @@ class RecipeUpdate(BaseModel):
         return self
 
 
-class RecipeMacros(BaseModel):
+class TemplateMacros(BaseModel):
     """Computed macros. `calories` is kcal; protein/carbs/fat are grams."""
 
     calories: float
@@ -678,7 +993,7 @@ class RecipeMacros(BaseModel):
     fat: float
 
 
-class RecipeIngredientOut(BaseModel):
+class TemplateIngredientOut(BaseModel):
     """One ingredient line plus the macros a client needs to render it WITHOUT
     a second `/foods/{id}` call.
 
@@ -686,7 +1001,7 @@ class RecipeIngredientOut(BaseModel):
     * ``macros`` — this line's contribution: ``per_100g * grams / 100`` (2 dp).
 
     ``macros`` is computed from the UNROUNDED food macros and grams, so summing
-    the lines matches the recipe ``totals`` up to per-line 2-dp rounding.
+    the lines matches the template ``totals`` up to per-line 2-dp rounding.
     """
 
     id: int
@@ -694,22 +1009,22 @@ class RecipeIngredientOut(BaseModel):
     food_description: str
     grams: float
     position: int
-    per_100g: RecipeMacros
-    macros: RecipeMacros
+    per_100g: TemplateMacros
+    macros: TemplateMacros
 
 
-class RecipeLogIn(BaseModel):
-    """POST /api/v1/recipes/{id}/log — snapshot a recipe into the diary.
+class TemplateLogIn(BaseModel):
+    """POST /api/v1/templates/{id}/log — snapshot a template into the diary.
 
     `date`/`time` are validated exactly like a meal create, and `servings`
-    shares the recipe bound (finite, > 0, ≤ 1 000).
+    shares the template bound (finite, > 0, ≤ 1 000).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     date: str = Field(validation_alias="date")
     time: str = Field(validation_alias="time")
-    servings: RecipeServings
+    servings: TemplateServings
 
     @field_validator("date")
     @classmethod
@@ -722,10 +1037,10 @@ class RecipeLogIn(BaseModel):
         return _check_time(v)
 
 
-class RecipeOut(BaseModel):
-    """The wire shape of a recipe. `is_global` is true for a shared/admin-owned
-    recipe (no owner) and false for a caller's private recipe. The owner id is
-    deliberately not exposed: a global recipe has none, and a private recipe is
+class TemplateOut(BaseModel):
+    """The wire shape of a template. `is_global` is true for a shared/admin-owned
+    template (no owner) and false for a caller's private one. The owner id is
+    deliberately not exposed: a global template has none, and a private template is
     only ever visible to its owner."""
 
     id: int
@@ -733,16 +1048,16 @@ class RecipeOut(BaseModel):
     description: Optional[str]
     servings: float
     is_global: bool
-    ingredients: list[RecipeIngredientOut]
-    totals: RecipeMacros
-    per_serving: RecipeMacros
+    ingredients: list[TemplateIngredientOut]
+    totals: TemplateMacros
+    per_serving: TemplateMacros
     created_at: str
     updated_at: str
 
 
-class RecipeListOut(BaseModel):
+class TemplateListOut(BaseModel):
     total: int
-    items: list[RecipeOut]
+    items: list[TemplateOut]
     pagination: dict
 
 

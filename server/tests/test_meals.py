@@ -136,12 +136,14 @@ def test_update(client, auth):
 
 def test_update_validates_payload(client, auth):
     # PUT had no validation at all in the Express backend; it does now.
+    # (P6a N1: quantity 0 is now the v1-client SENTINEL meaning "recompute
+    # from items" — the negative case keeps the strictness pin here.)
     created = seed_meals([sample_meal()])[0]
     assert client.put(
         f"/api/v1/meals/{created['id']}", headers=auth, json={"date": "nope"}
     ).status_code == 422
     assert client.put(
-        f"/api/v1/meals/{created['id']}", headers=auth, json={"quantity": 0}
+        f"/api/v1/meals/{created['id']}", headers=auth, json={"quantity": -1}
     ).status_code == 422
 
 

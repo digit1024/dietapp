@@ -1,10 +1,9 @@
 import asyncio
 import logging
-import math
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,7 +16,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import SECURITY_HEADERS, RateLimitMiddleware, SecurityHeadersMiddleware
-from .routers import admin, auth, foods, meals, recipes
+from .routers import admin, auth, foods, meals, templates
 from .routers import profile as profile_router
 from .routers import settings as settings_router
 from .routers import tokens as tokens_router
@@ -37,27 +36,10 @@ INTERNAL_ERROR_BODY = {
 }
 
 
-def _json_safe(value):
-    """Recursively strip anything a JSON response body cannot carry.
-
-    Starlette's JSONResponse renders with ``json.dumps(allow_nan=False)``, so a
-    422 that echoes the offending input straight back would blow up *inside the
-    handler that is supposed to report it* whenever that input was `NaN`,
-    `Infinity` or `1e400` — turning a correct rejection into a bare 500.
-    Non-finite floats are the only values pydantic can put in ``errors()`` that
-    are serialisable in Python but not in RFC 8259, so they are normalised to
-    their repr (still useful to the caller: `"inf"` says what was rejected);
-    anything unexpected degrades to a repr too rather than escaping as a 500.
-    """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else repr(value)
-    if isinstance(value, dict):
-        return {str(key): _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    if value is None or isinstance(value, (bool, int, str)):
-        return value
-    return repr(value)
+# Moved to routers/errors.json_safe in P6a (shape-dispatched routers validate
+# bodies themselves and need the identical guarantee); re-exported here so the
+# historical `app.main._json_safe` path stays importable (pinned by tests).
+from .routers.errors import json_safe as _json_safe  # noqa: E402
 
 
 def _cache_control(path: str) -> str | None:
@@ -161,7 +143,13 @@ def create_app() -> FastAPI:
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])
     # Recipes (reusable meal templates): own private + global library, with the
     # private-recipe quota enforced on create (B4).
-    app.include_router(recipes.router, prefix="/api/v1", tags=["recipes"])
+    # Templates (reusable meal containers; the deprecated /recipes alias is
+    # mounted from the SAME handlers with a Deprecation header).
+    app.include_router(templates.router, prefix="/api/v1", tags=["templates"])
+    app.include_router(
+        templates.alias_router(), prefix="/api/v1", tags=["templates"],
+        dependencies=[Depends(templates.deprecation_headers)],
+    )
     # The user's own settings (goals + preferences). Deliberately on the /me
     # surface — there is no admin settings route and there must never be one
     # (docs/STACK.md §5); aliased import because `settings` is the local name
@@ -176,6 +164,10 @@ def create_app() -> FastAPI:
     app.include_router(tokens_router.router, prefix="/api/v1", tags=["tokens"])
     # The admin surface is accounts-only by design — see routers/admin.py.
     app.include_router(admin.router, prefix="/api/v1", tags=["admin"])
+    # Deprecated one-release alias for the admin template library (the
+    # account-side allowlist test pins both mounts).
+    app.include_router(admin.admin_alias_router(), prefix="/api/v1",
+                       tags=["admin"])
 
     @app.get("/healthz")
     async def healthz():

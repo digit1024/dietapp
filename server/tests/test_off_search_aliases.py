@@ -442,6 +442,11 @@ def _bind_classes(sql):
         (r"similarity\(.*?, \s*$", "sim"),
         (r"fold\(\s*$", "rawquery"),
         (r"user_id = \s*$", "userid"),
+        # P6a custom-food visibility (anti-join legs + enriched fetch): the
+        # caller id rides as TEXT here (jsonb ->> yields text); the new class
+        # keeps the B1-class guard honest about the added placeholders.
+        (r"created_by' = \s*$", "createdby"),
+        (r"created_by' IS DISTINCT FROM \s*$", "createdby"),
         (r"LIMIT \s*$", "limit"),
         (r"OFFSET \s*$", "offset"),
         (r"= ANY\($", "anyarr"),
@@ -526,6 +531,8 @@ def test_statement_placeholder_bind_parity(client):
                 assert isinstance(val, str), (sql, val)
             elif cls in ("limit", "offset", "userid"):
                 assert isinstance(val, int)
+            elif cls == "createdby":
+                assert isinstance(val, str) and val.isdigit(), (sql, val)
             elif cls == "anyarr":
                 # food_id = ANY(%s): the page-id array of _fetch_items —
                 # pinned by every item==detail test, typed here for cover.

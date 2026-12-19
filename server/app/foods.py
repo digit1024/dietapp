@@ -87,12 +87,13 @@ view whose old UNION branches matched the others.
 """
 
 import json
+import math
 import re
 from datetime import datetime
 from decimal import Decimal
 
 from . import off_rules
-from .aggregate import DEFAULT_LIMIT, clamp_pagination, iso
+from .aggregate import DEFAULT_LIMIT, clamp_pagination, iso, now_utc
 from .config import get_settings
 from .user_settings import DEFAULT_PREFERENCES
 
@@ -384,7 +385,8 @@ _DISPLAY_LATERAL = (
 )
 
 
-async def _fetch_items(conn, ids, include_nutrients: bool, lang: str) -> list[dict]:
+async def _fetch_items(conn, ids, include_nutrients: bool, lang: str,
+                       user_id: int) -> list[dict]:
     """Full wire rows for the given product ids, in the ids' order.
 
     Two statements total (no N+1): the enriched projection for the page, and
@@ -401,8 +403,13 @@ async def _fetch_items(conn, ids, include_nutrients: bool, lang: str) -> list[di
         " FROM foods f "
         + _DISPLAY_LATERAL
         + " WHERE f.id = ANY(%s)"
+        # P6a: another user's STAMPED custom product reads as NOT FOUND here
+        # (404, never 403) on every enriched surface — search items, detail,
+        # barcode. Unstamped custom rows (the 0010 legacy-Sample cohort) stay
+        # shared, exactly as they were searchable pre-P6a.
+        + " AND " + off_rules.custom_visibility_sql("f")
     )
-    cur = await conn.execute(sql, [lang, list(ids)])
+    cur = await conn.execute(sql, [lang, list(ids), str(user_id)])
     by_id = {r["id"]: dict(r) for r in await cur.fetchall()}
 
     cur = await conn.execute(
@@ -537,7 +544,7 @@ def _rank_tail(market):
 
 
 async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
-                      limit, offset):
+                      limit, offset, uid):
     """First segment, ONE statement: products matching BY NAME IN THE
     USER'S LANGUAGE (token-AND over the same food_texts row), ranked by
     (market, popularity, similarity, id) — the P2 statement shape, so
@@ -562,7 +569,8 @@ async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
         "   FROM food_texts t"
         f"{join}"
         f"  WHERE {_like_frag('t.name', len(np))}"
-        f"{cal_sql}),"
+        f"{cal_sql}"
+        f"   AND {off_rules.hidden_custom_not_in_sql('t.food_id')}),"
         "g AS ("
         " SELECT m.food_id,"
         "        MAX(similarity(m.fname, %s)) AS sim,"
@@ -577,7 +585,7 @@ async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
         f"  ORDER BY {tail}"
         + " LIMIT %s OFFSET %s"
     )
-    params = [*np, *cal_params, folded, lang, *tail_params, limit, offset]
+    params = [*np, *cal_params, uid, folded, lang, *tail_params, limit, offset]
     cur = await conn.execute(sql, params)
     rows = await cur.fetchall()
     if not rows:
@@ -586,7 +594,7 @@ async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
 
 
 async def _alias_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
-                      limit, offset):
+                      limit, offset, uid):
     """P4a alias segment: products with a USER-LANGUAGE ALIAS match (same-row
     token-AND over fold(term)) and no user-language name match (the
     token-AND anti-join keeps the partition disjoint — the products here are
@@ -617,6 +625,7 @@ async def _alias_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
         "             AND x.lang = %s"
         f"             AND {_like_frag('x.name', len(np))})"
         f"{cal_sql}"
+        f"   AND {off_rules.hidden_custom_not_in_sql('a.food_id')}"
         "  GROUP BY a.food_id),"
         " tc AS ("
         " SELECT COUNT(*) AS n FROM ("
@@ -624,20 +633,22 @@ async def _alias_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
         f"{join}"
         f"    WHERE {_like_frag('t.name', len(np))}"
         f"{cal_sql}"
+        f"    AND {off_rules.hidden_custom_not_in_sql('t.food_id')}"
         "   GROUP BY t.food_id"
         "   UNION"
         "   SELECT a2.food_id FROM search_aliases a2"
         f"{ajoin}"
         f"    WHERE a2.lang = %s AND {_like_frag('a2.term', len(ap))}"
         f"{cal_sql}"
+        f"    AND {off_rules.hidden_custom_not_in_sql('a2.food_id')}"
         "   GROUP BY a2.food_id))"
         " SELECT g.food_id, COUNT(*) OVER () AS na, tc.n AS total"
         "   FROM g, tc"
         f"  ORDER BY {tail}"
         + " LIMIT %s OFFSET %s"
     )
-    params = [folded, lang, *ap, lang, *np, *cal_params,
-              *np, *cal_params, lang, *ap, *cal_params,
+    params = [folded, lang, *ap, lang, *np, *cal_params, uid,
+              *np, *cal_params, uid, lang, *ap, *cal_params, uid,
               *tail_params, limit, offset]
     cur = await conn.execute(sql, params)
     rows = await cur.fetchall()
@@ -646,7 +657,7 @@ async def _alias_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
     return [r["food_id"] for r in rows], rows[0]["na"], rows[0]["total"]
 
 
-async def _tier0_count(conn, tokens, lang, cal_sql, cal_params):
+async def _tier0_count(conn, tokens, lang, cal_sql, cal_params, uid):
     """Products matching by NAME in the user's language — the window-less
     fallback when a page STARTS past tier 0 (no rows, no window). No
     similarity: the lang predicate alone keeps this a ~5ms bitmap count."""
@@ -657,13 +668,14 @@ async def _tier0_count(conn, tokens, lang, cal_sql, cal_params):
         " JOIN foods f ON f.id = t.food_id"
         f"  WHERE t.lang = %s AND {_like_frag('t.name', len(np))}"
         f"{cal_sql}"
+        f"   AND {off_rules.hidden_custom_not_in_sql('t.food_id')}"
         " GROUP BY t.food_id) g"
     )
-    cur = await conn.execute(sql, [lang, *np, *cal_params])
+    cur = await conn.execute(sql, [lang, *np, *cal_params, uid])
     return (await cur.fetchone())["n"]
 
 
-async def _alias_count(conn, tokens, lang, cal_sql, cal_params):
+async def _alias_count(conn, tokens, lang, cal_sql, cal_params, uid):
     """Alias-segment size ONLY (products with a user-language alias match
     and no user-language name match) — the recovery probe for pages that
     START past the alias segment: _alias_page's window (and tc total) die
@@ -683,15 +695,16 @@ async def _alias_count(conn, tokens, lang, cal_sql, cal_params):
         "             AND x.lang = %s"
         f"             AND {_like_frag('x.name', len(np))})"
         f"{cal_sql}"
+        f"   AND {off_rules.hidden_custom_not_in_sql('a.food_id')}"
         " GROUP BY a.food_id) g"
     )
     cur = await conn.execute(
-        sql, [lang, *ap, lang, *np, *cal_params])
+        sql, [lang, *ap, lang, *np, *cal_params, uid])
     return (await cur.fetchone())["n"]
 
 
 async def _rest_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
-                     limit, offset):
+                     limit, offset, uid):
     """The any-language tail: rows NOT in the user's language, from products
     that matched the query in the user's language through NEITHER surface
     (NOT EXISTS pair: names AND aliases — the exact exclusion
@@ -725,18 +738,19 @@ async def _rest_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
         "             AND a.lang = %s"
         f"             AND {_like_frag('a.term', len(ap))})"
         f"{cal_sql}"
+        f"   AND {off_rules.hidden_custom_not_in_sql('t.food_id')}"
         "  GROUP BY t.food_id)"
         " SELECT g.food_id FROM g"
         f" ORDER BY g.tier ASC, {order}"
         + " LIMIT %s OFFSET %s"
     )
     params = [folded, lang, *np, lang, *np, lang, *ap,
-              *cal_params, *tail_params, limit, offset]
+              *cal_params, uid, *tail_params, limit, offset]
     cur = await conn.execute(sql, params)
     return [r["food_id"] for r in await cur.fetchall()]
 
 
-async def _count_all(conn, tokens, lang, cal_sql, cal_params):
+async def _count_all(conn, tokens, lang, cal_sql, cal_params, uid):
     """The full chain total: DISTINCT products matching (token-AND) by name
     in ANY language OR (token-AND) by alias in the USER's language — the
     `total` contract extended by the P4a surface (the same set _alias_page
@@ -756,17 +770,27 @@ async def _count_all(conn, tokens, lang, cal_sql, cal_params):
         f"{join}"
         f"  WHERE {_like_frag('t.name', len(np))}"
         f"{cal_sql}"
+        f"   AND {off_rules.hidden_custom_not_in_sql('t.food_id')}"
         " GROUP BY t.food_id"
         "  UNION"
         " SELECT a.food_id FROM search_aliases a"
         f"{ajoin}"
         f"  WHERE a.lang = %s AND {_like_frag('a.term', len(ap))}"
         f"{cal_sql}"
+        f"   AND {off_rules.hidden_custom_not_in_sql('a.food_id')}"
         " GROUP BY a.food_id) g"
     )
     cur = await conn.execute(
-        sql, [*np, *cal_params, lang, *ap, *cal_params])
+        sql, [*np, *cal_params, uid, lang, *ap, *cal_params, uid])
     return (await cur.fetchone())["n"]
+
+
+async def query_context(conn, user_id: int, q: str) -> tuple[str, str, list[str]]:
+    """(lang, folded, trigram tokens) of a raw query — the SAME fold round
+    trip the search chain uses, exposed so the history sections rank on
+    identical inputs (single rule home: trigram_tokens)."""
+    lang, _market, folded = await _fold_and_context(conn, user_id, q)
+    return lang, folded, trigram_tokens(folded)
 
 
 async def search_page(conn, user_id: int, q: str, min_calories=None,
@@ -791,27 +815,31 @@ async def search_page(conn, user_id: int, q: str, min_calories=None,
         return [], 0
     cal_sql, cal_params = _calories(min_calories, max_calories)
     offset = (page - 1) * limit
+    # P6a custom-food visibility: ONE text bind per leg (the same predicate on
+    # every leg keeps the chain partition — and the structural replay pins —
+    # exact; see the block comment and off_rules.hidden_custom_not_in_sql).
+    uid = str(user_id)
 
     ids, n0, total_hint = await _tier0_page(
-        conn, folded, tokens, lang, cal_sql, cal_params, market, limit, offset
+        conn, folded, tokens, lang, cal_sql, cal_params, market, limit, offset, uid
     )
     total = None
     if total_hint is None:
         # The page STARTED past tier 0 (no rows, no window on either count).
-        n0 = await _tier0_count(conn, tokens, lang, cal_sql, cal_params)
+        n0 = await _tier0_count(conn, tokens, lang, cal_sql, cal_params, uid)
     rest = limit - len(ids)
     if rest > 0:
         # Tier 0 exhausted inside this page: continue with the P4a alias
         # segment from the exact position the page needs.
         pos = max(0, offset - n0)
         alias_ids, na, total_chain = await _alias_page(
-            conn, folded, tokens, lang, cal_sql, cal_params, market, rest, pos)
+            conn, folded, tokens, lang, cal_sql, cal_params, market, rest, pos, uid)
         total = total_chain
         ids = ids + alias_ids
         if not alias_ids and pos > 0:
             # The window died with the empty page (started PAST the segment):
             # re-ask the count, else the tail offset double-counts it.
-            na = await _alias_count(conn, tokens, lang, cal_sql, cal_params)
+            na = await _alias_count(conn, tokens, lang, cal_sql, cal_params, uid)
     else:
         pos, na = max(0, offset - n0), 0
     if rest > 0 and len(ids) < limit:
@@ -819,7 +847,7 @@ async def search_page(conn, user_id: int, q: str, min_calories=None,
         # with the any-language tail from the combined position.
         tail_ids = await _rest_page(
             conn, folded, tokens, lang, cal_sql, cal_params, market,
-            limit - len(ids), max(0, pos - na),
+            limit - len(ids), max(0, pos - na), uid,
         )
         ids = ids + tail_ids
     if rest == 0:
@@ -828,15 +856,15 @@ async def search_page(conn, user_id: int, q: str, min_calories=None,
         # empty alias leg costs ~1ms, while gating first then counting paid
         # the alias bitmaps twice — clone: jogurt 156ms gated vs 84ms
         # direct).
-        total = await _count_all(conn, tokens, lang, cal_sql, cal_params)
+        total = await _count_all(conn, tokens, lang, cal_sql, cal_params, uid)
     if total is None:
         # Straddle pages whose alias statement matched no rows at all (no
         # window answered): the direct chain count.
         total = total_hint if (total_hint is not None and rest == 0) \
-            else await _count_all(conn, tokens, lang, cal_sql, cal_params)
+            else await _count_all(conn, tokens, lang, cal_sql, cal_params, uid)
     if not ids:
         return [], total
-    return await _fetch_items(conn, ids, include_nutrients, lang), total
+    return await _fetch_items(conn, ids, include_nutrients, lang, user_id), total
 
 # --- single-food reads ----------------------------------------------------------
 
@@ -848,7 +876,7 @@ async def get_food(conn, food_id: int, user_id: int,
     is invisible (the LATERAL collapses it away), exactly like the legacy
     view did — None, so the router answers 404 (never 403)."""
     lang, _market = await user_context(conn, user_id)
-    items = await _fetch_items(conn, [food_id], include_nutrients, lang)
+    items = await _fetch_items(conn, [food_id], include_nutrients, lang, user_id)
     return items[0] if items else None
 
 
@@ -878,7 +906,7 @@ async def get_by_barcode(conn, code: str, user_id: int) -> dict | None:
     row = await find_barcode_product(conn, code)
     if row is None:
         return None
-    items = await _fetch_items(conn, [row["id"]], False, lang)
+    items = await _fetch_items(conn, [row["id"]], False, lang, user_id)
     return items[0] if items else None
 
 
@@ -894,7 +922,173 @@ async def record_scan_miss(conn, code: str, market: str | None) -> None:
     await conn.execute(off_rules.scan_miss_insert_sql(), (code, market))
 
 
-# --- import vintage (P3 recipe-hint + attribution) -----------------------------
+# --- custom-food creation (P6a) -------------------------------------------------
+
+
+class FoodError(Exception):
+    """Base class for the food-domain failures of P6a; routers translate."""
+
+
+class CustomQuotaExceeded(FoodError):
+    def __init__(self, limit: int):
+        super().__init__(f"custom food limit reached ({limit})")
+        self.limit = limit
+
+
+class InvalidCustomFood(FoodError):
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
+
+
+CUSTOM_FOOD_COLUMNS = ("calories", "protein", "carbs", "fat", "fiber", "sugar")
+
+
+def _new_custom_source_id() -> str:
+    """'uuid7-ish' (plan §2): 48-bit unix-ms time-sortable prefix + random
+    tail, 32 hex chars. Foods is the only consumer; the (source, source_id)
+    UNIQUE keeps collisions loud rather than merged. (Python 3.12 has no
+    uuid.uuid7 — the hand roll is deliberate, pinned by tests.)"""
+    import time
+    import uuid
+    return f"{int(time.time() * 1000) & (2**48 - 1):012x}{uuid.uuid4().hex[:20]}"
+
+
+def _validate_custom_payload(data: dict, *, create: bool) -> None:
+    """Domain-side bounds for direct callers; the HTTP boundary runs the same
+    through models.CustomFoodIn (pinned equal by tests)."""
+    if create:
+        name = data.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise InvalidCustomFood("name", "name must be a non-empty string")
+        if len(name) > 200:
+            raise InvalidCustomFood("name", "name must be at most 200 characters")
+        if "\x00" in name:
+            raise InvalidCustomFood("name", "name must not contain NUL characters")
+        if data.get("calories") is None:
+            raise InvalidCustomFood("calories", "calories are required (per 100 g)")
+    for col in CUSTOM_FOOD_COLUMNS:
+        value = data.get(col)
+        if value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            raise InvalidCustomFood(col, f"{col} must be a number") from None
+        if not math.isfinite(number) or number < 0 or number > 1_000_000:
+            raise InvalidCustomFood(
+                col, f"{col} must be finite, >= 0 and <= 1000000")
+    brand = data.get("brand")
+    if brand is not None and (not isinstance(brand, str) or not brand.strip()
+                              or len(brand) > 120 or "\x00" in brand):
+        raise InvalidCustomFood("brand", "brand must be a short non-empty string")
+    portion = data.get("portion")
+    if portion is not None:
+        label = portion.get("label") if isinstance(portion, dict) else None
+        grams = portion.get("grams") if isinstance(portion, dict) else None
+        if not isinstance(label, str) or not label.strip() or len(label) > 80 \
+                or "\x00" in label:
+            raise InvalidCustomFood("portion", "portion.label must be a short"
+                                              " non-empty string")
+        if grams is not None:
+            try:
+                g = float(grams)
+            except (TypeError, ValueError):
+                raise InvalidCustomFood("portion.grams",
+                                        "portion.grams must be a number") from None
+            if not math.isfinite(g) or not (0 < g <= 5000.0):
+                raise InvalidCustomFood(
+                    "portion.grams", "portion.grams must be > 0 and <= 5000")
+
+
+async def _enforce_custom_quota(conn, user_id: int, default_limit: int) -> None:
+    """Reuse of the template-quota pattern (soft, check-then-insert, same
+    documented race tolerance): count the caller's STAMPED custom rows against
+    the override/default. The unstamped 0010 legacy cohort belongs to nobody
+    and counts against nobody."""
+    cur = await conn.execute(
+        "SELECT max_private_recipes FROM users WHERE id = %s", (user_id,)
+    )
+    row = await cur.fetchone()
+    limit = default_limit
+    if row is not None and row["max_private_recipes"] is not None:
+        limit = row["max_private_recipes"]
+    cur = await conn.execute(
+        "SELECT COUNT(*) AS c FROM foods"
+        " WHERE source = 'custom' AND origin_data ? 'created_by'"
+        "   AND origin_data->>'created_by' = %s",
+        (str(user_id),),
+    )
+    count = (await cur.fetchone())["c"]
+    if count >= limit:
+        raise CustomQuotaExceeded(limit)
+
+
+async def create_custom(conn, user_id: int, lang: str, data: dict, *,
+                        default_limit: int, now=None) -> dict:
+    """POST /foods — one private custom product.
+
+    Lands as foods(source='custom', source_id=<uuid7-ish>, per-100 macros,
+    brands, portions) with ``origin_data.created_by`` stamped (the visibility
+    key) + a ``food_texts`` row in the CALLER's language (origin 'manual' —
+    the vocabulary 0007 reserved for exactly this). Returns the full enriched
+    wire row (the creator always sees it). Quota: the same per-user
+    ``max_private_recipes`` override/default the templates use (the column
+    name predates the rename; a full quota is CustomQuotaExceeded → 409)."""
+    now = now or now_utc()
+    _validate_custom_payload(data, create=True)
+    await _enforce_custom_quota(conn, user_id, default_limit)
+    portions = []
+    if data.get("portion"):
+        portion = data["portion"]
+        portions.append({
+            "key": "serving",
+            "label": portion["label"],
+            "grams": None if portion.get("grams") is None
+            else float(portion["grams"]),
+        })
+    origin = {
+        "created_by": int(user_id),
+        "data_type": "Custom",
+        "created_at": now.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    if data.get("portion"):
+        origin["portion_label"] = data["portion"]["label"]
+    async with conn.transaction():
+        # N2 (review round): the product + its text row commit ATOMICALLY — a
+        # torn write would leave a text-less product (invisible through the
+        # display LATERAL, yet quota-counted) on a failure between the two.
+        cur = await conn.execute(
+            "INSERT INTO foods (source, source_id, calories, protein, carbs, fat,"
+            "                   fiber, sugar, brands, portions, origin_data)"
+            " VALUES ('custom', %s, %s, %s, %s, %s, %s, %s, %s, CAST(%s AS jsonb),"
+            "         CAST(%s AS jsonb)) RETURNING id",
+            (
+                _new_custom_source_id(),
+                data.get("calories"), data.get("protein"), data.get("carbs"),
+                data.get("fat"), data.get("fiber"), data.get("sugar"),
+                data.get("brand"),
+                json.dumps(portions), json.dumps(origin),
+            ),
+        )
+        food_id = (await cur.fetchone())["id"]
+        await conn.execute(
+            "INSERT INTO food_texts (food_id, lang, name, origin)"
+            " VALUES (%s, %s, %s, 'manual')",
+            (food_id, lang or "en", data["name"].strip()),
+        )
+    items = await _fetch_items(conn, [food_id], False, lang or "en", user_id)
+    if not items:
+        # The creator MUST read back its own just-committed row; a miss means
+        # a concurrent bulk reload dropped it mid-request (dev-only window,
+        # STACK §6a). FoodError → the router's 500 envelope — never a bare
+        # AssertionError escaping the domain (N2: an assert here would 500
+        # without the standard envelope).
+        raise FoodError("custom food creation failed its readback")
+    return items[0]
+
+
+# --- import vintage (P3 template-hint + attribution) ---------------------------
 
 
 async def get_meta(conn) -> dict:
@@ -902,7 +1096,8 @@ async def get_meta(conn) -> dict:
     SELECT, no joins): the NEWEST swapped batch answers as
     ``{import_batch, product_count, loaded_at}``. The client uses
     `import_batch` two ways — a per-user cached last-seen value drives the
-    one-time "recipe totals recalculated" chip on the Recipes tab, and About
+    one-time "template totals recalculated" chip (N1 hint; the Recipes tab
+    becomes My Meals in P6b), and About
     renders it as the attribution vintage line. `rows_ready` is the batch's
     usable-product count; `finished_at` (started_at fallback, the swap row is
     always finished in practice) is `loaded_at`. No swapped run -> all three

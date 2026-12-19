@@ -5,13 +5,55 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from .. import aggregate as agg
 from .. import foods
 from .. import off_rules
+from .. import templates
 from ..config import get_settings
-from ..deps import SCAN_MISS_LIMITER, current_user, db_conn
-from ..models import NulFreeText, OptionalQueryFloat, ScanMissIn
+from ..deps import CUSTOM_FOOD_LIMITER, SCAN_MISS_LIMITER, current_user, db_conn
+from ..models import CustomFoodIn, NulFreeText, OptionalQueryFloat, ScanMissIn
 from ..users import User
-from .errors import error_envelope
+from .errors import error_envelope, translate_food_error
 
 router = APIRouter(dependencies=[Depends(current_user)])
+
+
+@router.post("/foods", status_code=201)
+async def create_food(
+    body: CustomFoodIn,
+    user: User = Depends(current_user),
+    conn=Depends(db_conn),
+):
+    """P6a custom food: the user's OWN product (source='custom',
+    origin_data.created_by stamped). Visible only to its creator (the search/
+    barcode/detail anti-join, docs/STACK.md §4); ranks after OFF hits in the
+    creator's own market (popularity NULL → NULLS LAST). Rate-limited per
+    user (POST /foods/scan-miss pattern — an authenticated flood is a write
+    amplifier) and quota-bound (the template quota: per-user override else
+    MAX_PRIVATE_RECIPES_DEFAULT). The response is the FULL enriched food wire
+    row (search-item == detail-row rule)."""
+    settings = get_settings()
+    key = f"custom-food:{user.id}"
+    if not CUSTOM_FOOD_LIMITER.allow(
+        key, settings.custom_food_rate_max, settings.rate_limit_window_seconds
+    ):
+        raise HTTPException(
+            status_code=429,
+            detail=error_envelope("rate_limited", "Too many requests"),
+            headers={
+                "Cache-Control": "no-store",
+                "Retry-After": str(
+                    CUSTOM_FOOD_LIMITER.retry_after(
+                        key, settings.rate_limit_window_seconds
+                    )
+                ),
+            },
+        )
+    lang, _market = await foods.user_context(conn, user.id)
+    try:
+        return await foods.create_custom(
+            conn, user.id, lang, body.model_dump(),
+            default_limit=settings.max_custom_foods_default,
+        )
+    except foods.FoodError as exc:
+        raise translate_food_error(exc)
 
 
 @router.get("/foods/search")
@@ -27,6 +69,10 @@ async def search(
     page: int = 1,
     limit: int = agg.DEFAULT_LIMIT,
     include_nutrients: bool = Query(default=False, alias="includeNutrients"),
+    # P6a history fusion: fold the composer's recall surfaces into the SAME
+    # round trip (the plan's contract-freeze option). Absent/false keeps the
+    # response EXACTLY the frozen search shape.
+    include_history: bool = Query(default=False, alias="includeHistory"),
     user: User = Depends(current_user),
     conn=Depends(db_conn),
 ):
@@ -49,11 +95,40 @@ async def search(
     items, total = await foods.search_page(
         conn, user.id, q, min_calories, max_calories, page, limit, include_nutrients
     )
-    return {
+    out = {
         "total": total,
         "items": items,
         "pagination": agg.offset_pagination_meta(page, limit, total),
     }
+    if include_history:
+        # Sections, per the frozen contract: recent ITEM signatures + past
+        # MEALS (re-log targets) + matching TEMPLATES. All three are the
+        # CALLER's own data (templates ride the shared-visibility read); every
+        # ranking rule lives in the domain (aggregate.history_* /
+        # templates.list_templates), the router only composes sections.
+        _lang, folded, tokens = await foods.query_context(conn, user.id, q)
+        recent = await agg.history_recent_items(conn, user.id, folded, tokens)
+        meals = await agg.history_past_meals(conn, user.id, folded, tokens)
+        page_data = await templates.list_templates(
+            conn, user.id, page=1, limit=agg.HISTORY_TEMPLATES_CAP, q=q
+        )
+        out["history"] = {
+            "recent_items": recent,
+            "past_meals": meals,
+            "templates": [
+                {
+                    "id": t["id"],
+                    "name": t["name"],
+                    "servings": t["servings"],
+                    "is_global": t["is_global"],
+                    "totals": t["totals"],
+                    "item_count": len(t["ingredients"]),
+                    "updated_at": t["updated_at"],
+                }
+                for t in page_data["items"]
+            ],
+        }
+    return out
 
 
 @router.get("/foods/barcode/{code}")
@@ -153,7 +228,7 @@ async def meta(
     user: User = Depends(current_user),
     conn=Depends(db_conn),
 ):
-    """P3 data-vintage read for the recipe-hint chip and the About attribution
+    """P3 data-vintage read for the template-hint chip and the About attribution
     line: {import_batch, product_count, loaded_at} of the newest SWAPPED
     import_run, all-null before the first import. Registered BEFORE
     /foods/{food_id}: the static path must win over the dynamic one."""
