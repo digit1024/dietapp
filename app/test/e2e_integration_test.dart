@@ -203,10 +203,10 @@ void main() {
       calories: 120,
     );
     await launch(tester);
-    // P6b: the Log tab embeds the composer — the old "Log manually" mode is
-    // gone; the manual door is a composer line.
-    await goToLog(tester);
-    // P6c: the Log-tab composer loads recall chips from GET /foods/history
+    // UI pass: the composer opens from a day slot's "+" on Today — the old
+    // "Log manually" mode is gone; the manual door is a composer line.
+    await openComposer(tester);
+    // P6c: the composer loads recall chips from GET /foods/history
     // on open — the earlier seeded meal's line must show WITHOUT typing.
     await waitFor(
       tester,
@@ -255,7 +255,7 @@ void main() {
     final today = ApiTestHelper.isoDate();
     final before = await api.mealIdsOn(today);
     await launch(tester);
-    await goToLog(tester);
+    await openComposer(tester);
 
     final search = find.byKey(TestKeys.composerSearch);
     await tester.tap(search);

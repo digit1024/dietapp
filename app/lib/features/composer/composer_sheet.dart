@@ -54,8 +54,8 @@ Future<ComposerSaved?> openComposerSheet(
       : await showModalBottomSheet<Object?>(
           context: context,
           // The shell branch has its OWN nested Navigator (StatefulShellRoute)
-          // — without the root, the sheet mounts under the tab and the FAB's
-          // route hides it. Always mount on the root navigator.
+          // — without the root, the sheet mounts under the tab and the
+          // opener's route hides it. Always mount on the root navigator.
           useRootNavigator: true,
           isScrollControlled: true,
           useSafeArea: true,
@@ -112,7 +112,8 @@ List<Override> _surfaceOverrides(ComposerOpenArgs args) => [
 /// Web-wide threshold: same rail breakpoint the shell uses (shell.dart).
 const _wideBreakpoint = 860.0;
 
-/// Embedded variant (the Log tab hosts the composer full-height, no sheet).
+/// Embedded variant (the My-Meals template editor hosts the composer
+/// full-height, no sheet).
 class ComposerHost extends ConsumerWidget {
   const ComposerHost({super.key, required this.args, this.onSaved});
 

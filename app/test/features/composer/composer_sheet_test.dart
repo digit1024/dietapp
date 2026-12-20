@@ -943,7 +943,8 @@ void main() {
             WeeklySummary.fromJson({'end_date': '2026-12-19', 'days': 7}),
       );
       // THE production shape: AppShell Scaffold + nested branch Navigator +
-      // FAB. A bare test host cannot catch a sheet mounted under the branch.
+      // the slot "+" button. A bare test host cannot catch a sheet mounted
+      // under the branch.
       await pumpApp(
         tester,
         meals: meals,
@@ -952,7 +953,7 @@ void main() {
         selectedDate: DateTime(2026, 12, 19),
         surface: const Size(460, 1200),
       );
-      await tapFinder(tester, find.byKey(const Key('fab_log_meal')));
+      await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
@@ -1003,7 +1004,7 @@ void main() {
         selectedDate: DateTime(2026, 12, 19),
         surface: const Size(460, 1200),
       );
-      await tapFinder(tester, find.byKey(const Key('fab_log_meal')));
+      await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
       await tester.pumpAndSettle();
       await addMusliLine(tester);
       await enterTextAt(tester, TestKeys.composerName, 'Shell lunch');
@@ -1017,7 +1018,9 @@ void main() {
       expect(find.byKey(TestKeys.composerSheet), findsNothing);
       expect(find.text('Draft kept — reopen'), findsOneWidget);
       final raw = (await SharedPreferences.getInstance()).getString(
-        ComposerDraftStore.keyFor('admin', '2026-12-19', ''),
+        // The sheet was opened from the LUNCH slot — the draft is keyed by
+        // the slot it was opened for (H1), not the derived type.
+        ComposerDraftStore.keyFor('admin', '2026-12-19', 'lunch'),
       );
       expect(raw, isNotNull);
     });
@@ -1041,7 +1044,7 @@ void main() {
       );
       final readsBefore = gated.dailyReads;
 
-      await tapFinder(tester, find.byKey(const Key('fab_log_meal')));
+      await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
       await tester.pumpAndSettle();
       await enterTextAt(tester, TestKeys.composerSearch, 'musli');
       await tester.pump(const Duration(milliseconds: 350));

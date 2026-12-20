@@ -1,5 +1,6 @@
 import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/core/utils/date_format.dart';
 import 'package:dietapp/domain/models/daily_summary.dart';
 import 'package:dietapp/domain/models/food_history.dart';
 import 'package:dietapp/domain/models/meal.dart';
@@ -116,6 +117,37 @@ void main() {
 
     expect(find.text('1550'), findsOneWidget);
     expect(find.text('of 3100 goal'), findsOneWidget);
+  });
+
+  testWidgets('P7 UI pass: at phone width the macro tracks render as real '
+      'bars, not ticks (the hero-card starvation bug)', (tester) async {
+    await pumpScreen(
+      tester,
+      const TodayScreen(),
+      meals: meals,
+      foods: foods,
+      selectedDate: selected,
+      surface: const Size(360, 690),
+    );
+
+    // Each row's ClipRRect IS the track: at 360dp it must carry real width.
+    // The old ring-beside-bars ROW starved the Expanded track to ~0px (the
+    // owner's screenshot). Stacked, it cannot starve — and a RenderFlex
+    // overflow at this width would fail the pump itself.
+    final tracks = find.descendant(
+      of: find.byKey(TestKeys.todayMacroBars),
+      matching: find.byType(ClipRRect),
+    );
+    expect(tracks, findsNWidgets(3));
+    for (var i = 0; i < 3; i++) {
+      final size = tester.getSize(tracks.at(i));
+      expect(size.height, 6, reason: 'track $i must stretch to the bar height');
+      expect(
+        size.width,
+        greaterThan(100),
+        reason: 'track $i must be a bar, not a tick',
+      );
+    }
   });
 
   testWidgets('P7c: the day is a checklist — every slot renders, logged '
@@ -264,11 +296,16 @@ void main() {
     expectRoutedToLogin(tester);
   });
 
-  testWidgets('shows the signed-in user in the header', (tester) async {
+  testWidgets('the header names the selected day and carries no account or '
+      'scan chrome (UI pass: one door per action)', (tester) async {
     await pumpToday(tester);
 
-    expect(find.byKey(TestKeys.todayUserBadge), findsOneWidget);
-    expect(find.text('admin'), findsOneWidget);
+    // The title tracks the SELECTED day, not a hardcoded "Today".
+    expect(find.text(dayTitle(selected)), findsOneWidget);
+    // Logout lives in Settings; the badge that duplicated it is gone.
+    expect(find.text('admin'), findsNothing);
+    // Scan lives in the composer; the app-bar entry point is gone.
+    expect(find.byIcon(Icons.qr_code_scanner), findsNothing);
   });
 
   testWidgets('a legacy account sees a dismissible personalize prompt', (

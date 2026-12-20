@@ -146,8 +146,22 @@ Future<void> openDay(WidgetTester tester, DateTime day) async {
   fail('week strip never showed ${iso(day)}');
 }
 
-Future<void> goToLog(WidgetTester tester) =>
-    tapNav(tester, TestKeys.navLog, 'Log');
+/// UI pass: the Log tab and the FAB are gone — the composer sheet opens from
+/// a day slot's "+" on Today (the ONE logging door). Waits for the day to
+/// load, then taps the lunch slot's add button (slot cards always render,
+/// empty day included).
+Future<void> openComposer(WidgetTester tester) async {
+  await waitForLoaded(tester);
+  final add = find.byKey(TestKeys.groupAddSlot('lunch'));
+  await reveal(tester, add);
+  await tester.tap(add);
+  await settle(tester);
+  await waitFor(
+    tester,
+    find.byKey(TestKeys.composerSheet),
+    reason: 'the composer sheet over Today',
+  );
+}
 
 Future<void> goToWeek(WidgetTester tester) =>
     tapNav(tester, TestKeys.navWeek, 'Week');

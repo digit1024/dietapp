@@ -21,8 +21,8 @@ import 'composer_common.dart';
 import 'composer_draft.dart';
 
 /// Which surface the composer is driving (P6b spec):
-/// * [create]      — log a NEW composite meal (sheet from the FAB/slot, or
-///                   the embedded Log tab);
+/// * [create]      — log a NEW composite meal (the sheet opened from a day
+///                   slot's "+", the one logging door);
 /// * [editMeal]    — edit a LOGGED meal: items-replace via PATCH; cancel
 ///                   discards, nothing touches the server before Save;
 /// * [templateCreate]/[templateEdit] — the date-less template variant: same
@@ -133,9 +133,9 @@ class ComposerState {
   final String slot;
 
   /// The slot as the sheet was OPENED (args.slot, immutable — H1): the draft
-  /// key. A FAB-open composer whose user sets 08:00 must keep its draft under
-  /// the slot IT was opened for, not the type the clock later derived, or the
-  /// reopen-via-FAB strand loses the banner.
+  /// key. A sheet opened for lunch whose user sets 08:00 must keep its draft
+  /// under the slot IT was opened for, not the type the clock later derived,
+  /// or the reopen-via-that-slot strand loses the banner.
   final String draftSlot;
   final String time;
   final String name;

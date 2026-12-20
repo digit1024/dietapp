@@ -6,7 +6,6 @@ import 'core/auth/auth_provider.dart';
 import 'domain/models/food.dart';
 import 'domain/models/recipe.dart';
 import 'features/admin/admin_screen.dart';
-import 'features/log_meal/log_meal_screen.dart';
 import 'features/login/login_screen.dart';
 import 'features/onboarding/gate_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -249,11 +248,6 @@ final routerProvider = Provider<GoRouter>((ref) {
                 builder: (_, state) =>
                     TodayScreen(initialDate: state.uri.queryParameters['date']),
               ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
-              GoRoute(path: '/log', builder: (_, _) => const LogMealScreen()),
             ],
           ),
           StatefulShellBranch(

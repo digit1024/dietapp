@@ -17,6 +17,10 @@ class MacroBars extends StatelessWidget {
     this.fatGoal,
   });
 
+  /// The track is 6 logical px tall; the fill and remainder boxes stretch to
+  /// exactly this height (see the STRETCH note in [_bar]).
+  static const double _trackHeight = 6;
+
   final double protein;
   final double carbs;
   final double fat;
@@ -71,11 +75,17 @@ class MacroBars extends StatelessWidget {
           child: Semantics(
             label:
                 '$label ${value.round()} of ${goal == null ? 'no set' : goal.round()} gram goal',
-            child: SizedBox(
-              height: 6,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(3),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: SizedBox(
+                height: _trackHeight,
                 child: Row(
+                  // STRETCH is the whole fix: a Row lays children out with
+                  // unconstrained height by default (center), so a ColoredBox
+                  // — which has no intrinsic size — collapses to 0px and
+                  // paints nothing. That, not the width, is why the owner's
+                  // bars were invisible.
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (fillFlex > 0)
                       Expanded(

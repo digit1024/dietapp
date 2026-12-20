@@ -8,7 +8,6 @@ abstract final class TestKeys {
 
   // Shell navigation
   static const navToday = Key('nav_today');
-  static const navLog = Key('nav_log');
   static const navRecipes = Key('nav_recipes');
   static const navWeek = Key('nav_week');
   static const navSettings = Key('nav_settings');
@@ -144,7 +143,6 @@ abstract final class TestKeys {
   static Key weekDay(String iso) => Key('week_day_$iso');
   static Key weekDayDot(String iso) => Key('week_day_dot_$iso');
   static const todayMacroBars = Key('today_macro_bars');
-  static const todayUserBadge = Key('today_user_badge');
   static const deleteConfirm = Key('delete_confirm');
 
   static Key mealTile(int id) => Key('meal_tile_$id');
@@ -256,16 +254,8 @@ abstract final class TestKeys {
   static Key composerLineRemove(String key) => Key('composer_line_remove_$key');
   static const customDeleteConfirm = Key('custom_delete_confirm');
 
-  // Log meal (composer host; P7a: the tab has no AppBar — the composer's own
-  // header carries the title and the pick-mode scan, key composerScan).
-  static const logScreen = Key('log_screen');
-
-  /// Scan entry action on the Today app bar (the Log tab's duplicate entry
-  /// died with P7a's header dedup).
-  static const todayScanAction = Key('today_scan_action');
-
-  /// Inline P5 gate notice: the query is below the trigram floor, so the
-  /// client does NOT search (server contract, docs/STACK.md §4).
+  // Inline P5 gate notice: the query is below the trigram floor, so the
+  // client does NOT search (server contract, docs/STACK.md §4).
   static const searchMinLengthHint = Key('search_min_length_hint');
 
   // Scan journey (P3). The camera host itself (mobile_scanner) is exercised

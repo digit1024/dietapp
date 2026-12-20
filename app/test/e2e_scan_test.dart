@@ -157,7 +157,7 @@ void main() {
       username: api.loggedInUsername,
       surface: const Size(500, 1400),
     );
-    await goToLog(tester);
+    await openComposer(tester);
     await waitForLoaded(tester);
 
     await tester.tap(find.byKey(TestKeys.composerScan));

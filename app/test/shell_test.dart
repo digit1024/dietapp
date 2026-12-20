@@ -1,5 +1,6 @@
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/daily_summary.dart';
+import 'package:dietapp/domain/models/weekly_summary.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -13,6 +14,15 @@ void main() {
     meals = MockMealRepository();
     when(() => meals.getDailySummary(any()))
         .thenAnswer((_) async => DailySummary.fromJson({'date': '2026-12-09'}));
+    when(
+      () => meals.getWeeklySummary(
+        endDate: any(named: 'endDate'),
+        days: any(named: 'days'),
+      ),
+    ).thenAnswer(
+      (_) async =>
+          WeeklySummary.fromJson({'end_date': '2026-12-09', 'days': 7}),
+    );
   });
 
   testWidgets('uses a NavigationBar below the rail breakpoint', (tester) async {
@@ -21,18 +31,20 @@ void main() {
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
     expect(find.byKey(TestKeys.navToday), findsOneWidget);
-    expect(find.byKey(TestKeys.navLog), findsOneWidget);
     expect(find.byKey(TestKeys.navRecipes), findsOneWidget);
     expect(find.byKey(TestKeys.navWeek), findsOneWidget);
     expect(find.byKey(TestKeys.navSettings), findsOneWidget);
-    // The Today branch keeps its quick-action button.
-    expect(find.text('Log meal'), findsOneWidget);
+    // UI pass: logging has ONE door (the slot "+"), so the duplicate doors are
+    // gone — no Log tab, no "Log meal" FAB.
+    expect(find.text('Log'), findsNothing);
+    expect(find.text('Log meal'), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
   });
 
-  testWidgets('P6b: the FAB opens the composer SHEET over Today (not the old '
-      'Log screen route)', (tester) async {
+  testWidgets('the slot "+" opens the composer SHEET over Today (the one '
+      'logging door)', (tester) async {
     await pumpApp(tester, meals: meals, surface: const Size(460, 1000));
-    await tapFinder(tester, find.byKey(const Key('fab_log_meal')));
+    await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
     await tester.pumpAndSettle();
     expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
     // Today stays hinted above the ~92 % sheet — and nothing was logged yet,
@@ -42,20 +54,16 @@ void main() {
     expect(save.onPressed, isNull);
   });
 
-  testWidgets('P6b: the Log tab embeds the composer directly', (tester) async {
+  testWidgets('scan has ONE entry: the composer header, never the app bar', (
+    tester,
+  ) async {
     await pumpApp(tester, meals: meals, surface: const Size(460, 1000));
-    await tapFinder(tester, find.byKey(TestKeys.navLog));
+    // Today's bar carries no scan action anymore.
+    expect(find.byIcon(Icons.qr_code_scanner), findsNothing);
+    await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
     await tester.pumpAndSettle();
-    expect(find.byKey(TestKeys.logScreen), findsOneWidget);
-    expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
-    // the old two-mode screen copy is gone
-    expect(find.text('Log manually'), findsNothing);
-    // P7a: the doubled header is dead — the tab has no AppBar of its own and
-    // the composer header is the ONLY title (the totals-bar button reading
-    // "Log meal" is the action label, not a header).
-    expect(find.byType(AppBar), findsNothing);
-    expect(find.byKey(TestKeys.composerTitle), findsOneWidget);
-    expect(find.widgetWithText(AppBar, 'Log meal'), findsNothing);
+    // Inside the composer it is there exactly once.
+    expect(find.byKey(TestKeys.composerScan), findsOneWidget);
   });
 
   testWidgets('uses a NavigationRail from 860px up', (tester) async {
@@ -66,7 +74,6 @@ void main() {
     final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
     expect(rail.destinations.map((d) => (d.label as Text).data), [
       'Today',
-      'Log',
       'My Meals',
       'Week',
       'Settings',
@@ -80,7 +87,7 @@ void main() {
     expect(find.byKey(TestKeys.weekScreen), findsOneWidget);
     expect(find.byType(NavigationRail), findsOneWidget);
 
-    await tapFinder(tester, find.text('Log'));
-    expect(find.byKey(TestKeys.logScreen), findsOneWidget);
+    await tapFinder(tester, find.text('Settings'));
+    expect(find.byKey(TestKeys.settingsScreen), findsOneWidget);
   });
 }

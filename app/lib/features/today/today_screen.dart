@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config.dart';
 import '../../core/api/api_exception.dart';
-import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
 import '../../core/utils/date_format.dart';
 import '../../data/repositories/auth_repository.dart';
@@ -49,39 +48,20 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     }
   }
 
-  Future<void> _logout() async {
-    await ref.read(authStateProvider.notifier).signOut();
-    if (mounted) context.go('/login');
-  }
-
   @override
   Widget build(BuildContext context) {
     final date = ref.watch(selectedDateProvider);
     final dateIso = ref.watch(selectedDateIsoProvider);
     final summaryAsync = ref.watch(dailySummaryProvider(dateIso));
     final goals = ref.watch(goalsProvider);
-    final username = ref.watch(currentUsernameProvider).asData?.value ?? '';
 
     return Scaffold(
       key: TestKeys.todayScreen,
-      appBar: AppBar(
-        title: const Text('Today'),
-        actions: [
-          // Scan lives on the FAB's home too (the shell's "Log meal" FAB is
-          // not a scan button); one tap, camera on Android / dialog on web.
-          IconButton(
-            key: TestKeys.todayScanAction,
-            tooltip: 'Scan barcode',
-            icon: const Icon(Icons.qr_code_scanner),
-            onPressed: () => context.push('/scan'),
-          ),
-          UserBadge(
-            key: TestKeys.todayUserBadge,
-            username: username,
-            onLogout: _logout,
-          ),
-        ],
-      ),
+      // The header carries the DAY and nothing else. The account chip and the
+      // barcode action that used to sit here were duplicates: logout lives in
+      // Settings, scan lives in the composer (the one place a product is
+      // added to a meal).
+      appBar: AppBar(title: Text(dayTitle(date))),
       body: summaryAsync.when(
         loading: () => const Center(
           child: CircularProgressIndicator(key: TestKeys.loading),
@@ -141,25 +121,26 @@ class _DayView extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           const _LegacyPersonalizeCard(),
+          // P7 UI pass: ring ABOVE the bars, not beside them. Side by side
+          // the fixed label+value columns of MacroBars starved the track to
+          // a tick on phones; stacked, every bar gets the card's full width.
           AppCard(
-            child: Row(
+            child: Column(
               children: [
                 CalorieRing(
                   key: TestKeys.todayCalorieRing,
                   consumed: summary.totalCalories,
                   goal: goals.calorieGoal,
                 ),
-                const SizedBox(width: 20),
-                Expanded(
-                  child: MacroBars(
-                    key: TestKeys.todayMacroBars,
-                    protein: summary.totalProtein,
-                    carbs: summary.totalCarbs,
-                    fat: summary.totalFat,
-                    proteinGoal: goals.proteinGoal,
-                    carbsGoal: goals.carbsGoal,
-                    fatGoal: goals.fatGoal,
-                  ),
+                const SizedBox(height: 16),
+                MacroBars(
+                  key: TestKeys.todayMacroBars,
+                  protein: summary.totalProtein,
+                  carbs: summary.totalCarbs,
+                  fat: summary.totalFat,
+                  proteinGoal: goals.proteinGoal,
+                  carbsGoal: goals.carbsGoal,
+                  fatGoal: goals.fatGoal,
                 ),
               ],
             ),

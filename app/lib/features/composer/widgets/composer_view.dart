@@ -238,7 +238,7 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // P7a: ONE header, ever. Hosts (Log tab, template pages) must not add
+        // P7a: ONE header, ever. Hosts (sheet, template pages) must not add
         // their own titled AppBar — the sheet's close arrow and a pushed
         // route's back chevron are chrome affordances, not headers.
         Row(

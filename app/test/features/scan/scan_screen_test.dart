@@ -4,7 +4,8 @@ import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/features/composer/composer_common.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/food.dart';
-import 'package:dietapp/features/log_meal/log_meal_screen.dart';
+import 'package:dietapp/features/composer/composer_controller.dart';
+import 'package:dietapp/features/composer/composer_sheet.dart';
 import 'package:dietapp/features/scan/camera_handle.dart';
 import 'package:dietapp/features/scan/scan_provider.dart';
 import 'package:dietapp/features/scan/scan_screen.dart';
@@ -226,20 +227,22 @@ void main() {
     verifyNever(() => foods.fetchByBarcode(any()));
   });
 
-  testWidgets('the log-flow entry action opens the scan screen in PICK mode', (
+  testWidgets('the composer scan entry opens the scan screen in PICK mode', (
     tester,
   ) async {
     await pumpScreen(
       tester,
-      const LogMealScreen(),
+      const ComposerHost(
+        args: ComposerOpenArgs(mode: ComposerMode.create, date: '2026-12-09'),
+      ),
       foods: foods,
       meals: MockMealRepository(),
     );
     await tapFinder(tester, find.byKey(TestKeys.composerScan));
     await tester.pumpAndSettle();
-    // P7a: the composer header is the tab's only scan entry, and it picks a
-    // food back into the open composer instead of running the standalone
-    // log-a-meal journey.
+    // P7a: the composer header is the ONLY scan entry in the app, and it
+    // picks a food back into the open composer instead of running the
+    // standalone log-a-meal journey.
     expect(find.text('stub:/scan?pick=1'), findsOneWidget);
   });
 

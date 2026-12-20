@@ -295,68 +295,6 @@ class ErrorView extends StatelessWidget {
   }
 }
 
-/// First code point of [name], uppercased. Uses runes so a non-BMP character
-/// (an emoji username) does not turn into a lone surrogate.
-String _initialOf(String name) => name.runes.isEmpty
-    ? '?'
-    : String.fromCharCode(name.runes.first).toUpperCase();
-
-/// Header chip showing who is signed in, with a log-out action. Replaces the
-/// API-key badge the React client used to render.
-class UserBadge extends StatelessWidget {
-  const UserBadge({super.key, required this.username, required this.onLogout});
-
-  final String username;
-  final VoidCallback onLogout;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final name = username.isEmpty ? 'Signed in' : username;
-    return PopupMenuButton<String>(
-      tooltip: name,
-      onSelected: (_) => onLogout(),
-      itemBuilder: (context) => const [
-        PopupMenuItem(value: 'logout', child: Text('Log out')),
-      ],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircleAvatar(
-              radius: 14,
-              backgroundColor: scheme.primaryContainer,
-              child: Text(
-                _initialOf(name),
-                style: AppText.ui(
-                  size: 13,
-                  weight: FontWeight.w700,
-                  color: scheme.onPrimaryContainer,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 120),
-              child: Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: AppText.ui(size: 13, weight: FontWeight.w600),
-              ),
-            ),
-            Icon(
-              Icons.arrow_drop_down,
-              size: 18,
-              color: scheme.onSurfaceVariant,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// The app's toast: a three-second [SnackBar], matching the React client's
 /// success/error notifications.
 void showAppSnackBar(
