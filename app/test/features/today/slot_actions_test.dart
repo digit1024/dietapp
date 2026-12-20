@@ -1,20 +1,17 @@
-import 'package:dietapp/core/api/api_exception.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/daily_summary.dart';
-import 'package:dietapp/domain/models/food_history.dart';
 import 'package:dietapp/domain/models/meal.dart';
 import 'package:dietapp/domain/models/weekly_summary.dart';
-import 'package:dietapp/features/today/quick_log.dart';
 import 'package:dietapp/features/today/today_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/app_harness.dart';
 
-/// P7c: the inline slot quick-log — instant single-line logging with the
-/// honest time rule (R5), undo, and the VISIBLE delete affordances (plan
-/// fix B): meal ✕ (delete + recreate-undo) and per-item ✕ (PATCH minus the
-/// line; the last line deletes the meal).
+/// P7c (revised): the slot card's VISIBLE delete affordances.
+/// The inline quick-log panel was removed after the owner's device session
+/// ("+" must go to a screen) — the sheet covers adding; what stays on the
+/// day are the ✕ affordances and their undo paths.
 DailySummary compositeLunch() => DailySummary.fromJson({
   'date': '2026-12-09',
   'meal_count': 1,
@@ -57,8 +54,6 @@ DailySummary compositeLunch() => DailySummary.fromJson({
 
 void main() {
   late MockMealRepository meals;
-  late MockFoodRepository foods;
-  final selected = DateTime(2026, 12, 9);
   final capturedMeals = <Map<String, dynamic>>[];
   final capturedPatches = <Map<String, dynamic>>[];
 
@@ -75,18 +70,11 @@ void main() {
       ),
     ).thenAnswer(
       (_) async =>
-          WeeklySummary.fromJson({'summaries': <Map<String, dynamic>>[]}),
+          WeeklySummary.fromJson({'end_date': '2026-12-13', 'days': 7}),
     );
     when(() => meals.createMealV2(any())).thenAnswer((inv) async {
-      final body = inv.positionalArguments.first as Map<String, dynamic>;
-      capturedMeals.add(body);
-      final first = (body['items'] as List).first as Map<String, dynamic>;
-      return Meal.fromJson({
-        'id': 77,
-        'date': body['date'],
-        'time': body['time'],
-        'meal_name': first['label'] ?? 'Oats',
-      });
+      capturedMeals.add(inv.positionalArguments.first as Map<String, dynamic>);
+      return Meal.fromJson({'id': 77, 'date': '2026-12-09', 'time': '12:30'});
     });
     when(() => meals.patchMeal(any(), any())).thenAnswer((inv) async {
       capturedPatches.add({
@@ -96,147 +84,14 @@ void main() {
       return Meal.fromJson({'id': 9, 'date': '2026-12-09', 'time': '12:30'});
     });
     when(() => meals.deleteMeal(any())).thenAnswer((_) async {});
-    when(() => meals.relogMeal(any(), date: any(named: 'date')))
-        .thenAnswer((_) async => Meal.fromJson({'id': 10}));
-
-    foods = MockFoodRepository();
-    when(() => foods.fetchHistory()).thenAnswer(
-      (_) async => FoodHistory.fromJson({
-        'recent_items': [
-          {
-            'label': 'Oats',
-            'grams': 80,
-            'uses': 4,
-            'unit': 'g',
-            'food_id': 4,
-            'snapshot': {'calories': 380.0},
-          },
-          {
-            'label': 'Homemade broth',
-            'grams': 250,
-            'uses': 2,
-            'unit': 'ml',
-            'snapshot': {'calories': 40.0, 'protein': 2.0},
-          },
-        ],
-      }),
-    );
-    when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
-        .thenAnswer(
-          (_) async => FoodSearchPage.fromJson({
-            'total': 1,
-            'items': [
-              {
-                'id': 42,
-                'description': 'Muscli',
-                'calories': 360,
-                'portion_options': [
-                  {'key': 'serving', 'label': 'bag', 'grams': 55},
-                ],
-              },
-            ],
-          }),
-        );
   });
 
-  // 15:00 — snack is the LIVE band; lunch keeps its canonical time.
   Future<void> pumpToday(WidgetTester tester) => pumpScreen(
     tester,
     const TodayScreen(),
     meals: meals,
-    foods: foods,
-    selectedDate: selected,
-    overrides: [
-      quickLogProvider.overrideWith(
-        () => QuickLogController(now: () => DateTime(2026, 12, 9, 15, 0)),
-      ),
-    ],
+    selectedDate: DateTime(2026, 12, 9),
   );
-
-  Future<void> openPanel(WidgetTester tester, String slot) async {
-    await tapFinder(tester, find.byKey(TestKeys.groupAddSlot(slot)));
-    await tester.pumpAndSettle();
-    expect(find.byKey(TestKeys.quickPanel(slot)), findsOneWidget);
-  }
-
-  testWidgets('a recent chip logs INSTANTLY at the slot time — no sheet, '
-      'no name, no notes', (tester) async {
-    await pumpToday(tester);
-    await openPanel(tester, 'lunch');
-
-    expect(find.byKey(TestKeys.quickRecentChip(0)), findsOneWidget);
-    await tapFinder(tester, find.byKey(TestKeys.quickRecentChip(0)));
-    await tester.pumpAndSettle();
-
-    expect(capturedMeals, hasLength(1));
-    final body = capturedMeals.single;
-    expect(body['date'], '2026-12-09');
-    expect(body['time'], '12:30'); // R5: not the live band → canonical
-    expect(body['name'], isNull);
-    expect(body['notes'], isNull);
-    expect(body['items'], [
-      {'food_id': 4, 'grams': 80.0},
-    ]);
-    expect(find.textContaining('Logged Oats'), findsOneWidget);
-    expect(find.byKey(TestKeys.composerSheet), findsNothing);
-  });
-
-  testWidgets('the snack slot is LIVE at 15:00 — quick-log stamps NOW', (
-    tester,
-  ) async {
-    await pumpToday(tester);
-    await openPanel(tester, 'snack');
-    await tapFinder(tester, find.byKey(TestKeys.quickRecentChip(0)));
-    await tester.pumpAndSettle();
-
-    expect(capturedMeals.single['time'], '15:00');
-  });
-
-  testWidgets('undo on the snack deletes the just-logged meal', (tester) async {
-    await pumpToday(tester);
-    await openPanel(tester, 'lunch');
-    await tapFinder(tester, find.byKey(TestKeys.quickRecentChip(0)));
-    await tester.pumpAndSettle();
-
-    await tapFinder(tester, find.text('Undo'));
-    await tester.pumpAndSettle();
-    verify(() => meals.deleteMeal(77)).called(1);
-  });
-
-  testWidgets('a manual recent quick-adds as a free-text line (macros ride '
-      'the wire, ml unit preserved)', (tester) async {
-    await pumpToday(tester);
-    await openPanel(tester, 'lunch');
-    await tapFinder(tester, find.byKey(TestKeys.quickRecentChip(1)));
-    await tester.pumpAndSettle();
-
-    final line =
-        (capturedMeals.single['items'] as List).single as Map<String, dynamic>;
-    expect(line['label'], 'Homemade broth');
-    expect(line['grams'], 250.0);
-    expect(line['unit'], 'ml');
-    expect(line['calories'], 40.0);
-    expect(line['protein'], 2.0);
-    expect(line.containsKey('food_id'), isFalse);
-  });
-
-  testWidgets('a search result adds at the DEFAULT portion (serving 55 g)', (
-    tester,
-  ) async {
-    await pumpToday(tester);
-    await openPanel(tester, 'lunch');
-    await tester.enterText(find.byKey(TestKeys.quickSearchField), 'musc');
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(TestKeys.quickResult(0)), findsOneWidget);
-    await tapFinder(tester, find.byKey(TestKeys.quickResult(0)));
-    await tester.pumpAndSettle();
-
-    expect(capturedMeals.single['items'], [
-      {'food_id': 42, 'grams': 55.0},
-    ]);
-  });
 
   testWidgets('the meal ✕ deletes with a RECREATE undo — catalog and legacy '
       'free-text lines round-trip exactly', (tester) async {
@@ -333,20 +188,5 @@ void main() {
     await tester.pumpAndSettle();
     verify(() => meals.deleteMeal(9)).called(1);
     expect(find.text('Last item — meal deleted'), findsOneWidget);
-  });
-
-  testWidgets('the panel search error surfaces inline, never as a dialog', (
-    tester,
-  ) async {
-    when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
-        .thenThrow(ApiException('Cannot reach the server'));
-    await pumpToday(tester);
-    await openPanel(tester, 'lunch');
-    await tester.enterText(find.byKey(TestKeys.quickSearchField), 'musc');
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(TestKeys.quickError), findsOneWidget);
-    expect(find.textContaining('Cannot reach the server'), findsOneWidget);
   });
 }

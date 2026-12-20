@@ -105,8 +105,9 @@ void main() {
     expect(find.byKey(TestKeys.todayMacroBars), findsOneWidget);
     expect(find.text('50g left'), findsNWidgets(2)); // P 150−100, C 200−150
     expect(find.text('15g left'), findsOneWidget); // F 65−50
-    expect(find.text('20g'), findsOneWidget); // fiber
-    expect(find.text('40g'), findsOneWidget); // sugar
+    // P7c-revision: fiber/sugar tiles are OFF the hero card (owner ask)
+    expect(find.text('Fiber'), findsNothing);
+    expect(find.text('Sugar'), findsNothing);
     expect(find.text('3 meals logged'), findsOneWidget);
   });
 
@@ -423,28 +424,18 @@ void main() {
       verify(() => meals.deleteMeal(10)).called(1);
     });
 
-    testWidgets('every slot "+" opens its inline quick panel; "more options" '
-        'hands over to the full sheet', (tester) async {
+    testWidgets('every slot "+" opens the composer sheet primed for that '
+        'slot (owner: a SCREEN, not an inline panel)', (tester) async {
       await pumpToday(tester);
       for (final type in ['breakfast', 'lunch', 'snack', 'dinner']) {
         expect(find.byKey(TestKeys.groupAddSlot(type)), findsOneWidget);
       }
       await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
       await tester.pumpAndSettle();
-      expect(find.byKey(TestKeys.quickPanel('lunch')), findsOneWidget);
-
-      // ONE panel at a time — opening dinner closes lunch
-      await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('dinner')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(TestKeys.quickPanel('lunch')), findsNothing);
-      expect(find.byKey(TestKeys.quickPanel('dinner')), findsOneWidget);
-
-      // the full editor stays reachable (name, notes, composite, manual)
-      await tapFinder(tester, find.byKey(TestKeys.quickMore));
-      await tester.pumpAndSettle();
       expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
-      // the sheet is primed for the slot band's default time
-      expect(find.text('19:00'), findsWidgets);
+      // the slot primes the band's default time and the sheet's own flow
+      expect(find.text('12:30'), findsWidgets);
+      expect(find.text('Log meal'), findsWidgets);
     });
   });
 }

@@ -245,17 +245,10 @@ abstract final class TestKeys {
   static Key mealItemsPanel(int id) => Key('meal_items_$id');
   static Key groupAddSlot(String type) => Key('group_add_$type');
 
-  // P7c: slot cards (always-visible day checklist), the inline quick-log
-  // panel, and the VISIBLE delete affordances.
+  // P7c: slot cards (always-visible day checklist) and the VISIBLE
+  // delete affordances.
   static Key slotCard(String type) => Key('slot_card_$type');
   static Key slotHeader(String type) => Key('slot_header_$type');
-  static Key quickPanel(String type) => Key('quick_panel_$type');
-  static const quickScan = Key('quick_scan');
-  static const quickSearchField = Key('quick_search_field');
-  static const quickMore = Key('quick_more');
-  static const quickError = Key('quick_error');
-  static Key quickRecentChip(int index) => Key('quick_recent_$index');
-  static Key quickResult(int index) => Key('quick_result_$index');
   static Key mealRow(int id) => Key('meal_row_$id');
   static Key mealRemove(int id) => Key('meal_remove_$id');
   static Key itemRemove(int mealId, int itemId) =>

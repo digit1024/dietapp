@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../core/config/test_keys.dart';
 import '../../../data/repositories/meal_repository.dart';
-import '../../../domain/models/food.dart';
-import '../../../domain/models/food_history.dart';
 import '../../../domain/models/meal.dart';
 import '../../../domain/models/meal_item.dart';
 import '../../../theme.dart';
@@ -14,15 +11,13 @@ import '../../composer/composer_common.dart';
 import '../../composer/composer_controller.dart';
 import '../../composer/composer_sheet.dart';
 import '../../trends/trends_provider.dart';
-import '../quick_log.dart';
 import '../today_provider.dart';
 
 /// P7c: one DAY SLOT (breakfast/lunch/snack/dinner/other), always visible —
-/// the day is a checklist, not a record. The header's "+" opens the INLINE
-/// quick-log panel (chip/result tap logs instantly, plan R1); meals list
-/// under it with a VISIBLE ✕ (delete + recreate-undo), expandable to items
-/// each with their own ✕ (PATCH minus that line; the last one deletes the
-/// meal). Composite editing stays the sheet's job, reachable from the panel.
+/// the day is a checklist, not a record. The header's "+" opens the composer
+/// sheet for that slot; meals list under it with a VISIBLE ✕ (delete +
+/// recreate-undo), expandable to items each with their own ✕ (PATCH minus
+/// that line; the last one deletes the meal).
 class SlotCard extends ConsumerWidget {
   const SlotCard({
     super.key,
@@ -51,8 +46,6 @@ class SlotCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final total = meals.fold<double>(0, (sum, m) => sum + m.calories);
-    final quick = ref.watch(quickLogProvider);
-    final panelOpen = quick.openSlot == type;
     return Card(
       key: TestKeys.slotCard(type),
       margin: const EdgeInsets.only(bottom: 8),
@@ -79,242 +72,27 @@ class SlotCard extends ConsumerWidget {
                     fitsHint!,
                     style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
                   ),
+            // P7c-revision (owner device session): "+" goes to a SCREEN —
+            // the composer sheet primed for this slot. The inline panel was
+            // built and tested; on the phone it read as clutter, not flow.
             trailing: IconButton(
               key: TestKeys.groupAddSlot(type),
               tooltip: 'Add to $type',
-              icon: Icon(
-                panelOpen
-                    ? Icons.remove_circle_outline
-                    : Icons.add_circle_outline,
-                color: scheme.primary,
+              icon: Icon(Icons.add_circle_outline, color: scheme.primary),
+              onPressed: () => openComposerSheet(
+                context,
+                args: ComposerOpenArgs(
+                  mode: ComposerMode.create,
+                  date: date,
+                  slot: type,
+                ),
               ),
-              onPressed: () =>
-                  ref.read(quickLogProvider.notifier).toggleSlot(type),
             ),
           ),
           for (final meal in meals) _MealRow(meal: meal, date: date),
-          if (panelOpen) const _QuickPanel(),
         ],
       ),
     );
-  }
-}
-
-/// The slot's quick-log panel: scan, search, and the account's recent chips.
-/// Every add POSTs a single-line meal instantly; the snack undoes it.
-class _QuickPanel extends ConsumerWidget {
-  const _QuickPanel();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final quick = ref.watch(quickLogProvider);
-    final controller = ref.read(quickLogProvider.notifier);
-    final slot = quick.openSlot!;
-    final scheme = Theme.of(context).colorScheme;
-    final recents = ref.watch(composerRecentsProvider);
-    final query = quick.query.trim();
-
-    return Padding(
-      key: TestKeys.quickPanel(slot),
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              IconButton(
-                key: TestKeys.quickScan,
-                tooltip: 'Scan barcode',
-                icon: const Icon(Icons.qr_code_scanner),
-                onPressed: () => _scan(context, ref, slot),
-              ),
-              Expanded(
-                child: TextField(
-                  key: TestKeys.quickSearchField,
-                  onChanged: controller.queryChanged,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'Search to add…',
-                    prefixIcon: const Icon(Icons.search, size: 20),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (quick.error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                quick.error!,
-                key: TestKeys.quickError,
-                style: AppText.ui(size: 13, color: scheme.error),
-              ),
-            ),
-          if (query.isEmpty) ..._recentChips(context, ref, recents, quick),
-          if (query.isNotEmpty) ..._results(context, ref, quick),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: TestKeys.quickMore,
-              onPressed: () {
-                controller.toggleSlot(slot);
-                openComposerSheet(
-                  context,
-                  args: ComposerOpenArgs(
-                    mode: ComposerMode.create,
-                    date: ref.read(selectedDateIsoProvider),
-                    slot: slot,
-                  ),
-                );
-              },
-              icon: const Icon(Icons.tune, size: 18),
-              label: const Text('Name, notes, more items…'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _recentChips(
-    BuildContext context,
-    WidgetRef ref,
-    ComposerRecents? recents,
-    QuickLogState quick,
-  ) {
-    final items = recents?.recentItems ?? const <RecentItem>[];
-    if (items.isEmpty) {
-      return [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(
-            'Nothing recent yet — search or scan, or use the full editor.',
-            style: AppText.ui(
-              size: 12,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ];
-    }
-    final scheme = Theme.of(context).colorScheme;
-    return [
-      Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 2),
-        child: Text(
-          'Tap to log instantly',
-          style: AppText.ui(size: 11, color: scheme.outline),
-        ),
-      ),
-      Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        children: [
-          for (var i = 0; i < items.length && i < 6; i++)
-            ActionChip(
-              key: TestKeys.quickRecentChip(i),
-              avatar: const Icon(Icons.bolt_outlined, size: 18),
-              label: Text(items[i].label),
-              onPressed: quick.inFlight > 0
-                  ? null
-                  : () => _add(
-                      context,
-                      ref,
-                      () => ref
-                          .read(quickLogProvider.notifier)
-                          .addRecent(items[i]),
-                    ),
-            ),
-        ],
-      ),
-    ];
-  }
-
-  List<Widget> _results(BuildContext context, WidgetRef ref, QuickLogState q) {
-    if (q.searching) {
-      return const [
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 12),
-          child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        ),
-      ];
-    }
-    final page = q.results;
-    if (page == null) return const [];
-    final scheme = Theme.of(context).colorScheme;
-    return [
-      for (var i = 0; i < page.items.length; i++)
-        ListTile(
-          key: TestKeys.quickResult(i),
-          dense: true,
-          title: Text(
-            page.items[i].description,
-            style: AppText.ui(size: 14, weight: FontWeight.w600),
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Text(
-            page.items[i].subtitle,
-            style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
-          ),
-          trailing: const Icon(Icons.add_circle_outline),
-          onTap: () => _add(
-            context,
-            ref,
-            () => ref.read(quickLogProvider.notifier).addFood(page.items[i]),
-          ),
-        ),
-      if (page.items.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(
-            'No product found — use the full editor to add it by hand or as '
-            'a custom food.',
-            style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
-          ),
-        ),
-    ];
-  }
-
-  /// One add path for chips and results: POST, snack, undo.
-  Future<void> _add(
-    BuildContext context,
-    WidgetRef ref,
-    Future<Meal?> Function() action,
-  ) async {
-    final meal = await action();
-    if (meal == null || !context.mounted) return;
-    showActionSnackBar(
-      context,
-      'Logged ${meal.displayName}',
-      undoLabel: 'Undo',
-      onUndo: () => ref.read(quickLogProvider.notifier).undoMeal(meal),
-    );
-  }
-
-  Future<void> _scan(BuildContext context, WidgetRef ref, String slot) async {
-    final result = await context.push<Object?>('/scan?pick=1');
-    if (!context.mounted || result == null) return;
-    if (result is Food) {
-      await _add(
-        context,
-        ref,
-        () => ref.read(quickLogProvider.notifier).addFood(result),
-      );
-    } else if (result is ComposerMissCustom) {
-      // Creating a custom food needs the form — hand over to the sheet.
-      ref.read(quickLogProvider.notifier).toggleSlot(slot);
-      openComposerSheet(
-        context,
-        args: ComposerOpenArgs(
-          mode: ComposerMode.create,
-          date: ref.read(selectedDateIsoProvider),
-          slot: slot,
-          prefillCustom: true,
-          prefillName: result.name,
-        ),
-      );
-    }
   }
 }
 

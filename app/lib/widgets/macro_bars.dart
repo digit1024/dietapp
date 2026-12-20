@@ -50,6 +50,10 @@ class MacroBars extends StatelessWidget {
         ? (value > 0 ? 1.0 : 0.0)
         : (value / goal).clamp(0.0, 1.0);
     final left = goal == null ? null : goal - value;
+    // Flex-based fill: a Stack + FractionallySizedBox collapses to a tick
+    // under loose constraints (the P7b rendering bug the owner's screenshot
+    // caught). Expanded flexes are always laid out against the bounded row.
+    final fillFlex = (fill * 1000).round();
     return Row(
       children: [
         SizedBox(
@@ -67,17 +71,24 @@ class MacroBars extends StatelessWidget {
           child: Semantics(
             label:
                 '$label ${value.round()} of ${goal == null ? 'no set' : goal.round()} gram goal',
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: SizedBox(
-                height: 6,
-                child: Stack(
+            child: SizedBox(
+              height: 6,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: Row(
                   children: [
-                    Container(color: scheme.surfaceContainerHighest),
-                    FractionallySizedBox(
-                      widthFactor: fill,
-                      child: Container(color: over ? scheme.error : color),
-                    ),
+                    if (fillFlex > 0)
+                      Expanded(
+                        flex: fillFlex,
+                        child: ColoredBox(color: over ? scheme.error : color),
+                      ),
+                    if (fillFlex < 1000)
+                      Expanded(
+                        flex: 1000 - fillFlex,
+                        child: ColoredBox(
+                          color: scheme.surfaceContainerHighest,
+                        ),
+                      ),
                   ],
                 ),
               ),

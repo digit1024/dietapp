@@ -151,40 +151,14 @@ class _DayView extends ConsumerWidget {
                 ),
                 const SizedBox(width: 20),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      MacroBars(
-                        key: TestKeys.todayMacroBars,
-                        protein: summary.totalProtein,
-                        carbs: summary.totalCarbs,
-                        fat: summary.totalFat,
-                        proteinGoal: goals.proteinGoal,
-                        carbsGoal: goals.carbsGoal,
-                        fatGoal: goals.fatGoal,
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: StatTile(
-                              icon: Icons.grain,
-                              color: AppColors.fiber,
-                              value: '${summary.totalFiber.round()}g',
-                              label: 'Fiber',
-                            ),
-                          ),
-                          Expanded(
-                            child: StatTile(
-                              icon: Icons.cake_outlined,
-                              color: AppColors.sugar,
-                              value: '${summary.totalSugar.round()}g',
-                              label: 'Sugar',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                  child: MacroBars(
+                    key: TestKeys.todayMacroBars,
+                    protein: summary.totalProtein,
+                    carbs: summary.totalCarbs,
+                    fat: summary.totalFat,
+                    proteinGoal: goals.proteinGoal,
+                    carbsGoal: goals.carbsGoal,
+                    fatGoal: goals.fatGoal,
                   ),
                 ),
               ],
