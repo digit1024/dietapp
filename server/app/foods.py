@@ -671,13 +671,20 @@ async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
         "   JOIN foods f ON f.id = m.food_id"
         "  WHERE m.lang = %s"
         "  GROUP BY m.food_id),"
+        # refids: the reference product ids, ONCE. Expressing this as
+        # `EXISTS (… id = m0.food_id AND source='fdc')` or a plain join let the
+        # planner drive from the (source, source_id) index and re-scan ~10.7k
+        # rows per candidate row (prod `ryż`: +300ms, 84% of the whole
+        # promotion cost). A materialized id list hashes once instead.
+        "refids AS MATERIALIZED ("
+        " SELECT id AS food_id FROM foods WHERE source = 'fdc'),"
         "ref AS ("
         " SELECT m.food_id,"
         f"        row_number() OVER (ORDER BY {_reference_rank_terms()}) AS grn"
         "   FROM (SELECT m0.food_id, m0.fname,"
         f"              {REFERENCE_WORD_SQL % 'm0.fname'} AS fword"
         "           FROM mat m0"
-        "           JOIN foods f ON f.id = m0.food_id AND f.source = 'fdc'"
+        "           JOIN refids ri ON ri.food_id = m0.food_id"
         "          WHERE m0.lang = %s) m"
         f"  WHERE {_reference_gate()}"
         "  GROUP BY m.food_id),"
