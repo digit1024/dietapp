@@ -444,9 +444,13 @@ async def _fetch_items(conn, ids, include_nutrients: bool, lang: str,
 # DISJOINTLY and `total` counts the FULL chain (deduped products across every
 # segment), keeping the legacy count semantics.
 #
-# Order-within-a-segment is the P2 contract: implied-market hit DESC,
-# popularity DESC NULLS LAST, similarity DESC, food_id ASC (deterministic,
-# stable paging). Similarity is measured over the matching rows OF THAT
+# Order-within-a-segment is the P2 contract, extended by P8: reference-layer
+# promotion DESC (at most two USDA rows, and only when the query IS that row's
+# ingredient word — see _reference_gate), implied-market hit DESC, popularity
+# DESC NULLS LAST, similarity DESC, food_id ASC (deterministic, stable paging).
+# The promotion LEADS the market tier deliberately: placed after it, a pl user's
+# `pomarańcz` still ranked 193rd behind PL-tagged products. Similarity is
+# measured over the matching rows OF THAT
 # SEGMENT — the unified form's cross-tier MAX(sim) would let a product's
 # English-name closeness outrank its Polish-name distance for a pl user; the
 # chain ranks each segment by how well THAT segment's text matches, which is
@@ -527,12 +531,27 @@ def _calories(min_calories, max_calories):
     return sql, params
 
 
-def _rank_tail(market):
-    """Shared ORDER BY tail after the segment key: market hit (only when the
+def _rank_tail(market, promote=False):
+    """Shared ORDER BY tail after the segment key: reference-layer promotion
+    (P8, only where the promotion columns exist), market hit (only when the
     user HAS an implied market — world-language searches pay no
     per-candidate probe), popularity, relevance, id. Comma-free start; the
-    caller prepends its segment key. Params: the market country, when set."""
+    caller prepends its segment key. Params: the promotion cap, then the
+    market country, when set.
+
+    PROMOTION LEADS THE MARKET TIER ON PURPOSE. Measured on the clone with a
+    pl user: placed AFTER the market key the plain ingredient still lands 180–
+    1100th (hundreds of PL-tagged products outrank it), which is exactly the
+    behaviour P8 exists to remove. Placed first it lands 1st, and every
+    brand-intent query is untouched, because the gate is false for branded
+    searches and the tail degenerates to today's order. Params: the market
+    country, when set (the promotion itself is a precomputed column)."""
     parts, params = [], []
+    if promote:
+        # Precomputed in the statement (tier 0 only): at most
+        # REFERENCE_PROMOTION reference rows, ranked over the reference
+        # subset alone. No bind of its own.
+        parts.append("g.promoted DESC")
     if market:
         parts.append(
             "(EXISTS (SELECT 1 FROM product_markets pm"
@@ -545,12 +564,74 @@ def _rank_tail(market):
     return ", ".join(parts), params
 
 
+# --- P8 reference-layer promotion ---------------------------------------------
+#
+# The generic/raw ingredient rows (USDA SR Legacy + FNDDS) have no scans, so
+# `popularity DESC NULLS LAST` alone buries them: with the data present and a pl
+# user, "Pomarańcza, surowa" still ranked 166th for `pomarańcz` — the complaint
+# survives the import. A relevance-first tail was measured and REJECTED: it
+# promotes never-scanned OFF rows that happen to be named "Jogurt"/"Ser" above
+# the products people actually buy. So the fix is narrow: promote at most
+# REFERENCE_PROMOTION reference rows, and only when the query IS that row's
+# ingredient word.
+REFERENCE_PROMOTION = 2      # slots, at the head of the page
+REFERENCE_WORD_SIM = 0.65    # inflection tolerance ("ziemniaki" for "ziemniak")
+REFERENCE_WORD_SLACK = 2     # |len| delta for stem-vs-inflected forms
+REFERENCE_LEN_SLACK = 4      # CHEAP prefilter: skip the trigram work unless the
+#                             word length is even in range (measured: without it
+#                             `ser` on the English tier cost +1.2s of similarity
+#                             calls over ~50k candidate rows)
+# "Pomarańcza, surowa" -> "pomarancza"; "Ryż z rodzynkami" -> "ryż". The first
+# WORD of the folded name, i.e. the ingredient itself, modifiers aside.
+REFERENCE_WORD_SQL = "split_part(split_part(%s, ',', 1), ' ', 1)"
+
+
+def _reference_gate(word="m.fword", fname="m.fname"):
+    """Per-row predicate: is THIS row the plain ingredient the query names?
+
+    Three ways in, because Polish inflects: the leading word equals the folded
+    query, or is trigram-similar to it (banan→banany scores 0.57, so equality
+    alone is too strict), or one is a prefix of the other within
+    REFERENCE_WORD_SLACK chars (that bound keeps "Kaszanka" out of `kasza`
+    while "Pomarańcza" stays in for `pomarańcz`). The last conjunct requires
+    the leading comma-part to BE that single word: without it, USDA's "Nutella
+    sandwich on white bread, frozen" is an ingredient-word hit for `nutella`
+    and would outrank the real product.
+
+    The outer length test is a cheap gate evaluated first (Postgres short-
+    circuits AND left to right) so similarity() never runs for rows it cannot
+    accept — without it a 50k-candidate query paid +1.2s.
+
+    Binds SIX params, all the folded query, in text order. No wildcard building
+    anywhere: starts_with takes plain text both sides, so a query holding `%`/`_`
+    can never act as a pattern, and no new LIKE surface enters the module
+    (tests/test_off_foods_compat_gaps.py pins that there is exactly one).
+    """
+    return (
+        f"(abs(length({word}) - length(%s)) <= {REFERENCE_LEN_SLACK}"
+        f" AND ({word} = %s OR similarity({word}, %s) >= {REFERENCE_WORD_SIM}"
+        f"      OR (starts_with({word}, %s) OR starts_with(%s, {word}))"
+        f"         AND abs(length({word}) - length(%s)) <= {REFERENCE_WORD_SLACK})"
+        f" AND split_part({fname}, ',', 1) = {word})"
+    )
+
+
+def _reference_rank_terms():
+    """ORDER BY of the reference leg — plainest name wins: exact match, then the
+    comma-modifier form ('Ryż, biały…' before 'Ryż z rodzynkami'), then shortest,
+    then closest."""
+    return ("bool_or(m.fname = %s) DESC, bool_or(starts_with(m.fname, %s)) DESC,"
+            " min(length(m.fname)) ASC, max(similarity(m.fname, %s)) DESC,"
+            " m.food_id ASC")
+
+
 async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
                       limit, offset, uid):
     """First segment, ONE statement: products matching BY NAME IN THE
     USER'S LANGUAGE (token-AND over the same food_texts row), ranked by
-    (market, popularity, similarity, id) — the P2 statement shape, so
-    name-sufficient searches never touch aliases.
+    (reference promotion, market, popularity, similarity, id) — the P2
+    statement shape plus the P8 promotion, so name-sufficient searches never
+    touch aliases.
 
     The trigram scan runs ONCE into a materialized CTE (food_id, lang,
     folded-name — narrow on purpose, the wide origin_data stays out); the
@@ -560,11 +641,19 @@ async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
     chain `total` is product-DISTINCT across both surfaces; the fast path
     pays one direct _count_all instead, see search_page).
 
+    P8 promotion is a SEPARATE leg (`ref`) joined back onto the aggregate,
+    deliberately: `agg` keeps the P2 shape byte-for-byte, and the leg re-reads
+    the MATERIALIZED rows through the foods source index, so its per-row word
+    predicates run over ~13.6k reference products instead of the OFF mass.
+    Folding them into the aggregate measured +1.2s on an English `ser`
+    (50k candidates). The relation the tail sorts on is still named `g`,
+    which is what _rank_tail emits — do not rename it.
+
     Returns (ids, n0, total_hint); n0/total_hint are None when the page
     matched no tier-0 rows at all (offset past tier 0)."""
     np = _like_pats(tokens)
     join = " JOIN foods f ON f.id = t.food_id" if cal_params else ""
-    tail, tail_params = _rank_tail(market)
+    tail, tail_params = _rank_tail(market, promote=True)
     sql = (
         "WITH mat AS MATERIALIZED ("
         " SELECT t.food_id, t.lang, fold(t.name) AS fname"
@@ -573,21 +662,40 @@ async def _tier0_page(conn, folded, tokens, lang, cal_sql, cal_params, market,
         f"  WHERE {_like_frag('t.name', len(np))}"
         f"{cal_sql}"
         f"   AND {off_rules.hidden_custom_not_in_sql('t.food_id')}),"
-        "g AS ("
+        # The P2 aggregate, untouched by the promotion.
+        "agg AS ("
         " SELECT m.food_id,"
         "        MAX(similarity(m.fname, %s)) AS sim,"
         "        MIN(f.popularity) AS popularity"
         "   FROM mat m"
         "   JOIN foods f ON f.id = m.food_id"
         "  WHERE m.lang = %s"
-        "  GROUP BY m.food_id)"
+        "  GROUP BY m.food_id),"
+        "ref AS ("
+        " SELECT m.food_id,"
+        f"        row_number() OVER (ORDER BY {_reference_rank_terms()}) AS grn"
+        "   FROM (SELECT m0.food_id, m0.fname,"
+        f"              {REFERENCE_WORD_SQL % 'm0.fname'} AS fword"
+        "           FROM mat m0"
+        "           JOIN foods f ON f.id = m0.food_id AND f.source = 'fdc'"
+        "          WHERE m0.lang = %s) m"
+        f"  WHERE {_reference_gate()}"
+        "  GROUP BY m.food_id),"
+        "g AS ("
+        " SELECT a.food_id, a.sim, a.popularity,"
+        f"        COALESCE(r.grn <= {REFERENCE_PROMOTION}, FALSE) AS promoted"
+        "   FROM agg a LEFT JOIN ref r ON r.food_id = a.food_id)"
         " SELECT g.food_id, COUNT(*) OVER () AS n0,"
         "        tc.n AS total"
         "   FROM g, (SELECT COUNT(DISTINCT food_id) AS n FROM mat) tc"
         f"  ORDER BY {tail}"
         + " LIMIT %s OFFSET %s"
     )
-    params = [*np, *cal_params, uid, folded, lang, *tail_params, limit, offset]
+    params = [*np, *cal_params, uid, folded, lang,
+              folded, folded + ",", folded,          # reference rank terms
+              lang,                                  # reference leg rows
+              *[folded] * 6,                         # reference gate
+              *tail_params, limit, offset]
     cur = await conn.execute(sql, params)
     rows = await cur.fetchall()
     if not rows:

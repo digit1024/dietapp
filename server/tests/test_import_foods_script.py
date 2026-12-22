@@ -191,14 +191,15 @@ def test_sr_legacy_format_and_distribution_note_strip(cli, tmp_path, capsys):
     )
     kept = _food(167801, "Potatoes, raw, skin (Alaska Native)", dataType=None)
     muffin = _food(167802, "Muffins, blueberry (Includes mini-muffins)", dataType=None)
+    jargon = _food(167803, "Sausage, kielbasa, NFS", dataType=None)
     path = tmp_path / "sr.json"
-    path.write_text(json.dumps({"SRLegacyFoods": [noisy, kept, muffin]}),
+    path.write_text(json.dumps({"SRLegacyFoods": [noisy, kept, muffin, jargon]}),
                     encoding="utf-8")
 
     assert _run(cli, path) == 0
     out = capsys.readouterr().out
     assert "Detected format: SR Legacy" in out
-    assert "imported : 3" in out
+    assert "imported : 4" in out
 
     with sync_conn() as conn:
         rows = conn.execute(
@@ -211,6 +212,7 @@ def test_sr_legacy_format_and_distribution_note_strip(cli, tmp_path, capsys):
         "Pears, raw, bartlett",
         "Potatoes, raw, skin (Alaska Native)",
         "Muffins, blueberry (Includes mini-muffins)",
+        "Sausage, kielbasa",  # USDA's "not further specified" is not a name
     ]
     # A record with no dataType falls back to the format label, not NULL.
     assert {r["dt"] for r in rows} == {"SR Legacy"}

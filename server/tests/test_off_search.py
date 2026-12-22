@@ -208,15 +208,17 @@ def test_popularity_then_similarity_then_id(client, admin):
 
 
 def test_fdc_rows_flow_through_and_rank_below_off_by_popularity(client, admin):
-    """N6 + the documented P2 note: FDC rows keep working (same path, int
-    fdc_id) but carry NULL popularity, so for an 'en' user they rank BELOW
-    equally-tiered OFF products. Intended, not a leak."""
+    """FDC rows keep working (same path, int fdc_id) and carry NULL
+    popularity, so unless the query IS the row's ingredient word they still
+    rank BELOW equally-tiered OFF products — the P2 rule is intact, P8 only
+    carves out the plain-ingredient case below."""
     off = seed_off_product(
         "0007778889990", {"en": "Kefir organic whole"},
         main_lang="en", markets=["US"], popularity=1000, calories=60.0,
     )
     [fdc] = seed_foods([
-        {"fdc_id": 950001, "description": "Kefir, plain", "calories": 60.0},
+        # First word is "yogurt", not the query → no promotion.
+        {"fdc_id": 950001, "description": "Yogurt, kefir, cultured", "calories": 60.0},
     ])
     body = client.get("/api/v1/foods/search?q=kefir", headers=admin).json()
     assert body["total"] == 2
@@ -226,6 +228,73 @@ def test_fdc_rows_flow_through_and_rank_below_off_by_popularity(client, admin):
     assert off_item["fdc_id"] is None and off_item["source"] == "off"
     assert off_item["source_id"] == "0007778889990"
     assert fdc_item["language"] == "en"
+
+
+def test_reference_promotion_lands_the_plain_ingredient_first(client, admin):
+    """P8: popularity alone buried the generic layer the import exists to add
+    (measured on the clone: "Pomarańcza, surowa" 166th for `pomarańcz`, jabłko
+    343rd). At most REFERENCE_PROMOTION reference rows whose FIRST WORD is the
+    query head the page; plainest name first (comma-modifier form, then
+    shortest), and brand-intent queries are untouched."""
+    from app.foods import REFERENCE_PROMOTION
+
+    off = seed_off_product(
+        "0007778889992", {"en": "Kefir organic whole"},
+        main_lang="en", markets=["US"], popularity=1000, calories=60.0,
+    )
+    comma_form, with_fruit, third = seed_foods([
+        {"fdc_id": 950011, "description": "Kefir, plain", "calories": 60.0},
+        {"fdc_id": 950012, "description": "Kefir with fruit", "calories": 90.0},
+        {"fdc_id": 950013, "description": "Kefir, lowfat", "calories": 50.0},
+    ])
+    body = client.get("/api/v1/foods/search?q=kefir", headers=admin).json()
+    assert body["total"] == 4
+    # 'Kefir, plain' and 'Kefir, lowfat' are comma-forms (the ingredient word
+    # then its modifiers); 'Kefir with fruit' is not. Cap is 2, so exactly two
+    # land ahead of the branded product and the third stays behind it.
+    assert ids(body) == [comma_form, third, off, with_fruit]
+
+    # Brand-intent query (multi-word, no reference row's word matches): the
+    # page is exactly what the popularity rule produced before P8.
+    body = client.get("/api/v1/foods/search?q=kefir+organic", headers=admin).json()
+    assert ids(body)[0] == off
+    assert REFERENCE_PROMOTION == 2
+
+
+def test_reference_promotion_respects_the_calorie_filter(client, admin):
+    """The promotion runs in its own leg, so it must inherit the filters the
+    candidate scan carries — a reference row outside the calorie window may not
+    ride the promotion past the filter (silent contract break)."""
+    off = seed_off_product("0007778889994", {"en": "Kefir organic whole"},
+                           main_lang="en", markets=["US"], popularity=10,
+                           calories=200.0)
+    seed_foods([{"fdc_id": 950031, "description": "Kefir, plain", "calories": 60.0}])
+    body = client.get("/api/v1/foods/search?q=kefir&minCalories=100",
+                      headers=admin).json()
+    assert ids(body) == [off]
+    assert body["total"] == 1
+    # and the filter does not suppress the reference row when it satisfies it
+    body = client.get("/api/v1/foods/search?q=kefir&maxCalories=100",
+                      headers=admin).json()
+    assert ids(body)[0] != off
+
+
+def test_reference_promotion_survives_paging(client, admin):
+    """The promoted head must be STABLE across pages — ORDER BY is total, so
+    page 2 continues where page 1 stopped instead of re-showing or skipping
+    the reference rows."""
+    seed_off_product("0007778889993", {"en": "Kefir organic whole"},
+                     main_lang="en", markets=["US"], popularity=1000,
+                     calories=60.0)
+    [fdc] = seed_foods([
+        {"fdc_id": 950021, "description": "Kefir, plain", "calories": 60.0},
+    ])
+    first = client.get("/api/v1/foods/search?q=kefir&limit=1&page=1",
+                       headers=admin).json()
+    second = client.get("/api/v1/foods/search?q=kefir&limit=1&page=2",
+                        headers=admin).json()
+    assert [i["id"] for i in first["items"]] == [fdc]
+    assert [i["id"] for i in second["items"]] != [fdc]
 
 
 # ------------------------------------------------------------------ contracts --

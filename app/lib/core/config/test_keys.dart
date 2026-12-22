@@ -380,6 +380,7 @@ abstract final class TestKeys {
   static const settingsTestConnection = Key('settings_test_connection');
   static const settingsGoals = Key('settings_goals');
   static const settingsTheme = Key('settings_theme');
+  static const settingsLanguage = Key('settings_language');
   static const settingsUsername = Key('settings_username');
   static const settingsRole = Key('settings_role');
   static const settingsLogout = Key('settings_logout');

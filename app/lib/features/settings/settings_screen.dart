@@ -105,6 +105,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  /// Food search language (server-backed preference, docs/STACK.md §4): the
+  /// search ranks names written in THIS language first, and it is what lets a
+  /// Polish query reach the imported generic ingredients ('Pomarańcza, surowa'
+  /// for `pomarańcz`) — tier 0 is the user's language surface. Same partial-
+  /// patch rule as the theme: only the changed key is sent.
+  Future<void> _setLanguage(String code) async {
+    final saved = await ref
+        .read(settingsProvider.notifier)
+        .save(preferences: {'language': code});
+    if (!mounted) return;
+    if (saved) {
+      showAppSnackBar(context, 'Search language updated');
+    } else {
+      showAppSnackBar(
+        context,
+        ref.read(settingsProvider).error ?? 'Could not save the language',
+        isError: true,
+      );
+    }
+  }
+
   void _updatePlan() => context.push('/onboarding?edit=1');
 
   Future<void> _resetSetup() async {
@@ -330,6 +351,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
             const SizedBox(height: 20),
+            const SectionTitle('Food search'),
+            AppCard(
+              child: ListTile(
+                key: TestKeys.settingsLanguage,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.translate),
+                title: const Text('Search language'),
+                subtitle: Text(
+                  _languageLabel(settings.preferences.language),
+                  style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+                ),
+                trailing: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 'en', label: Text('EN')),
+                    ButtonSegment(value: 'pl', label: Text('PL')),
+                  ],
+                  selected: {settings.preferences.language},
+                  onSelectionChanged: (selection) =>
+                      _setLanguage(selection.first),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
             const SectionTitle('Appearance'),
             AppCard(
               child: ListTile(
@@ -404,6 +449,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     'light' => 'Light',
     'dark' => 'Dark',
     _ => 'Follow system',
+  };
+
+  String _languageLabel(String code) => switch (code) {
+    'pl' => 'Polish names first',
+    _ => 'English names first',
   };
 }
 

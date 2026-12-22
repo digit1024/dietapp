@@ -363,7 +363,8 @@ def test_segment_exclusions_are_kept_in_lockstep(client):
     # the recovery probe mirrors the segment exclusion exactly:
     assert "a.lang = %s AND {_like_frag('a.term', len(ap))}" in ac
     assert "_like_frag('x.name', len(np))" in ac
-    # no statement may LIKE anything but t/x NAME and a/a2 TERM columns:
+    # no statement may LIKE anything but t/x NAME and a/a2 TERM columns
+    # (the P8 reference leg reuses the materialized rows, so it adds none):
     frags = set(__import__("re").findall(r"_like_frag\('([\w.]+)'", src))
     assert frags == {"t.name", "x.name", "a.term", "a2.term"}, frags
     # single-source rule: EXACTLY one LIKE %s template in the module —
@@ -450,6 +451,16 @@ def _bind_classes(sql):
         (r"LIMIT \s*$", "limit"),
         (r"OFFSET \s*$", "offset"),
         (r"= ANY\($", "anyarr"),
+        # P8 reference-layer promotion. Ordered LAST so they never shadow the
+        # existing anchors (notably `calories >=`, which must stay "cal").
+        (r"fword = \s*$", "refword"),
+        (r"fname = \s*$", "refword"),
+        (r"starts_with\(m\.fname, \s*$", "refprefix"),
+        (r"starts_with\([^,]+, \s*$", "refword"),
+        (r"starts_with\(\s*$", "refword"),
+        (r"length\(\s*$", "refword"),
+        (r">= \s*$", "refsim"),
+        (r"<= \s*$", "refint"),
     ]
     order = []
     for m in _re.finditer(r"%s", sql):
@@ -538,6 +549,18 @@ def test_statement_placeholder_bind_parity(client):
                 # pinned by every item==detail test, typed here for cover.
                 assert isinstance(val, list) and all(
                     isinstance(v, int) for v in val)
+            elif cls == "refword":
+                # P8 promotion: the FOLDED query into a text comparison. Must
+                # be plain text — no wildcard, so it can never act as a LIKE
+                # pattern (the whole reason the gate uses starts_with).
+                assert isinstance(val, str) and "%" not in val and "_" != val, (sql, val)
+            elif cls == "refprefix":
+                # starts_with(fname, folded || ','): the comma-anchored form.
+                assert isinstance(val, str) and val.endswith(","), (sql, val)
+            elif cls == "refsim":
+                assert isinstance(val, (int, float)) and 0 < val < 1, (sql, val)
+            elif cls == "refint":
+                assert isinstance(val, int) and 0 < val <= 10, (sql, val)
             else:
                 import re as _r2
                 idxs = [m.start() for m in _r2.finditer("%s", sql)]

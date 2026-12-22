@@ -37,6 +37,7 @@ Usage:
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -45,6 +46,41 @@ sys.path.insert(0, str(ROOT / "server"))
 import psycopg  # noqa: E402
 from psycopg import sql as pg_sql  # noqa: E402
 from psycopg.types.json import Jsonb  # noqa: E402
+
+# USDA appends this one parenthetical to 57 SR Legacy descriptions ("Pears,
+# raw, bosc (Includes foods for USDA's Food Distribution Program)"). It is a
+# sourcing note, not part of the name: on a phone it wraps, in the trigram
+# index it dilutes the match. Other trailing parentheticals mean something
+# ("Alaska Native", "2% milkfat", "Includes mini-muffins") and are kept, so
+# this is an exact-string drop rather than a general bracket rule.
+DISTRIBUTION_NOTE = "(Includes foods for USDA's Food Distribution Program)"
+
+# "NFS" = not further specified — USDA's internal catch-all marker (253 FNDDS
+# descriptions). It means nothing to a user and it reads like a product code at
+# the top of a search list ("Kiełbasa, NFS"), so a comma-part that is exactly one
+# of these tokens is dropped. Parts that merely START with it keep their
+# parenthesis ("NFS (45-59% cacao solids 90%; …)" → "(…)"), and the join tidies
+# the punctuation the removals leave behind.
+JARGON_PARTS = ("NFS", "NNS", "NDE")
+_JARGON_ONLY = re.compile(r"^(?:%s)\.?$" % "|".join(JARGON_PARTS))
+_JARGON_PREFIX = re.compile(r"^(?:%s)\.?\s+" % "|".join(JARGON_PARTS))
+
+
+def clean_description(raw):
+    """User-facing name from a USDA description (see the two notes above)."""
+    text = (raw or "").replace(DISTRIBUTION_NOTE, "").strip()
+    parts = []
+    for part in text.split(","):
+        bit = part.strip()
+        if not bit or _JARGON_ONLY.match(bit):
+            continue
+        if _JARGON_PREFIX.match(bit):
+            bit = _JARGON_PREFIX.sub("", bit).strip()
+            if not bit:
+                continue
+        parts.append(bit)
+    return ", ".join(parts).replace(", (", " (").strip(" ,")
+
 
 # USDA nutrient number -> foods column.
 NUTRIENT_MAP = {
@@ -81,15 +117,6 @@ TEXT_INSERT_SQL = (
 )
 
 BATCH_SIZE = 50
-
-# USDA appends this one parenthetical to 57 SR Legacy descriptions ("Pears,
-# raw, bosc (Includes foods for USDA's Food Distribution Program)"). It is a
-# sourcing note, not part of the name: on a phone it wraps, in the trigram
-# index it dilutes the match. Other trailing parentheticals mean something
-# ("Alaska Native", "2% milkfat", "Includes mini-muffins") and are kept, so
-# this is an exact-string drop rather than a general bracket rule.
-DISTRIBUTION_NOTE = "(Includes foods for USDA's Food Distribution Program)"
-
 
 def extract_nutrient(nutrients, number):
     for entry in nutrients:
@@ -136,9 +163,7 @@ def build_record(food, fallback_data_type, language):
     return {
         "fdc_id": food["fdcId"],
         "ndb_number": food.get("ndbNumber"),  # Survey foods have none
-        "description": (food.get("description") or "")
-        .replace(DISTRIBUTION_NOTE, "")
-        .strip(),
+        "description": clean_description(food.get("description")),
         "food_class": food.get("foodClass"),
         "food_category": extract_category(food),
         "scientific_name": food.get("scientificName"),

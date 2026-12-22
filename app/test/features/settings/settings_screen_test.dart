@@ -255,6 +255,80 @@ void main() {
     expect(find.text('Theme updated'), findsNothing);
   });
 
+  testWidgets('the search language picker sends only the language key', (
+    tester,
+  ) async {
+    final settings = MockSettingsRepository();
+    when(() => settings.fetch()).thenAnswer((_) async => const UserSettings());
+    when(
+      () => settings.save(
+        goals: any(named: 'goals'),
+        preferences: any(named: 'preferences'),
+      ),
+    ).thenAnswer(
+      (invocation) async => UserSettings(
+        preferences: UserPreferences.fromJson(
+          Map<String, dynamic>.from(
+            invocation.namedArguments[#preferences] as Map? ?? const {},
+          ),
+        ),
+      ),
+    );
+    await pumpSettings(tester, settings: settings);
+
+    expect(find.text('English names first'), findsOneWidget);
+    await tapFinder(
+      tester,
+      find.descendant(
+        of: find.byKey(TestKeys.settingsLanguage),
+        matching: find.text('PL'),
+      ),
+    );
+
+    final captured = verify(
+      () => settings.save(
+        goals: any(named: 'goals'),
+        preferences: captureAny(named: 'preferences'),
+      ),
+    ).captured;
+    // Partial patch again: a language change must not resend (and therefore
+    // pin) the theme/units the server holds for this user.
+    expect(captured.single, {'language': 'pl'});
+    expect(find.text('Search language updated'), findsOneWidget);
+    expect(find.text('Polish names first'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a failed language save surfaces an error toast and keeps the value',
+    (tester) async {
+      final settings = MockSettingsRepository();
+      when(() => settings.fetch())
+          .thenAnswer((_) async => const UserSettings());
+      when(
+        () => settings.save(
+          goals: any(named: 'goals'),
+          preferences: any(named: 'preferences'),
+        ),
+      ).thenThrow(ApiException('Cannot reach the server (network or URL)'));
+      await pumpSettings(tester, settings: settings);
+
+      await tapFinder(
+        tester,
+        find.descendant(
+          of: find.byKey(TestKeys.settingsLanguage),
+          matching: find.text('PL'),
+        ),
+      );
+
+      expect(
+        find.text('Cannot reach the server (network or URL)'),
+        findsOneWidget,
+      );
+      expect(find.text('Search language updated'), findsNothing);
+      expect(find.text('English names first'), findsOneWidget);
+    },
+  );
+
   testWidgets('an admin sees the Administration entry and opens the panel', (
     tester,
   ) async {

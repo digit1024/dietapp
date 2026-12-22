@@ -782,15 +782,22 @@ GET  /api/v1/foods/history               (P6c) query-free recall      → {recen
 - **These rows have no image, no brand, no popularity.** Renderers must tolerate
   `image_urls={}`, `brands=null`, `popularity=null`; `quantity_g` is absent, so the
   portion chips come from `portions` only.
-- **OPEN (owner decision, deliberately not implemented here).** FDC popularity is
-  NULL, so the documented `popularity DESC NULLS LAST` rule ranks every branded
+- **OPEN → IMPLEMENTED (owner approved the same day).** FDC popularity is
+  NULL, so the documented `popularity DESC NULLS LAST` rule ranked every branded
   product above every generic one — written when FDC was a 365-row "supplement"
-  (N6). With the generic layer now present, that rule keeps plain ingredients below
-  the fold: measured on the clone for a `pl` user, `pomarańcz` 166th, `jabłko` 343rd,
-  `kiełbasa` 101st. Leading with prefix+similarity instead moves them to 7 / 8 / 2
-  while branded-intent queries (`nutella`, `coca cola`, `tymbark`) still put a brand
-  first. Related cheap half of the same problem: neither user stores
-  `preferences.language`, so tier 0 runs in the server default `en`, not `pl`.
+  (N6). With the generic layer present, that rule kept plain ingredients below
+  the fold: measured on the clone for a `pl` user, `pomarańcz` 166th, `jabłko`
+  343rd, `kiełbasa` 101st. Tier 0 now promotes at most two reference rows whose
+  **first word is the query** (`_reference_gate`) ahead of the market tier; the
+  gate is deliberately narrow because the two obvious alternatives were measured
+  and rejected — a relevance-first tail surfaces never-scanned OFF rows named
+  "Jogurt"/"Ser" above real products, and an unprefixed word match surfaces
+  USDA's "Nutella sandwich on white bread" for `nutella`. Brand-intent queries
+  (`nutella`, `coca cola`, `tymbark`, `wafle ryżowe`) are unchanged: the gate is
+  false for them, so the tail degenerates to the old order. Spec in §6a.
+  Related half of the same problem: neither user stored `preferences.language`,
+  so tier 0 ran in the server default `en` — Settings now has a
+  **Search language** picker (EN/PL) that patches only that key.
 
 ### Naming
 
@@ -1115,6 +1122,11 @@ No ORM, no query builder. **Alembic** owns the schema.
   `xx` row last — 'xx' is OFF's unknown-language placeholder, never a
   locale), excluding products tier 0 already covers so the chain partitions
   the candidates disjointly and ids never repeat. Within a tier:
+  **P8 reference promotion** (at most `foods.REFERENCE_PROMOTION` = 2 generic
+  USDA-layer products, and only those whose FIRST WORD is the query — see
+  `_reference_gate`; ranked exact → comma-modifier form → shortest → closest,
+  computed in its own leg over the materialized rows so the predicate never
+  runs on the 3.3M OFF candidates) →
   **D4 market boost** (products with a `product_markets` row for the
   language-implied market rank above the rest; an `en` — or unmapped — user
   has no market and the EXISTS is not even in the SQL; the map lives in
@@ -1128,9 +1140,11 @@ No ORM, no query builder. **Alembic** owns the schema.
   tiers OR the user-language alias leg (product-DISTINCT, calorie-filtered) —
   unchanged contract semantics. FDC rows flow
   through the same path with their legacy fields; they carry NULL
-  popularity, so for the same language tier an OFF product ranks ABOVE an
-  FDC one — intended (the curated product catalogue wins over the generic
-  supplement; N6 keeps FDC searchable as the fallback it is).
+  popularity, so outside that promotion an OFF product still ranks ABOVE an
+  FDC one — intended (branded queries get branded answers; N6 keeps FDC
+  searchable as the fallback it is). The promotion exists because that same
+  rule made the imported ingredient layer unreachable: with the data present,
+  `pomarańcz` still ranked the plain orange 166th for a pl user.
 
   **Read-path perf (close-out pass, honest):** the figures below are the
   verification tester's ENDPOINT-level numbers on a 4-core box, 3.3M
