@@ -747,6 +747,51 @@ GET  /api/v1/foods/history               (P6c) query-free recall      → {recen
   (`templates.build_history_sections` → `aggregate.history_*`), so the
   shapes cannot drift; the fusion caps stay 10/5/5 (frozen P6a contract).
 
+### Generic food layer (P8 — USDA SR Legacy + FNDDS)
+
+- **Why this exists.** Before P8 the catalog was 3.3M Open Food Facts products plus
+  365 FDC rows (the Oct-2026 Foundation release only). OFF is barcode-driven, so it
+  has no plain ingredients: searching `pomarańcz` returned branded juice boxes and the
+  one real `Oranges, raw, navels` was unreachable. SR Legacy (7,793 frozen items,
+  April 2018) + FNDDS (5,432 survey foods) supply that layer. All CC0 / public domain —
+  no licence fee, no share-alike, unlike ODbL OFF data.
+- **Write shape is unchanged**: `source='fdc'`, `source_id=str(fdcId)`, per-100 g
+  macros, canonical `portions` with `key='usda'`, extras in `origin_data`. Measured on
+  the imported rows: 13,224/13,225 carry all four macros (the exception is
+  `Milk, human`, which has no nutrients in the source), 7,533 SR rows carry a
+  gram-weight portion. fdcIds are `167512–175304` (SR) and `2705383–2710814`
+  (FNDDS) — disjoint from the ids the 0007/0010 migrations produced, so the
+  `(source, source_id)` CHECK and the ≤9-digit rule both hold.
+- **`scripts/import_foods.py` grew two behaviours**: `detect_format` reads the
+  `SRLegacyFoods` key, and `DISTRIBUTION_NOTE` drops the exact string
+  `(Includes foods for USDA's Food Distribution Program)` from descriptions (57 rows).
+  It is an exact-string rule on purpose — other trailing brackets are meaningful
+  (`(Alaska Native)`, `(2% milkfat)`, `(Includes mini-muffins)`) and must survive.
+- **Localisation is a separate, required step.** English names do not help a Polish
+  query: `pomarańcz` shares no trigram with `Oranges, raw`, so an English-only import
+  leaves search as broken as before. `scripts/translate_food_names.py` fills exactly
+  the missing `food_texts` rows (source products that have `--base-lang` but not
+  `--lang`), dedupes names, caches to `data/fdc/names_<lang>.json` (resumable, never
+  re-spends tokens) and emits the translation-pass file: same top-level key, records
+  with only `fdcId` + `description`. That shape is legal because an existing product's
+  nutrients are never re-read — but it MUST be restricted to fdcIds that already exist,
+  or a NULL-macro product is created. P8 spend: 13,590 products / 13,409 distinct
+  names in 115 requests, 375k tokens (`qwen3.8-flash`, `--enable-thinking false`,
+  `--max-tokens 8192`, batches of 100; thinking on and the 4,096 default cap each cost
+  a full rerun — see `local/backup/p8-20261222/REHEARSAL.md`).
+- **These rows have no image, no brand, no popularity.** Renderers must tolerate
+  `image_urls={}`, `brands=null`, `popularity=null`; `quantity_g` is absent, so the
+  portion chips come from `portions` only.
+- **OPEN (owner decision, deliberately not implemented here).** FDC popularity is
+  NULL, so the documented `popularity DESC NULLS LAST` rule ranks every branded
+  product above every generic one — written when FDC was a 365-row "supplement"
+  (N6). With the generic layer now present, that rule keeps plain ingredients below
+  the fold: measured on the clone for a `pl` user, `pomarańcz` 166th, `jabłko` 343rd,
+  `kiełbasa` 101st. Leading with prefix+similarity instead moves them to 7 / 8 / 2
+  while branded-intent queries (`nutella`, `coca cola`, `tymbark`) still put a brand
+  first. Related cheap half of the same problem: neither user stores
+  `preferences.language`, so tier 0 runs in the server default `en`, not `pl`.
+
 ### Naming
 
 - Wire JSON is **`snake_case`** (`meal_name`, `total_calories`, `created_at`).

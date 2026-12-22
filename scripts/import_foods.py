@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Import USDA Food Data Central JSON into the Postgres food tables.
 
-Supports both the Foundation Foods and Survey (FNDDS) JSON distributions.
+Supports the Foundation Foods, SR Legacy and Survey (FNDDS) JSON distributions.
 Since migration 0007 a food is a ``foods`` PRODUCT row (source='fdc',
 source_id=str(fdcId), macros per 100 g, canonical portions, origin_data
 extras) plus one ``food_texts`` row per language (name=description). Rows are
@@ -21,8 +21,16 @@ prefers the 'en' row explicitly. Both orders agree for single-language or
 en-first imports; importing the same fdcId twice with different macro values
 is a source-data bug either way.
 
+TRANSLATION PASSES: because an existing product's nutrients are never re-read,
+a ``--language`` pass does not need the full dump — a file of the same top-level
+key holding only ``{"fdcId": …, "description": …}`` lands exactly the missing
+``food_texts`` row. scripts/translate_food_names.py emits that shape. Feed only
+fdcIds already present (that script selects them from the database), otherwise a
+new product would be created with NULL macros.
+
 Usage:
     python3 scripts/import_foods.py /path/to/FoodData_Central_foundation_food_json.json
+    python3 scripts/import_foods.py FoodData_Central_sr_legacy_food_json_2018-04.json
     python3 scripts/import_foods.py data.json --language pl
     python3 scripts/import_foods.py data.json --database-url postgresql://user:pw@host:5432/dietapp
 """
@@ -74,6 +82,14 @@ TEXT_INSERT_SQL = (
 
 BATCH_SIZE = 50
 
+# USDA appends this one parenthetical to 57 SR Legacy descriptions ("Pears,
+# raw, bosc (Includes foods for USDA's Food Distribution Program)"). It is a
+# sourcing note, not part of the name: on a phone it wraps, in the trigram
+# index it dilutes the match. Other trailing parentheticals mean something
+# ("Alaska Native", "2% milkfat", "Includes mini-muffins") and are kept, so
+# this is an exact-string drop rather than a general bracket rule.
+DISTRIBUTION_NOTE = "(Includes foods for USDA's Food Distribution Program)"
+
 
 def extract_nutrient(nutrients, number):
     for entry in nutrients:
@@ -101,10 +117,17 @@ def extract_category(food):
 def detect_format(data):
     if isinstance(data.get("FoundationFoods"), list):
         return data["FoundationFoods"], "Foundation Foods", "Foundation"
+    if isinstance(data.get("SRLegacyFoods"), list):
+        # SR Legacy (April 2018, frozen, CC0): the 7,793-item generic/raw
+        # ingredient layer OFF does not carry — "Oranges, raw", "Egg, whole",
+        # "Bread, rye". Same record shape as Foundation, so only the key and
+        # the fallback dataType differ.
+        return data["SRLegacyFoods"], "SR Legacy", "SR Legacy"
     if isinstance(data.get("SurveyFoods"), list):
         return data["SurveyFoods"], "Survey Foods", "Survey (FNDDS)"
     raise SystemExit(
-        "Invalid JSON structure: neither a FoundationFoods nor a SurveyFoods array was found"
+        "Invalid JSON structure: no FoundationFoods, SRLegacyFoods or "
+        "SurveyFoods array was found"
     )
 
 
@@ -113,7 +136,9 @@ def build_record(food, fallback_data_type, language):
     return {
         "fdc_id": food["fdcId"],
         "ndb_number": food.get("ndbNumber"),  # Survey foods have none
-        "description": food.get("description") or "",
+        "description": (food.get("description") or "")
+        .replace(DISTRIBUTION_NOTE, "")
+        .strip(),
         "food_class": food.get("foodClass"),
         "food_category": extract_category(food),
         "scientific_name": food.get("scientificName"),

@@ -179,6 +179,43 @@ def test_pair_idempotency_and_language_adds_text_only(cli, tmp_path, capsys):
     assert _counts() == (1, 2)
 
 
+def test_sr_legacy_format_and_distribution_note_strip(cli, tmp_path, capsys):
+    # SR Legacy (frozen April 2018, the 7,793-item generic/raw layer OFF does not
+    # carry) ships under its own top-level key. USDA also appends a sourcing
+    # parenthetical to 57 of its descriptions — that is metadata, not a name, so
+    # it is stripped; every OTHER bracket means something and must survive.
+    noisy = _food(
+        167800,
+        "Pears, raw, bartlett (Includes foods for USDA's Food Distribution Program)",
+        dataType=None,
+    )
+    kept = _food(167801, "Potatoes, raw, skin (Alaska Native)", dataType=None)
+    muffin = _food(167802, "Muffins, blueberry (Includes mini-muffins)", dataType=None)
+    path = tmp_path / "sr.json"
+    path.write_text(json.dumps({"SRLegacyFoods": [noisy, kept, muffin]}),
+                    encoding="utf-8")
+
+    assert _run(cli, path) == 0
+    out = capsys.readouterr().out
+    assert "Detected format: SR Legacy" in out
+    assert "imported : 3" in out
+
+    with sync_conn() as conn:
+        rows = conn.execute(
+            "SELECT f.source_id AS sid, t.name AS name,"
+            "       f.origin_data->>'data_type' AS dt"
+            "  FROM foods f JOIN food_texts t ON t.food_id = f.id"
+            " WHERE f.source = 'fdc' ORDER BY sid"
+        ).fetchall()
+    assert [r["name"] for r in rows] == [
+        "Pears, raw, bartlett",
+        "Potatoes, raw, skin (Alaska Native)",
+        "Muffins, blueberry (Includes mini-muffins)",
+    ]
+    # A record with no dataType falls back to the format label, not NULL.
+    assert {r["dt"] for r in rows} == {"SR Legacy"}
+
+
 def test_malformed_food_is_counted_not_fatal(cli, tmp_path, capsys):
     # A food dict without fdcId raises KeyError in build_record: counted as an
     # error, the rest of the file still imports (legacy behaviour, pinned).
