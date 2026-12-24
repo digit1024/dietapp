@@ -18,11 +18,12 @@ import 'package:flutter/material.dart';
 /// Consumed by: the expansion reveal (`expandOpen`/`expandClose`,
 /// `composer_view.dart`), the item slide+fade+pulse (`itemSlide`,
 /// `plusPulse*`), the portion-chip bounce (`chipBounce`) and the totals roll
-/// (`totalsRoll`). The SHEET entrance/dismiss pair runs on the framework's
-/// modal-route transitions (`showModalBottomSheet`/`showDialog`), which this
-/// resolver cannot reach — the documented exception, matching the table's
-/// values closely enough that the reduced-motion contract holds for
-/// everything the app itself animates. P6c resolution of the reserved
+/// (`totalsRoll`). The SURFACE entrance/dismiss pair runs on the framework's
+/// route transitions (the P9 full-screen `MaterialPageRoute` /
+/// `showDialog`), which this resolver cannot reach — the documented
+/// exception, matching the table's values closely enough that the
+/// reduced-motion contract holds for everything the app itself animates.
+/// P6c resolution of the reserved
 /// tokens: `crossfade` (results AnimatedSwitcher) and `gramsTween` (editor
 /// preview roll) are IMPLEMENTED; `stagger` and the skeleton `shimmerLoop`
 /// were DELETED — the suite has no shimmering skeleton widget and sections

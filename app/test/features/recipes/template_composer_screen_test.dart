@@ -110,6 +110,12 @@ void main() {
       expect(find.byKey(TestKeys.composerServings), findsOneWidget);
       expect(find.byKey(TestKeys.composerDescription), findsOneWidget);
       expect(find.byKey(TestKeys.composerTimeChip), findsNothing);
+      // P9: template mode keeps the REQUIRED name visible (no disclosure),
+      // and an embedded host carries no close X — the page's own back
+      // chevron is its chrome.
+      expect(find.byKey(TestKeys.composerName), findsOneWidget);
+      expect(find.byKey(TestKeys.composerDetailsToggle), findsNothing);
+      expect(find.byKey(TestKeys.composerClose), findsNothing);
       // P7a: exactly one title — the composer header, not an AppBar twin.
       expect(find.text('New My Meal'), findsOneWidget);
     });

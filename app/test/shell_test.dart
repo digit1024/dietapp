@@ -41,17 +41,17 @@ void main() {
     expect(find.byType(FloatingActionButton), findsNothing);
   });
 
-  testWidgets('the slot "+" opens the composer SHEET over Today (the one '
+  testWidgets('the slot "+" opens the full-screen composer PAGE (the one '
       'logging door)', (tester) async {
     await pumpApp(tester, meals: meals, surface: const Size(460, 1000));
     await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
     await tester.pumpAndSettle();
     expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
-    // Today stays hinted above the ~92 % sheet — and nothing was logged yet,
-    // so the save button starts disabled.
-    expect(find.byType(BottomSheet), findsOneWidget);
-    final save = tester.widget<FilledButton>(find.byKey(TestKeys.composerSave));
-    expect(save.onPressed, isNull);
+    // P9: a full-screen pushed route, not the ~92% sheet (the keyboard ate
+    // every pixel of the sheet's list). And at zero items there is nothing
+    // to save — the totals bar (with the save button) is absent entirely.
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
   });
 
   testWidgets('scan has ONE entry: the composer header, never the app bar', (

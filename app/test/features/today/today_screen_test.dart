@@ -471,7 +471,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
       // the slot primes the band's default time and the sheet's own flow
-      expect(find.text('12:30'), findsWidgets);
+      // (P9: the time rides INSIDE the merged day·time·type chip)
+      expect(find.textContaining('12:30'), findsWidgets);
       expect(find.text('Log meal'), findsWidgets);
     });
   });

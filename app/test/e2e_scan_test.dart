@@ -158,7 +158,16 @@ void main() {
       surface: const Size(500, 1400),
     );
     await openComposer(tester);
-    await waitForLoaded(tester);
+    // P9 follow-up #5: waitForLoaded() here was VACUOUS — TestKeys.loading
+    // belongs to the HOST screen, now offstage under the opaque composer
+    // page, so it returned instantly without waiting or asserting. Wait on
+    // the composer surface itself: the pinned search exists only once the
+    // page is onstage and built.
+    await waitFor(
+      tester,
+      find.byKey(TestKeys.composerSearch),
+      reason: 'the composer page is onstage and interactive',
+    );
 
     await tester.tap(find.byKey(TestKeys.composerScan));
     await settle(tester, maxSeconds: 15);
@@ -173,6 +182,10 @@ void main() {
     // F2: the pop→line staging is a route result round trip — poll for it.
     await waitFor(tester, find.text('1 item ·'), reason: 'the picked line');
 
+    // P9: create mode hides name/notes behind the disclosure — reveal first.
+    await reveal(tester, find.byKey(TestKeys.composerDetailsToggle));
+    await tester.tap(find.byKey(TestKeys.composerDetailsToggle));
+    await settle(tester);
     await tester.enterText(
       find.byKey(TestKeys.composerName),
       '${ApiTestHelper.mealPrefix}PickedScan',

@@ -15,10 +15,11 @@ import 'composer_common.dart';
 import 'composer_controller.dart';
 import 'widgets/composer_view.dart';
 
-/// Opens the composer as a MODAL bottom sheet (phones, ~92% height — Today
-/// stays dimly visible behind it) or, on wide web, a centered dialog. The
-/// back LADDER (spec order, first match wins) lives here — it is a route
-/// concern:
+/// Opens the composer as a FULL-SCREEN page on phones (P9: the ~92% sheet
+/// left ~0 px for search results once the keyboard took the rest — the page
+/// owns every pixel and the view pins its search above the scroll area) or,
+/// on wide web, a centered dialog. The back LADDER (spec order, first match
+/// wins) lives here — it is a route concern:
 ///
 ///   keyboard down → collapse the open expansion (committing/reverting the
 ///   focused grams edit) → unsaved items? keep the device-local draft and pop
@@ -37,7 +38,7 @@ Future<ComposerSaved?> openComposerSheet(
   // controller through this widget's own element, which must already sit
   // BELOW the overrides.
   final builder = (BuildContext _) =>
-      _sheetScope(args, _ComposerSheet(args: args, wide: wide));
+      _sheetScope(args, _ComposerSheet(wide: wide), wide: wide);
   final result = wide
       ? await showDialog<Object?>(
           context: context,
@@ -51,20 +52,18 @@ Future<ComposerSaved?> openComposerSheet(
             ),
           ),
         )
-      : await showModalBottomSheet<Object?>(
-          context: context,
-          // The shell branch has its OWN nested Navigator (StatefulShellRoute)
-          // — without the root, the sheet mounts under the tab and the
-          // opener's route hides it. Always mount on the root navigator.
-          useRootNavigator: true,
-          isScrollControlled: true,
-          useSafeArea: true,
-          enableDrag: true,
-          // "large ~92%": never the full screen — the day stays hinted above
-          // (context, per the spec). Constrained on the ROUTE so the sheet
-          // surface itself measures 92 %, not its content.
-          constraints: BoxConstraints(maxHeight: size.height * 0.92),
-          builder: builder,
+      // P9: a full-screen PUSHED route replaces the 92% sheet. The route
+      // must mount on the ROOT navigator: the shell branch has its own
+      // nested Navigator (StatefulShellRoute) and, under the tab, the
+      // opener's route hides the surface. The BACK BEHAVIOUR is carried by
+      // `PopScope` + the ladder in `_ComposerSheet` (canPop: false intercepts
+      // system back before the route ever pops) — NOT by `fullscreenDialog`:
+      // the view draws its own close X under the ONE-header rule (no AppBar,
+      // so there is no chevron for the flag to hide), and on Android the
+      // transition this produces is the dialog-style fade, not a slide. The
+      // flag stays purely as that transition/hide-back-button HINT.
+      : await Navigator.of(context, rootNavigator: true).push<Object?>(
+          MaterialPageRoute<Object?>(fullscreenDialog: true, builder: builder),
         );
   if (result is ComposerDraftKept && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -85,20 +84,28 @@ Future<ComposerSaved?> openComposerSheet(
   return null;
 }
 
-/// The composer surface carries its OWN ScaffoldMessenger + transparent
-/// Scaffold: in-sheet undo snackbars ("Added … · Undo", "Removed … · Undo")
-/// must ride ON TOP of the sheet — the app-level messenger would render them
-/// under the modal barrier, untappable.
-Widget _sheetScope(ComposerOpenArgs args, Widget child) => ProviderScope(
-  overrides: _surfaceOverrides(args),
-  child: ScaffoldMessenger(
-    child: Scaffold(
-      backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: true,
-      body: child,
-    ),
-  ),
-);
+/// The composer surface carries its OWN ScaffoldMessenger: in-sheet undo
+/// snackbars ("Added … · Undo", "Removed … · Undo") must ride ON TOP of the
+/// surface — the app-level messenger would render them under the modal
+/// barrier, untappable. The Scaffold is OPAQUE on the full-screen page (a
+/// transparent one would show the previous route through it and leave the
+/// status-bar strip unmanaged — SafeArea); it stays TRANSPARENT in the wide
+/// dialog, where the Dialog's own material must remain visible.
+Widget _sheetScope(ComposerOpenArgs args, Widget child, {required bool wide}) =>
+    ProviderScope(
+      overrides: _surfaceOverrides(args),
+      child: ScaffoldMessenger(
+        child: Builder(
+          builder: (context) => Scaffold(
+            backgroundColor: wide
+                ? Colors.transparent
+                : Theme.of(context).colorScheme.surface,
+            resizeToAvoidBottomInset: true,
+            body: wide ? child : SafeArea(child: child),
+          ),
+        ),
+      ),
+    );
 
 /// Every composer surface owns BOTH providers: Riverpod 3 resolves
 /// NON-overridden providers against the parent container, so overriding only
@@ -132,8 +139,9 @@ class ComposerHost extends ConsumerWidget {
 }
 
 class _ComposerSheet extends ConsumerStatefulWidget {
-  const _ComposerSheet({required this.args, required this.wide});
-  final ComposerOpenArgs args;
+  // No `args`: they reach the controller through `_surfaceOverrides` in the
+  // enclosing scope, never through this widget.
+  const _ComposerSheet({required this.wide});
   final bool wide;
 
   @override
@@ -141,18 +149,10 @@ class _ComposerSheet extends ConsumerStatefulWidget {
 }
 
 class _ComposerSheetState extends ConsumerState<_ComposerSheet> {
-  final _nameField = TextEditingController();
-
   /// F4: ONE exit, ever. Two back events in the same frame (key repeat,
   /// gesture + key) must not double-pop — the flag is set before the first
   /// await of every exiting rung.
   bool _exiting = false;
-
-  @override
-  void dispose() {
-    _nameField.dispose();
-    super.dispose();
-  }
 
   /// The ladder. Called by system/browser back AND the X affordance (which
   /// skips the intermediate steps: closing the sheet IS the exit intent).
@@ -228,37 +228,20 @@ class _ComposerSheetState extends ConsumerState<_ComposerSheet> {
         if (didPop) return;
         _onBack();
       },
+      // P7a's ONE-header rule: the close affordance lives IN the view's
+      // header row, so it costs no extra vertical band on the squeezed,
+      // keyboard-up surface. `closable` stays false for embedded hosts.
       child: Material(
         color: Theme.of(context).colorScheme.surface,
         borderRadius: widget.wide
             ? BorderRadius.circular(AppColors.radius)
             : null,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // close affordance = the exit intent (dialog-walls are banned;
-            // this silently keeps a draft when there is one)
-            Consumer(
-              builder: (context, ref, _) => Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: IconButton(
-                    key: TestKeys.composerClose,
-                    tooltip: 'Close',
-                    icon: const Icon(Icons.keyboard_arrow_down),
-                    onPressed: () => _onBack(viaCloseButton: true),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              // No onSaved: the view waits the dismiss delay and pops WITH
-              // the result; openComposerSheet turns that into the snack bar
-              // in the caller's scope.
-              child: const ComposerView(),
-            ),
-          ],
+        // No onSaved: the view waits the dismiss delay and pops WITH the
+        // result; openComposerSheet turns that into the snack bar in the
+        // caller's scope.
+        child: ComposerView(
+          closable: true,
+          onClose: () => _onBack(viaCloseButton: true),
         ),
       ),
     );

@@ -23,15 +23,35 @@ import 'custom_food_form.dart';
 import 'grams_editor.dart';
 import 'manual_line_form.dart';
 
-/// The composer body, shared by the modal sheet, the embedded Log-tab host
-/// and the template editor. Layout per the P6b spec: header (time chip →
-/// type, editable name with suggestion), item list, search with RECENT-FIRST
-/// sections, fixed totals bar above the keyboard. The BACK LADDER is a route
-/// concern and lives in `composer_sheet.dart`, not here.
+/// The composer body, shared by the full-screen sheet route, the embedded
+/// Log-tab host and the template editor. Layout per P9: ONE header (title +
+/// close + scan, with the merged day·time·type chip and the disclosure
+/// toggle), a PINNED search field, a scrollable list whose FIRST children are
+/// the header fields (name/notes behind the disclosure; name+servings+
+/// description always-on in template mode), and a totals bar that exists once
+/// lines exist — and, in the two EDIT modes over stored things (`editMeal`,
+/// `templateEdit`), even at zero lines so the commit signal never vanishes.
+/// The old order — every chrome row above a single ListView — left ~0 px for
+/// results on a keyboard-squeezed phone surface; the small-window follow-up
+/// then moved the FIELDS into the list so the PINNED stack (title + chip +
+/// disclosure + search ≈ 200 dp) can never outgrow a keyboard-squeezed
+/// surface and RenderFlex-overflow. The BACK LADDER is a route concern and
+/// lives in `composer_sheet.dart`, not here.
 class ComposerView extends ConsumerStatefulWidget {
-  const ComposerView({super.key, this.onSaved});
+  const ComposerView({
+    super.key,
+    this.onSaved,
+    this.closable = false,
+    this.onClose,
+  });
 
   final void Function(ComposerSaved saved)? onSaved;
+
+  /// P9: the pushed route carries NO AppBar (ONE-header rule), so the close
+  /// affordance rides in this view's header row. Embedded hosts (template
+  /// editor, ComposerHost) leave it false — they have their own chrome.
+  final bool closable;
+  final VoidCallback? onClose;
 
   @override
   ConsumerState<ComposerView> createState() => _ComposerViewState();
@@ -44,6 +64,23 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
   final _servings = TextEditingController(text: '1');
   final _description = TextEditingController();
   final _nameFocus = FocusNode();
+
+  /// P9 small-window follow-up: the header fields are the FIRST children of
+  /// the list, so revealing them mid-scroll would otherwise leave them
+  /// invisible — the toggle animates this position back to the top (duration
+  /// token: `expandOpen`, zero under reduced motion → jump).
+  final _list = ScrollController();
+
+  /// P9 disclosure state: null = the user never touched it, so a surface
+  /// that OPENS with values (edit-meal, a restored draft) auto-reveals —
+  /// an existing name must never be invisible/uneditable. Once decided
+  /// (either direction) the user's choice sticks for this sheet instance.
+  /// The controllers above OUTLIVE the tree — hiding the fields NEVER drops
+  /// what was typed, and since P9-follow-up they can also SCROLL out of the
+  /// ListView's cache area (the element dies, the controller does not), so a
+  /// collapse/expand OR scroll/return round trip restores the values;
+  /// `_syncHeader` keeps pushing state into them on every build.
+  bool? _detailsChosen;
 
   // (the name field follows the controller only while unfocused so a
   // time-chip suggestion never fights typing — see _syncHeader)
@@ -69,6 +106,7 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
     _servings.dispose();
     _description.dispose();
     _nameFocus.dispose();
+    _list.dispose();
     super.dispose();
   }
 
@@ -83,6 +121,23 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
 
   ComposerController get _controller =>
       ref.read(composerControllerProvider.notifier);
+
+  /// Whether the name/notes fields render (non-template modes). Seeded open
+  /// when the surface OPENS with a stored value — the edit seed and a draft
+  /// restore both flag `nameEdited` for their real name (a time-suggested
+  /// "Lunch" does not count, or touching the clock would expand the block).
+  /// The latch is assigned during build, before the value is read: the first
+  /// build with values decides once, and a later typed-then-cleared name
+  /// never yanks the focused field away mid-edit.
+  bool _showDetails(ComposerState s) {
+    if (s.isTemplate) return true;
+    if (_detailsChosen != null) return _detailsChosen!;
+    final hasValue =
+        (s.nameEdited && s.name.trim().isNotEmpty) ||
+        (s.notes?.trim().isNotEmpty ?? false);
+    if (hasValue) _detailsChosen = true;
+    return hasValue;
+  }
 
   Future<void> _pickTime() async {
     final state = ref.read(composerControllerProvider);
@@ -154,21 +209,44 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
     final motion = ComposerMotion.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    // Self-contained Material: the view is mounted inside a sheet, a dialog
-    // or a plain route — the chips/buttons need an ink ancestor either way.
+    // Self-contained Material: the view is mounted inside a full-screen
+    // route, a dialog or a plain host — the chips/buttons need an ink
+    // ancestor either way.
+    //
+    // P9 budget: the PINNED stack is the smallest set that can never compete
+    // with a keyboard — title row, the merged chip + disclosure (meal modes)
+    // and the search field — so a keyboard-squeezed surface spends what is
+    // left on RESULTS (the old single-list layout stacked ~370 dp of chrome
+    // above them). The small-window follow-up moved the HEADER FIELDS (the
+    // revealed name/notes pair, and the template mode's name+servings+
+    // description trio, ~124 dp) INTO the list as its first children: pinned,
+    // they outgrew a 400x420 surface under a 200 dp keyboard and RenderFlex-
+    // overflowed; in the list they degrade to a scroll. The totals bar
+    // renders with lines, and in the edit modes even without them (rule
+    // below).
+    final details = _showDetails(state);
     return Material(
       key: TestKeys.composerSheet,
       color: scheme.surface,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+            child: _header(state, details),
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: _searchField(scheme),
+          ),
           Flexible(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              controller: _list,
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
               children: [
-                _header(state, scheme),
+                ..._detailsBlock(state, details),
                 if (state.pendingDraft != null) _draftBanner(state, scheme),
-                const SizedBox(height: 10),
                 _linesSection(state, scheme),
                 if (state.hasManualLines && state.isTemplate)
                   Padding(
@@ -185,9 +263,6 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
                     padding: EdgeInsets.only(bottom: 10),
                     child: ManualLineForm(),
                   ),
-
-                const SizedBox(height: 10),
-                _searchField(scheme),
                 if (state.query.trim().isNotEmpty && !isSearchable(state.query))
                   const SearchMinLengthNotice(),
                 if (state.error != null)
@@ -219,13 +294,28 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
               ],
             ),
           ),
-          Semantics(
-            liveRegion: true,
-            label:
-                '${state.lines.length} items, ${state.previewKcal.round()} '
-                'kilocalories',
-            child: _totalsBar(state, scheme, motion),
-          ),
+          // P9: the bar renders only when it carries a decision. CREATE (and
+          // templateCreate) at zero items had nothing to announce and
+          // nothing to save — the ~85 dp belong to the list. Editing an
+          // EXISTING stored thing never loses its decision surface: both
+          // edit modes keep the bar at zero lines. Removing a stored meal's
+          // last item must stay a visible state (a PATCH with an empty
+          // items[] is the server contract's way of saying "that meal is
+          // now nothing" — refused, docs/STACK.md §4), and a vanished bar
+          // would silently delete the user's only signal that the edit can
+          // still be committed (P9 follow-up #1; the same stranding applied
+          // to a SAVED My Meal in its editor — an embedded ComposerHost has
+          // no close X — so `templateEdit` joins the rule).
+          if (state.lines.isNotEmpty ||
+              state.mode == ComposerMode.editMeal ||
+              state.mode == ComposerMode.templateEdit)
+            Semantics(
+              liveRegion: true,
+              label:
+                  '${state.lines.length} items, ${state.previewKcal.round()} '
+                  'kilocalories',
+              child: _totalsBar(state, scheme, motion),
+            ),
         ],
       ),
     );
@@ -234,15 +324,31 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
   // ---------------------------------------------------------------------------
   // sections
 
-  Widget _header(ComposerState s, ColorScheme scheme) {
+  /// The PINNED header (P9 small-window follow-up): ONE title row (X · title
+  /// · scan — P7a) plus, in meal modes, the merged context chip and the
+  /// disclosure toggle. The fields themselves are list-lead children — see
+  /// [_detailsBlock] — never part of this stack.
+  Widget _header(ComposerState s, bool details) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // P7a: ONE header, ever. Hosts (sheet, template pages) must not add
-        // their own titled AppBar — the sheet's close arrow and a pushed
-        // route's back chevron are chrome affordances, not headers.
+        // P7a: ONE header, ever. Hosts (the full-screen page, the wide
+        // dialog, the template pages) must not add their own titled AppBar —
+        // the close X and a pushed route's back chevron are chrome
+        // affordances, not headers. P9: the X moved OUT of its own row in
+        // the sheet into this one — on a keyboard-squeezed surface every
+        // standalone 48 dp band is a result row lost.
         Row(
           children: [
+            if (widget.closable)
+              // The X IS the exit intent (dialog-walls are banned; the
+              // ladder silently keeps a draft when there is one).
+              IconButton(
+                key: TestKeys.composerClose,
+                tooltip: 'Close',
+                icon: const Icon(Icons.close),
+                onPressed: widget.onClose,
+              ),
             Expanded(
               child: Text(
                 switch (s.mode) {
@@ -265,97 +371,147 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
         ),
         if (!s.isTemplate) ...[
           const SizedBox(height: 2),
-          // Dropped-aspect restore: the sheet always logs to a SPECIFIC day;
-          // say which (s.date was silently unrendered).
-          if (s.date != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 2),
-              child: Text(
-                key: TestKeys.composerDayHint,
-                'Logging to ${dayHint(s.date!)}',
-                style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+          // P9: day + time + type were THREE rows (~124 dp). One merged,
+          // tappable chip keeps all three readings (the day, dropped once in
+          // P6b, stays hinted) and one entry: the time picker. Reuse of
+          // dayHint/composerTypeLabel is deliberate — no second formatting.
+          // The type piece is THE PREVIEW only: `meal_type` on stored rows
+          // stays server-derived from `time` (docs/STACK.md §6).
+          Row(
+            children: [
+              // Flexible + single-line ellipsis: the merged label is the
+              // widest it ever gets ("Dec 19 · 21:43 · Dinner"); on a narrow
+              // phone it must degrade to clipping, never to a Row overflow.
+              Flexible(
+                child: ActionChip(
+                  key: TestKeys.composerTimeChip,
+                  avatar: const Icon(Icons.schedule, size: 18),
+                  label: Text(
+                    _contextLabel(s),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onPressed: _pickTime,
+                ),
               ),
+            ],
+          ),
+          // The optional fields hide BEHIND a disclosure: they are the
+          // rarest input in the composer and, left visible, they pushed the
+          // results under the fold (the P9 bug).
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: TestKeys.composerDetailsToggle,
+              onPressed: () {
+                final opening = !details;
+                setState(() => _detailsChosen = opening);
+                // Small-window follow-up: the revealed fields are the LEAD
+                // of the list, so a mid-scroll reveal must bring them on
+                // stage. `expandOpen` is the motion-table token for an
+                // opening block; under reduced motion it collapses to
+                // Duration.zero and the scroll must be a JUMP — animateTo
+                // asserts duration > zero, so handle the token here.
+                if (opening && _list.hasClients && _list.offset > 0) {
+                  final toTop = ComposerMotion.of(context).expandOpen;
+                  if (toTop == Duration.zero) {
+                    _list.jumpTo(0);
+                  } else {
+                    _list.animateTo(0, duration: toTop, curve: Curves.easeOut);
+                  }
+                }
+              },
+              icon: const Icon(Icons.edit_note, size: 18),
+              label: Text(details ? 'Hide name & notes' : 'Add name & notes'),
             ),
-          const SizedBox(height: 2),
-          Row(
-            children: [
-              // time chip (tap → picker; the derived type label rides along)
-              ActionChip(
-                key: TestKeys.composerTimeChip,
-                avatar: const Icon(Icons.schedule, size: 18),
-                label: Text(s.time.isEmpty ? '--:--' : s.time),
-                onPressed: _pickTime,
-              ),
-              const SizedBox(width: 8),
-              // THE PREVIEW chip only — `meal_type` on stored rows stays
-              // server-derived from `time` (docs/STACK.md §6).
-              Chip(
-                key: TestKeys.composerTypeChip,
-                label: Text(composerTypeLabel(s.time)),
-                backgroundColor: scheme.secondaryContainer,
-                labelStyle: AppText.ui(
-                  size: 13,
-                  weight: FontWeight.w600,
-                  color: scheme.onSecondaryContainer,
-                ),
-                side: BorderSide.none,
-              ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 10),
-        TextField(
-          key: TestKeys.composerName,
-          controller: _name,
-          focusNode: _nameFocus,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: s.isTemplate ? 'Name' : 'Meal name',
-          ),
-          onChanged: (value) => _controller.setName(value),
-        ),
-        if (s.isTemplate) ...[
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: TestKeys.composerServings,
-                  controller: _servings,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(labelText: 'Servings'),
-                  onChanged: _controller.setServings,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 2,
-                child: TextField(
-                  key: TestKeys.composerDescription,
-                  controller: _description,
-                  decoration: const InputDecoration(
-                    labelText: 'Description (optional)',
-                  ),
-                  onChanged: _controller.setDescription,
-                ),
-              ),
-            ],
-          ),
-        ] else ...[
-          const SizedBox(height: 10),
-          TextField(
-            key: const Key('composer_notes'),
-            controller: _notes,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(labelText: 'Notes (optional)'),
-            onChanged: (v) => _controller.setNotes(v),
           ),
         ],
       ],
     );
   }
+
+  /// The header fields, now the FIRST children of the scrollable list (P9
+  /// small-window follow-up — pinned above the search they overflowed a
+  /// keyboard-squeezed surface; here they degrade to a scroll instead). Meal
+  /// modes gate them behind the disclosure toggle; template mode keeps them
+  /// ALWAYS visible (name is required there, servings/description define the
+  /// My Meal — and `ComposerHost` still renders no close X: the chrome set is
+  /// untouched, only the scroll axis moved). The TextField controllers live
+  /// in this state object, so a field scrolled out of the cache area dies and
+  /// is later rebuilt WITH its value; `_syncHeader` keeps re-seeding them
+  /// from the controller every build, focused field or not.
+  List<Widget> _detailsBlock(ComposerState s, bool details) {
+    if (s.isTemplate) {
+      return [
+        TextField(
+          key: TestKeys.composerName,
+          controller: _name,
+          focusNode: _nameFocus,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(labelText: 'Name'),
+          onChanged: (value) => _controller.setName(value),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: TestKeys.composerServings,
+                controller: _servings,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Servings'),
+                onChanged: _controller.setServings,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: TextField(
+                key: TestKeys.composerDescription,
+                controller: _description,
+                decoration: const InputDecoration(
+                  labelText: 'Description (optional)',
+                ),
+                onChanged: _controller.setDescription,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+      ];
+    }
+    if (!details) return const [];
+    return [
+      TextField(
+        key: TestKeys.composerName,
+        controller: _name,
+        focusNode: _nameFocus,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(labelText: 'Meal name'),
+        onChanged: (value) => _controller.setName(value),
+      ),
+      const SizedBox(height: 10),
+      TextField(
+        key: const Key('composer_notes'),
+        controller: _notes,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(labelText: 'Notes (optional)'),
+        onChanged: (v) => _controller.setNotes(v),
+      ),
+      const SizedBox(height: 10),
+    ];
+  }
+
+  /// `Dec 19 · 13:42 · Lunch` — the merged context chip label (P9). A null
+  /// date (the date-less variants) or an empty time degrades to what the
+  /// surface actually knows, never to `null` text.
+  String _contextLabel(ComposerState s) => [
+    if (s.date != null) dayHint(s.date!),
+    if (s.time.isNotEmpty) s.time,
+    composerTypeLabel(s.time),
+  ].nonNulls.join(' · ');
 
   Widget _draftBanner(ComposerState s, ColorScheme scheme) {
     final draft = s.pendingDraft!;
@@ -415,18 +571,9 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
   }
 
   Widget _linesSection(ComposerState s, ColorScheme scheme) {
-    if (s.lines.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Text(
-          key: TestKeys.composerLinesEmpty,
-          s.isTemplate
-              ? 'Add the items this meal is built from.'
-              : 'Add items — search, scan, or start with your recent.',
-          style: AppText.ui(size: 13, color: scheme.onSurfaceVariant),
-        ),
-      );
-    }
+    // P9: the empty-state hint is GONE — the always-visible pinned search IS
+    // the invitation, and the text cost a result row on short surfaces.
+    if (s.lines.isEmpty) return const SizedBox.shrink();
     return Column(
       children: [
         for (final line in s.lines)
@@ -1099,13 +1246,29 @@ class _ComposerViewState extends ConsumerState<ComposerView> {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    key: TestKeys.composerMacros,
-                    'P ${s.previewMacro('protein').round()} · '
-                    'C ${s.previewMacro('carbs').round()} · '
-                    'F ${s.previewMacro('fat').round()}',
-                    style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
-                  ),
+                  // At zero lines (EDIT mode only) the macro strip would
+                  // read the pure noise "P 0 · C 0 · F 0" — the hint takes
+                  // its place and EXPLAINS the disabled save button instead.
+                  if (s.lines.isEmpty)
+                    Text(
+                      key: TestKeys.composerEmptyHint,
+                      'Add at least one item to save',
+                      style: AppText.ui(
+                        size: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    )
+                  else
+                    Text(
+                      key: TestKeys.composerMacros,
+                      'P ${s.previewMacro('protein').round()} · '
+                      'C ${s.previewMacro('carbs').round()} · '
+                      'F ${s.previewMacro('fat').round()}',
+                      style: AppText.ui(
+                        size: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                 ],
               ),
             ),

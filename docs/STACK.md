@@ -746,6 +746,43 @@ GET  /api/v1/foods/history               (P6c) query-free recall      → {recen
   surfaces compose from the ONE builder
   (`templates.build_history_sections` → `aggregate.history_*`), so the
   shapes cannot drift; the fusion caps stay 10/5/5 (frozen P6a contract).
+- **Composer surface (P9 — client layout contract; wire unchanged).** The
+  phone composer is a FULL-SCREEN pushed route (root navigator — the shell's
+  nested branch Navigator would hide a page mounted under the tab; same
+  reason the old sheet used `useRootNavigator`), the >=860 px web composer
+  stays a centered dialog. Why full-screen: the ~92% bottom sheet minus the
+  keyboard measured ~340 dp on the owner's phone, and the single stacked
+  ListView put ~370 dp of chrome above the results — real answers rendered
+  ZERO visible pixels. The budget is now pinned: header block (ONE header
+  per P7a — title + close X + scan in one row; day·time·type folded into
+  ONE tappable chip reusing `dayHint`/`composerTypeLabel`, with the
+  disclosure toggle) → search field PINNED outside the scroll area →
+  Flexible list LEADed by the header fields, then lines/sections → totals
+  bar with lines — or, in EDIT mode (`editMeal` diary edits AND `templateEdit`
+  My-Meal edits) at ZERO lines, with a DISABLED save and an "Add at least one
+  item to save" hint: editing an existing stored thing never loses its
+  decision surface — deleting a stored meal's or My Meal's last item is a
+  state the user must see and undo, never a silently vanishing affordance
+  (the server forbids an empty `items[]`; a delete-meal/template action
+  stays pending owner decision). `create`/`templateCreate` at zero lines
+  render NO bar — ~85 dp given back to the list. Meal name/Notes — the rarest
+  inputs — hide behind an "Add name & notes" disclosure; the surface
+  AUTO-REVEALS them when it OPENS with a stored value (edit-meal seed, draft
+  restore), so an existing name is never invisible. Template mode keeps
+  name+servings+description visible (name is required there). Those fields
+  live at the LEAD of the LIST, not the pinned stack (small-window
+  follow-up): pinned, the expanded block overflowed a 400x420 page under a
+  200 dp keyboard by ~120 px in meal mode and 78 px in the template host; in
+  the list the same surface degrades to a
+  SCROLL — and a mid-scroll reveal animates the list back to the top so the
+  revealed fields are onstage (`expandOpen` motion token; reduced motion
+  JUMPS — `animateTo` asserts a non-zero duration). Empty-line hint rows are
+  gone. Regression is pinned by RECT assertions at a 400x560 surface AND at
+  412x915 with a simulated 300 dp `viewInsets` keyboard — deliberately NOT
+  via `ensureVisible`, which scrolls widgets into view and passed the very
+  bug this rework fixes — plus NO-EXCEPTION overflow probes at 400x420 with
+  a 200 dp keyboard: the sheet (disclosure expanded) and the embedded
+  template host.
 
 ### Generic food layer (P8 — USDA SR Legacy + FNDDS)
 

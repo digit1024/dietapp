@@ -151,12 +151,20 @@ abstract final class TestKeys {
   // Edit meal sheet. The field keys are shared with the manual form because
   // both render the same `MealForm`, and only one of them is ever on screen.
   // ---------------------------------------------------------------------
-  // P6b composer (modal sheet / embedded host share every key below)
+  // P6b composer (full-screen page / wide dialog / embedded host share every
+  // key below — P9 retired the modal sheet)
   // ---------------------------------------------------------------------
   static const composerSheet = Key('composer_sheet');
   static const composerClose = Key('composer_close');
+
+  /// P9: the ONE merged day·time·type chip (tap → time picker). The old
+  /// separate `composerDayHint` / `composerTypeChip` rows are gone — three
+  /// chrome rows became one so the keyboard no longer eats the results.
   static const composerTimeChip = Key('composer_time_chip');
-  static const composerTypeChip = Key('composer_type_chip');
+
+  /// P9: the "Add name & notes" disclosure — the optional fields hide by
+  /// default so search results stay visible on a keyboard-squeezed surface.
+  static const composerDetailsToggle = Key('composer_details_toggle');
   static const composerName = Key('composer_name');
   static const composerSearch = Key('composer_search');
   static const composerScan = Key('composer_scan');
@@ -165,6 +173,11 @@ abstract final class TestKeys {
   /// name, so hosts cannot double it with an AppBar title.
   static const composerTitle = Key('composer_title');
   static const composerTotalsBar = Key('composer_totals_bar');
+
+  /// P9 follow-up #1: the edit-mode bar at zero lines explains the DISABLED
+  /// save ("that meal would become nothing — add an item"), so removing the
+  /// last item is a visible state, not a dead end.
+  static const composerEmptyHint = Key('composer_empty_hint');
   static const composerKcal = Key('composer_kcal');
   static const composerCount = Key('composer_count');
   static const composerMacros = Key('composer_macros');
@@ -174,8 +187,6 @@ abstract final class TestKeys {
   static const composerDescription = Key('composer_description');
   static const composerManualAdd = Key('composer_manual_add');
   static const composerCustomEntry = Key('composer_custom_entry');
-  static const composerLinesEmpty = Key('composer_lines_empty');
-  static const composerDayHint = Key('composer_day_hint');
 
   static Key composerLine(String key) => Key('composer_line_$key');
 

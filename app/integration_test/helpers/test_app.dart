@@ -84,13 +84,24 @@ Future<void> waitFor(
 
 /// Scrolls the nearest list until [finder] is built, then brings it into view.
 /// Needed because a ListView only builds what is on screen.
+///
+/// P9 follow-up #4: the results scrollable is picked as the LAST onstage
+/// ListView, NOT `find.byType(Scrollable).first` — since P9 pins the composer
+/// search field above the list, `.first` is the SearchBar's OWN internal text
+/// scrollable (proven by the P9 probes), so the old selector scrolled the
+/// wrong view the moment anything was lazily unbuilt. Every current call
+/// target (Today's meal list, the composer's sections list) IS a ListView;
+/// the fallback keeps non-ListView hosts working.
 Future<void> reveal(WidgetTester tester, Finder finder) async {
   if (finder.evaluate().isEmpty) {
+    final lists = find.byType(ListView);
     await tester.scrollUntilVisible(
       finder,
       200,
       maxScrolls: 20,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: lists.evaluate().isNotEmpty
+          ? lists.last
+          : find.byType(Scrollable).last,
     );
   }
   await tester.ensureVisible(finder);
@@ -146,10 +157,12 @@ Future<void> openDay(WidgetTester tester, DateTime day) async {
   fail('week strip never showed ${iso(day)}');
 }
 
-/// UI pass: the Log tab and the FAB are gone — the composer sheet opens from
+/// UI pass: the Log tab and the FAB are gone — the composer opens from
 /// a day slot's "+" on Today (the ONE logging door). Waits for the day to
 /// load, then taps the lunch slot's add button (slot cards always render,
-/// empty day included).
+/// empty day included). P9: the door is a FULL-SCREEN pushed page, so the
+/// post-tap wait targets the composer surface — the host screen's keys go
+/// offstage beneath it and cannot be polled from there.
 Future<void> openComposer(WidgetTester tester) async {
   await waitForLoaded(tester);
   final add = find.byKey(TestKeys.groupAddSlot('lunch'));
@@ -159,7 +172,7 @@ Future<void> openComposer(WidgetTester tester) async {
   await waitFor(
     tester,
     find.byKey(TestKeys.composerSheet),
-    reason: 'the composer sheet over Today',
+    reason: 'the full-screen composer page over Today',
   );
 }
 

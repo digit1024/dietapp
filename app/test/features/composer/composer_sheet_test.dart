@@ -10,6 +10,8 @@ import 'package:dietapp/domain/models/daily_summary.dart';
 import 'package:dietapp/domain/models/food.dart';
 import 'package:dietapp/domain/models/food_history.dart';
 import 'package:dietapp/domain/models/meal.dart';
+import 'package:dietapp/domain/models/recipe.dart';
+import 'package:dietapp/domain/models/recipe_macros.dart';
 import 'package:dietapp/features/composer/composer_common.dart';
 import 'package:dietapp/features/composer/composer_controller.dart';
 import 'package:dietapp/features/composer/composer_draft.dart';
@@ -225,15 +227,17 @@ void main() {
   }
 
   group('surface shape', () {
-    testWidgets('phones get a ~92% modal sheet — the day stays hinted', (
-      tester,
-    ) async {
+    testWidgets('phones get a FULL-SCREEN composer page — every pixel is '
+        'working area (P9)', (tester) async {
       await openSheet(tester);
       expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
-      final top = tester.getTopLeft(find.byType(BottomSheet)).dy;
-      // 1200 * 8% = 96 px of Today visible above; never full screen, never
-      // below the "large" band.
-      expect(top, inInclusiveRange(60.0, 130.0));
+      // P9: the ~92% bottom sheet is GONE — keyboard + chrome left ~0 px of
+      // list inside it. A pushed fullscreenDialog route owns the surface.
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(
+        tester.getRect(find.byKey(TestKeys.composerSheet)),
+        const Rect.fromLTRB(0, 0, 460, 1200),
+      );
     });
 
     testWidgets('web-wide opens a centered dialog instead', (tester) async {
@@ -242,14 +246,18 @@ void main() {
       expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
     });
 
-    testWidgets('empty state names all three doors AND shows recent chips', (
-      tester,
-    ) async {
+    testWidgets('the empty surface leads with the PINNED search and the '
+        'recent chips — no hint row (P9)', (tester) async {
       await openSheet(tester);
+      // The old "Add items — search, scan, or start with your recent." row
+      // is deleted: the pinned search, the header scan X and the chips are
+      // the doors, and a text row was a result row on short surfaces.
       expect(
         find.text('Add items — search, scan, or start with your recent.'),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.byKey(TestKeys.composerSearch), findsOneWidget);
+      expect(find.byKey(TestKeys.composerScan), findsOneWidget);
       // the session cache feeds chips WITHOUT a new round trip — prime it via
       // a first search, close, reopen.
       await enterTextAt(tester, TestKeys.composerSearch, 'musli');
@@ -263,6 +271,571 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(TestKeys.composerRecentRow(0)), findsOneWidget);
       expect(find.text('×4 · last 80 g'), findsOneWidget); // the badge
+    });
+  });
+
+  group('P9: keyboard-height budget (the visible-results regression)', () {
+    // The bug: inside a keyboard-squeezed surface the single ListView stacked
+    // ~370 dp of chrome (drag row, title, day, chips, name, notes, hint)
+    // above the results, so a real query painted NOTHING the owner could see.
+    // These assertions are RECT-BASED on purpose: `ensureVisible`/`tapFinder`
+    // scroll a widget into view and happily "pass" one that starts
+    // off-screen — that is exactly why the old suite never caught this.
+    testWidgets('a 400x560 surface shows the pinned search + 3 full result '
+        'rows, hides name/notes, and drops the zero-line totals bar', (
+      tester,
+    ) async {
+      when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
+          .thenAnswer(
+            (_) async => FoodSearchPage(
+              total: 4,
+              items: [
+                for (final id in const [7, 8, 9, 11]) _food(id: id),
+              ],
+            ),
+          );
+      // 560 dp ≈ what the owner's 92% sheet measured WITH the keyboard up.
+      await openSheet(tester, surface: const Size(400, 560));
+
+      // (3) the optional fields do not exist until the disclosure is tapped
+      // (…and once revealed they are LIST children, not pinned chrome)…
+      expect(find.byKey(TestKeys.composerName), findsNothing);
+      expect(find.byKey(const Key('composer_notes')), findsNothing);
+      // (4) …and the totals bar is absent at zero lines.
+      expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
+
+      await tester.enterText(find.byKey(TestKeys.composerSearch), 'musli');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      // (2) the search field is visible WITHOUT scrolling.
+      final search = tester.getRect(find.byKey(TestKeys.composerSearch));
+      expect(search.top, greaterThanOrEqualTo(0));
+      expect(search.bottom, lessThanOrEqualTo(560));
+
+      // (1) at least three result rows FULLY inside the visible rect.
+      var fullyVisible = 0;
+      for (var i = 0; i < 4; i++) {
+        final rect = tester.getRect(find.byKey(TestKeys.composerFoodResult(i)));
+        if (rect.top >= 0 && rect.bottom <= 560) fullyVisible++;
+      }
+      expect(fullyVisible, greaterThanOrEqualTo(3));
+
+      // the disclosure reveals BOTH fields (values live in the controllers,
+      // so hiding/revealing never loses them).
+      await tapFinder(tester, find.byKey(TestKeys.composerDetailsToggle));
+      expect(find.byKey(TestKeys.composerName), findsOneWidget);
+      expect(find.byKey(const Key('composer_notes')), findsOneWidget);
+      await tapFinder(tester, find.byKey(TestKeys.composerDetailsToggle));
+      expect(find.byKey(TestKeys.composerName), findsNothing);
+      expect(find.byKey(const Key('composer_notes')), findsNothing);
+
+      // (4 cont.) the bar APPEARS with the first line.
+      await tapFinder(tester, find.byKey(TestKeys.composerFoodResult(0)));
+      await tapFinder(
+        tester,
+        find.byKey(TestKeys.composerExpansionAdd('food-7')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.composerTotalsBar), findsOneWidget);
+    });
+
+    testWidgets('THE reported condition: 412x915 phone + a 300 dp soft '
+        'keyboard still shows >=3 full result rows above the inset', (
+      tester,
+    ) async {
+      // The 400x560 case above simulates the squeezed HEIGHT; this one
+      // squeezes through the REAL mechanism — `viewInsets.bottom` driving
+      // `resizeToAvoidBottomInset` — which is what the owner actually hit
+      // (their old ~92% sheet measured ~340 dp with the keyboard up and
+      // rendered ~2 — in practice 0 usable — result rows). The old layout
+      // failed THIS test; it is the permanent guard.
+      when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
+          .thenAnswer(
+            (_) async => FoodSearchPage(
+              total: 4,
+              items: [
+                for (final id in const [7, 8, 9, 11]) _food(id: id),
+              ],
+            ),
+          );
+      await openSheet(tester, surface: const Size(412, 915));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.resetViewInsets); // no leak into other tests
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(TestKeys.composerSearch), 'musli');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      const aboveKeyboard = 915.0 - 300.0;
+      // the pinned search stays fully above the keyboard, unscrolled
+      final search = tester.getRect(find.byKey(TestKeys.composerSearch));
+      expect(search.top, greaterThanOrEqualTo(0));
+      expect(search.bottom, lessThanOrEqualTo(aboveKeyboard));
+      // >=3 result rows FULLY visible above the keyboard
+      var full = 0;
+      for (var i = 0; i < 4; i++) {
+        final r = tester.getRect(find.byKey(TestKeys.composerFoodResult(i)));
+        if (r.top >= 0 && r.bottom <= aboveKeyboard) full++;
+      }
+      expect(full, greaterThanOrEqualTo(3), reason: 'measured: 4 fit here');
+    });
+
+    testWidgets('SMALL-WINDOW OVERFLOW PROBE: 400x420 + a 200 dp keyboard '
+        'with the disclosure EXPANDED and results loaded must not '
+        'RenderFlex-overflow', (tester) async {
+      // The pinned chrome (header X-row + merged chip + disclosure +
+      // search, plus ~124 dp when expanded) is NON-scrollable by design.
+      // This deliberately tiny usable band (220 dp) probes whether it
+      // DEGRADES or BREAKS. Reviewer follow-up #3: if this fails, the fix
+      // is a layout decision (make the header block shrink/scroll), not a
+      // test edit.
+      when(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
+          .thenAnswer(
+            (_) async => FoodSearchPage(
+              total: 4,
+              items: [
+                for (final id in const [7, 8, 9, 11]) _food(id: id),
+              ],
+            ),
+          );
+      await openSheet(tester, surface: const Size(400, 420));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+
+      await enterTextAt(tester, TestKeys.composerSearch, 'musli');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      // Expand the name/notes disclosure — the ~124 dp worst case. The tap
+      // itself lands while the block is still collapsed (the toggle sits
+      // well inside the band); the overflow, if any, paints on the frames
+      // after it, which takeException collects.
+      await tester.tap(find.byKey(TestKeys.composerDetailsToggle));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'a 220 dp usable band must degrade, never RenderFlex-overflow',
+      );
+
+      // FOLLOW-UP assertions for the move: the fields revealed INSIDE the
+      // list, and the PINNED chrome did not budge — the search keeps its
+      // place above the keyboard.
+      expect(
+        find.ancestor(
+          of: find.byKey(TestKeys.composerName),
+          matching: find.byType(ListView),
+        ),
+        findsOneWidget,
+        reason: 'the revealed fields are LIST children now',
+      );
+      expect(
+        find.ancestor(
+          of: find.byKey(TestKeys.composerSearch),
+          matching: find.byType(ListView),
+        ),
+        findsNothing,
+        reason: 'the search field stays PINNED',
+      );
+      expect(
+        tester.getRect(find.byKey(TestKeys.composerSearch)).bottom,
+        lessThanOrEqualTo(220),
+        reason: 'reveal must never push the search under the keyboard',
+      );
+    });
+
+    testWidgets('SMALL-WINDOW OVERFLOW PROBE (template mode): embedded '
+        'ComposerHost at 400x420 + a 200 dp keyboard, name/servings/'
+        'description ALWAYS visible in the list — no RenderFlex overflow', (
+      tester,
+    ) async {
+      await pumpScreen(
+        // The real My-Meal editor shape (template_composer_screen.dart).
+        tester,
+        Scaffold(
+          appBar: AppBar(),
+          body: const ComposerHost(
+            args: ComposerOpenArgs(mode: ComposerMode.templateCreate),
+          ),
+        ),
+        meals: meals,
+        foods: foods,
+        recipes: recipes,
+        surface: const Size(400, 420),
+      );
+      tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+
+      // Template mode keeps the trio ALWAYS visible (no disclosure) — but the
+      // fields moved too: they are the lead of the scroll area, while title
+      // row + search stay pinned and ComposerHost still shows no close X.
+      // The NAME (first child) builds immediately; the servings/description
+      // row follows it INSIDE the list — reachable by a small scroll, which
+      // is exactly the proof that they are no longer pinned chrome.
+      expect(find.byKey(TestKeys.composerName), findsOneWidget);
+      await tester.drag(find.byType(ListView), const Offset(0, -120));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.composerServings), findsOneWidget);
+      expect(find.byKey(TestKeys.composerDescription), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byKey(TestKeys.composerServings),
+          matching: find.byType(ListView),
+        ),
+        findsOneWidget,
+        reason: 'the template trio are LIST children now',
+      );
+      expect(
+        find.ancestor(
+          of: find.byKey(TestKeys.composerSearch),
+          matching: find.byType(ListView),
+        ),
+        findsNothing,
+        reason: 'the search field stays PINNED',
+      );
+      expect(find.byKey(TestKeys.composerClose), findsNothing);
+      expect(
+        tester.takeException(),
+        isNull,
+        reason:
+            'a 164 dp body (420 − 200 inset − 56 AppBar) must degrade, '
+            'never RenderFlex-overflow',
+      );
+    });
+
+    testWidgets('revealed fields scroll away and BACK with their values '
+        '(controllers outlive the tree); the PINNED search never moves', (
+      tester,
+    ) async {
+      when(
+        () => foods.searchWithHistory(any(), limit: any(named: 'limit')),
+      ).thenAnswer(
+        (_) async => FoodSearchPage(
+          total: 8,
+          items: [
+            for (final id in const [7, 8, 9, 11, 12, 13, 14, 15]) _food(id: id),
+          ],
+        ),
+      );
+      await openSheet(tester, surface: const Size(400, 560));
+      await enterTextAt(tester, TestKeys.composerSearch, 'musli');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tapFinder(tester, find.byKey(TestKeys.composerDetailsToggle));
+      await enterTextAt(tester, TestKeys.composerName, 'Sunday reset');
+
+      // Scroll the fields well past the cache area: the EditableText ELEMENT
+      // dies (the ListView is lazy even for its children list), the
+      // TextEditingController lives in the view state.
+      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(TestKeys.composerName),
+        findsNothing,
+        reason: 'the field genuinely left the built tree',
+      );
+      // The PINNED stack did not move with it — the scroll drove the LIST.
+      final search = tester.getRect(find.byKey(TestKeys.composerSearch));
+      expect(search.top, greaterThanOrEqualTo(0));
+      expect(search.bottom, lessThanOrEqualTo(560));
+      expect(find.byKey(TestKeys.composerDetailsToggle), findsOneWidget);
+      // The reveal choice latched in the STATE, not the field: still open.
+      expect(find.text('Hide name & notes'), findsOneWidget);
+
+      // Scroll back: the rebuilt field carries the value (controller →
+      // EditableText), and `_syncHeader` keeps it re-seeded from state.
+      await tester.drag(find.byType(ListView), const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(fieldValue(tester, TestKeys.composerName), 'Sunday reset');
+    });
+
+    testWidgets('a MID-SCROLL reveal animates the list back to the top so '
+        'the newly revealed fields are actually onstage', (tester) async {
+      when(
+        () => foods.searchWithHistory(any(), limit: any(named: 'limit')),
+      ).thenAnswer(
+        (_) async => FoodSearchPage(
+          total: 8,
+          items: [
+            for (final id in const [7, 8, 9, 11, 12, 13, 14, 15]) _food(id: id),
+          ],
+        ),
+      );
+      await openSheet(tester, surface: const Size(400, 560));
+      await enterTextAt(tester, TestKeys.composerSearch, 'musli');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, -240));
+      await tester.pumpAndSettle();
+      // .first = the ListView's OWN Scrollable (it precedes its children in
+      // depth-first order); a revealed TextField nests its own Scrollable
+      // INSIDE the list, so the unscoped finder would go "Too many elements".
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      expect(
+        position.pixels,
+        greaterThan(100),
+        reason: 'scrolled down BEFORE revealing',
+      );
+
+      await tapFinder(tester, find.byKey(TestKeys.composerDetailsToggle));
+      await tester.pumpAndSettle(); // the expandOpen scroll-to-top finishes
+      expect(
+        position.pixels,
+        0.0,
+        reason: 'the reveal walked the list back to its top',
+      );
+      expect(find.byKey(TestKeys.composerName), findsOneWidget);
+      expect(
+        tester.getRect(find.byKey(TestKeys.composerName)).top,
+        greaterThan(0),
+        reason: 'the revealed field is actually ONSTAGE',
+      );
+      // And the PINNED search survived the whole dance.
+      expect(
+        tester.getRect(find.byKey(TestKeys.composerSearch)).bottom,
+        lessThanOrEqualTo(560),
+      );
+    });
+
+    testWidgets('reduced motion: the mid-scroll reveal JUMPS to the top '
+        '(zero-length expandOpen — the motion-table rule, not a new token)', (
+      tester,
+    ) async {
+      useReducedMotion(tester);
+      when(
+        () => foods.searchWithHistory(any(), limit: any(named: 'limit')),
+      ).thenAnswer(
+        (_) async => FoodSearchPage(
+          total: 8,
+          items: [
+            for (final id in const [7, 8, 9, 11, 12, 13, 14, 15]) _food(id: id),
+          ],
+        ),
+      );
+      await openSheet(tester, surface: const Size(400, 560));
+      await enterTextAt(tester, TestKeys.composerSearch, 'musli');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(ListView), const Offset(0, -240));
+      await tester.pumpAndSettle();
+      // .first for the same reason as the motioned twin above: a revealed
+      // field's own Scrollable lives INSIDE this ListView.
+      final position = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      expect(position.pixels, greaterThan(100));
+
+      await tapFinder(tester, find.byKey(TestKeys.composerDetailsToggle));
+      // ONE frame: no 250 ms animation to wait out — reduced motion makes
+      // animateTo a jump.
+      await tester.pump();
+      expect(position.pixels, 0.0);
+      expect(find.byKey(TestKeys.composerName), findsOneWidget);
+    });
+  });
+
+  group('P9 follow-up: edit mode is NEVER stranded', () {
+    testWidgets('removing the LAST item keeps the bar — disabled save + '
+        'explaining hint; closing writes nothing', (tester) async {
+      final meal = Meal.fromJson({
+        'id': 41,
+        'date': '2026-12-19',
+        'time': '13:42',
+        'name': 'Lunch',
+        'items': [
+          {
+            'id': 1,
+            'position': 1,
+            'label': 'Fruit musli',
+            'grams': 120,
+            'unit': 'g',
+            'food_id': 7,
+            'macro_snapshot': {'calories': 360},
+            'macros': {'calories': 432},
+          },
+        ],
+        'totals': {'calories': 432},
+      });
+      await openSheet(
+        tester,
+        args: ComposerOpenArgs(
+          mode: ComposerMode.editMeal,
+          date: '2026-12-19',
+          meal: meal,
+        ),
+      );
+      expect(find.byKey(TestKeys.composerTotalsBar), findsOneWidget);
+
+      await tapFinder(tester, find.byKey(TestKeys.composerLineRemove('l1')));
+      await tester.pumpAndSettle();
+
+      // The signal STAYS (pre-P9 parity): bar present, save present but
+      // disabled, and the hint explains WHY instead of silently vanishing.
+      expect(
+        find.byKey(TestKeys.composerTotalsBar),
+        findsOneWidget,
+        reason: 'edit mode keeps the bar at zero lines',
+      );
+      expect(find.byKey(TestKeys.composerEmptyHint), findsOneWidget);
+      expect(find.text('Add at least one item to save'), findsOneWidget);
+      expect(
+        find.byKey(TestKeys.composerMacros),
+        findsNothing,
+        reason: '"P 0 · C 0 · F 0" is noise; the hint takes its row',
+      );
+      final save = tester.widget<FilledButton>(
+        find.byKey(TestKeys.composerSave),
+      );
+      expect(save.onPressed, isNull);
+
+      // Undo restores the line AND the normal bar (hint gone, save live).
+      await tapFinder(tester, find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.composerEmptyHint), findsNothing);
+      expect(find.byKey(TestKeys.composerMacros), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(TestKeys.composerSave))
+            .onPressed,
+        isNotNull,
+      );
+
+      // Leave the removal in place and CLOSE (the X skips the rungs): an
+      // edit-mode exit is a DISCARD — no PATCH is fired, and no delete
+      // affordance exists (pending owner decision).
+      await tapFinder(tester, find.byKey(TestKeys.composerLineRemove('l1')));
+      await tester.pumpAndSettle();
+      await tapFinder(tester, find.byKey(TestKeys.composerClose));
+      await tester.pumpAndSettle();
+      expect(find.byKey(TestKeys.composerSheet), findsNothing);
+      verifyNever(() => meals.patchMeal(any(), any()));
+      verifyNever(() => meals.deleteMeal(any()));
+    });
+
+    testWidgets('templateEdit: removing the last ingredient keeps the bar — '
+        'disabled save + explaining hint, and a zero-ingredient save stays '
+        'impossible', (tester) async {
+      final template = Recipe(
+        id: 8,
+        name: 'Bowl',
+        servings: 1,
+        ingredients: const [
+          RecipeIngredient(
+            foodId: 7,
+            foodDescription: 'Fruit musli',
+            grams: 100,
+            per100g: RecipeMacros(calories: 360),
+          ),
+        ],
+      );
+      await pumpScreen(
+        // The REAL My-Meal editor shape (template_composer_screen.dart): the
+        // embedded ComposerHost behind a back-chevron AppBar — NO close X of
+        // its own, which is exactly why a vanished bar strands the edit.
+        tester,
+        Scaffold(
+          appBar: AppBar(),
+          body: ComposerHost(
+            args: ComposerOpenArgs(
+              mode: ComposerMode.templateEdit,
+              template: template,
+            ),
+          ),
+        ),
+        meals: meals,
+        foods: foods,
+        recipes: recipes,
+      );
+      expect(find.text('Edit My Meal'), findsOneWidget);
+      expect(find.byKey(TestKeys.composerTotalsBar), findsOneWidget);
+      expect(find.byKey(TestKeys.composerEmptyHint), findsNothing);
+
+      await tapFinder(tester, find.byKey(TestKeys.composerLineRemove('l1')));
+      await tester.pumpAndSettle();
+
+      // THE RULE: editing an existing STORED thing never loses its decision
+      // surface — the bar, the explaining hint and the save button all stay.
+      expect(
+        find.byKey(TestKeys.composerTotalsBar),
+        findsOneWidget,
+        reason: 'templateEdit keeps the bar at zero ingredients',
+      );
+      expect(find.byKey(TestKeys.composerEmptyHint), findsOneWidget);
+      expect(find.text('Add at least one item to save'), findsOneWidget);
+      expect(find.byKey(TestKeys.composerMacros), findsNothing);
+      final save = tester.widget<FilledButton>(
+        find.byKey(TestKeys.composerSave),
+      );
+      expect(
+        save.onPressed,
+        isNull,
+        reason:
+            'zero ingredients is NOT a saveable state — the button '
+            'stays visible but disabled (no delete-template affordance is '
+            'added: pending owner decision)',
+      );
+
+      // Drain the "Removed …" snack, then PROVE the impossibility: tapping
+      // the dead button writes nothing, and nothing deletes the template.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(TestKeys.composerSave));
+      await tester.pumpAndSettle();
+      expect(recipes.updatedId, isNull);
+      expect(recipes.deleteCalls, 0);
+      expect(find.textContaining('Remove meal'), findsNothing);
+    });
+
+    testWidgets('templateCreate at zero lines shows NO bar — creating an '
+        'empty template stays bar-less (the rule is EDIT-only)', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        Scaffold(
+          appBar: AppBar(),
+          body: const ComposerHost(
+            args: ComposerOpenArgs(mode: ComposerMode.templateCreate),
+          ),
+        ),
+        meals: meals,
+        foods: foods,
+        recipes: recipes,
+      );
+      expect(find.text('New My Meal'), findsOneWidget);
+      expect(
+        find.byKey(TestKeys.composerTotalsBar),
+        findsNothing,
+        reason:
+            'nothing staged, nothing to save — the ~85 dp belong to '
+            'the list (intended behaviour, pinned, NOT covered by the '
+            'edit-surface rule)',
+      );
+      expect(
+        find.byKey(TestKeys.composerSave, skipOffstage: false),
+        findsNothing,
+      );
     });
   });
 
@@ -280,7 +853,12 @@ void main() {
     ) async {
       await openSheet(tester);
       final cache = ProviderScope.containerOf(
-        tester.element(find.byKey(const Key('open_composer'))),
+        // skipOffstage: the full-screen composer page OFFSTAGES the host
+        // route beneath it (opaque pushed route) — the element lives on,
+        // default finders just hide it.
+        tester.element(
+          find.byKey(const Key('open_composer'), skipOffstage: false),
+        ),
       );
       cache
           .read(composerRecentsCacheProvider.notifier)
@@ -294,17 +872,20 @@ void main() {
 
       await tapFinder(tester, find.text('Undo'));
       await tester.pumpAndSettle();
-      expect(
-        find.text('Add items — search, scan, or start with your recent.'),
-        findsOneWidget,
-      );
+      // P9: zero lines now — the totals bar (and its save button) is gone,
+      // the hint row is deleted, and the space belongs to the list.
+      expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
     });
 
     testWidgets('P7c: the line VISIBLE ✕ removes it with undo (no hidden '
         'swipe required)', (tester) async {
       await openSheet(tester);
       final cache = ProviderScope.containerOf(
-        tester.element(find.byKey(const Key('open_composer'))),
+        // skipOffstage: the full-screen page offstages the host (see the
+        // recent short-tap test).
+        tester.element(
+          find.byKey(const Key('open_composer'), skipOffstage: false),
+        ),
       );
       cache
           .read(composerRecentsCacheProvider.notifier)
@@ -316,10 +897,9 @@ void main() {
       await tapFinder(tester, find.byKey(TestKeys.composerLineRemove('l1')));
       await tester.pump();
       expect(find.textContaining('Removed Oats'), findsOneWidget);
-      expect(
-        find.text('Add items — search, scan, or start with your recent.'),
-        findsOneWidget,
-      );
+      // P9: zero lines now — the totals bar (and its save button) is gone,
+      // the hint row is deleted, and the space belongs to the list.
+      expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
 
       await tapFinder(tester, find.text('Undo'));
       await tester.pumpAndSettle();
@@ -421,6 +1001,9 @@ void main() {
     ) async {
       await openSheet(tester);
       // focus a field: rung 1 dismisses the KEYBOARD (unfocus), sheet stays.
+      // P9: name/notes hide behind the disclosure in create mode — reveal,
+      // then focus the name.
+      await tapFinder(tester, find.byKey(TestKeys.composerDetailsToggle));
       await tapFinder(tester, find.byKey(TestKeys.composerName));
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -761,10 +1344,9 @@ void main() {
       await tapFinder(tester, find.text('Undo'));
       await tester.pumpAndSettle();
       verify(() => foods.deleteFood(30)).called(1);
-      expect(
-        find.text('Add items — search, scan, or start with your recent.'),
-        findsOneWidget,
-      );
+      // P9: zero lines now — the totals bar (and its save button) is gone,
+      // the hint row is deleted, and the space belongs to the list.
+      expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
     });
 
     testWidgets('P7d: creation-undo failure says so, the line stays gone', (
@@ -806,10 +1388,9 @@ void main() {
       await tapFinder(tester, find.text('Undo'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Too many requests'), findsOneWidget);
-      expect(
-        find.text('Add items — search, scan, or start with your recent.'),
-        findsOneWidget,
-      );
+      // P9: zero lines now — the totals bar (and its save button) is gone,
+      // the hint row is deleted, and the space belongs to the list.
+      expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
     });
   });
 
@@ -867,10 +1448,9 @@ void main() {
 
       verify(() => foods.deleteFood(77)).called(1);
       expect(find.textContaining('Deleted My soda'), findsOneWidget);
-      expect(
-        find.text('Add items — search, scan, or start with your recent.'),
-        findsOneWidget,
-      );
+      // P9: zero lines now — the totals bar (and its save button) is gone,
+      // the hint row is deleted, and the space belongs to the list.
+      expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
       // the list refreshed (initial search + rerun)
       verify(() => foods.searchWithHistory(any(), limit: any(named: 'limit')))
           .called(2);
@@ -923,7 +1503,24 @@ void main() {
       // P7a: the stub echoes the full uri — the pick flag itself is now
       // pinned, not just the route.
       expect(find.text('stub:/scan?pick=1'), findsOneWidget);
+      // The old bare `findsNothing` here was VACUOUS: the pick round trip
+      // needs the composer ALIVE under the scan route, and an opaque pushed
+      // route merely OFFSTAGES it. Assert both halves explicitly:
+      // not onstage (covered) while still mounted.
       expect(find.byKey(TestKeys.composerSheet), findsNothing);
+      expect(
+        find.byKey(TestKeys.composerSheet, skipOffstage: false),
+        findsOneWidget,
+        reason: 'the pick flow pops BACK into this mounted surface',
+      );
+      // Return WITHOUT a pick (the stub pops a null result — the miss path
+      // keeps no line): the composer must come back onstage and intact.
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('stub:/scan?pick=1'), findsNothing);
+      expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
+      // create mode, zero staged lines → no totals bar (nothing to save).
+      expect(find.byKey(TestKeys.composerTotalsBar), findsNothing);
     });
   });
 
@@ -955,11 +1552,29 @@ void main() {
       );
       await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
       await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsOneWidget);
+      // P9: the phone door pushes a route on the ROOT navigator. A page
+      // mounted under the shell's BRANCH navigator would ALSO be onstage and
+      // findable here (the branch fills the window above its bar) — the real
+      // discriminator is the RECT: only a root push covers the WHOLE surface
+      // (top ≈ 0, height ≈ the 1200 dp window), while a branch-mounted page
+      // would start under the AppBar and stop at the navigation bar.
+      expect(find.byType(BottomSheet), findsNothing);
       expect(find.byKey(TestKeys.composerSheet), findsOneWidget);
+      final pageRect = tester.getRect(find.byKey(TestKeys.composerSheet));
+      expect(pageRect.top, lessThan(1), reason: 'flush with the window top');
+      expect(
+        pageRect.height,
+        greaterThan(1198),
+        reason: 'owns the full surface',
+      );
+      expect(pageRect.width, closeTo(460, 1));
 
-      // The hit chain at the totals-bar centre must reach the sheet's own
-      // Scaffold (its buttons), not the shell underneath.
+      await addMusliLine(tester); // search → expand → add, all through taps
+      expect(find.text('1 item ·'), findsOneWidget);
+
+      // The hit chain at the totals-bar centre must reach the surface's own
+      // Scaffold (its buttons), not the shell underneath. (P9: hit-tested
+      // AFTER a line exists — at zero lines there is no bar.)
       final center = tester.getCenter(find.byKey(TestKeys.composerTotalsBar));
       final hit = tester.hitTestOnBinding(center);
       final sheetBox = tester.renderObject(find.byKey(TestKeys.composerSheet));
@@ -969,13 +1584,10 @@ void main() {
         reason: 'F1: the root-mounted sheet receives its own hits',
       );
 
-      await addMusliLine(tester); // search → expand → add, all through taps
-      expect(find.text('1 item ·'), findsOneWidget);
-
       await tapFinder(tester, find.byKey(TestKeys.composerSave));
       await tester.pumpAndSettle();
-      // exactly one close, one snack, no second sheet anywhere
-      expect(find.byType(BottomSheet), findsNothing);
+      // exactly one close, one snack, no second surface anywhere
+      expect(find.byKey(TestKeys.composerSheet), findsNothing);
       expect(find.text('Meal logged'), findsOneWidget);
       verify(() => meals.createMealV2(any())).called(1);
     });
@@ -1007,6 +1619,8 @@ void main() {
       await tapFinder(tester, find.byKey(TestKeys.groupAddSlot('lunch')));
       await tester.pumpAndSettle();
       await addMusliLine(tester);
+      // P9: reveal the disclosure first — name/notes are hidden by default.
+      await tapFinder(tester, find.byKey(TestKeys.composerDetailsToggle));
       await enterTextAt(tester, TestKeys.composerName, 'Shell lunch');
       await tester.binding.handlePopRoute(); // keyboard (the name field)
       await tester.pumpAndSettle();
@@ -1063,16 +1677,16 @@ void main() {
       await tester.pump();
       await tester.binding.handlePopRoute(); // BACK mid-POST
       await tester.pump(const Duration(milliseconds: 120));
-      expect(find.byType(BottomSheet), findsOneWidget); // refused
+      expect(find.byKey(TestKeys.composerSheet), findsOneWidget); // refused
 
       gated.createGate!.complete(
         Meal.fromJson({'id': 5, 'date': '2026-12-19'}),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300)); // dismiss delay
-      await tester.pump(const Duration(milliseconds: 600)); // sheet exit
+      await tester.pump(const Duration(milliseconds: 600)); // route exit
       await tester.pump();
-      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byKey(TestKeys.composerSheet), findsNothing);
       expect(find.text('Meal logged'), findsOneWidget); // no orphan
       expect(
         gated.dailyReads,
@@ -1089,7 +1703,11 @@ void main() {
       // presses reach the draft rung (the ladder's own rungs are pinned by
       // the walk test above).
       ProviderScope.containerOf(
-            tester.element(find.byKey(const Key('open_composer'))),
+            tester.element(
+              // skipOffstage: the full-screen page offstages the host (see
+              // the recent short-tap test).
+              find.byKey(const Key('open_composer'), skipOffstage: false),
+            ),
           )
           .read(composerRecentsCacheProvider.notifier)
           .remember(_pageWithHistory(), 'admin');
@@ -1322,12 +1940,16 @@ void main() {
   });
 
   group('restored aspects', () {
-    testWidgets('the header names the day it logs to (dropped in P6b)', (
-      tester,
-    ) async {
+    testWidgets('the merged chip names the day it logs to (dropped in P6b, '
+        'folded into ONE row in P9)', (tester) async {
       await openSheet(tester);
-      expect(find.byKey(TestKeys.composerDayHint), findsOneWidget);
-      expect(find.text('Logging to Dec 19'), findsOneWidget);
+      final chip = tester.widget<ActionChip>(
+        find.byKey(TestKeys.composerTimeChip),
+      );
+      final label = (chip.label as Text).data ?? '';
+      // The day reading survives INSIDE the merged day·time·type label.
+      expect(label, contains('Dec 19'));
+      expect(find.text('Logging to Dec 19'), findsNothing);
     });
 
     testWidgets('food rows carry the thumbnail placeholder and the weight '

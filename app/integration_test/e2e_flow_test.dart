@@ -151,6 +151,8 @@ void main() {
       reason: 'edit sheet',
     );
 
+    // P9: edit mode AUTO-REVEALS the name (the stored meal has one) — no
+    // disclosure tap needed here, unlike create mode.
     await tester.enterText(
       find.byKey(TestKeys.composerName),
       '${ApiTestHelper.mealPrefix}Edited',
@@ -203,6 +205,10 @@ void main() {
       reason: 'the query-free history sections',
     );
     expect(find.text('RECENT'), findsOneWidget);
+    // P9: create mode hides name/notes behind the disclosure — reveal first.
+    await reveal(tester, find.byKey(TestKeys.composerDetailsToggle));
+    await tester.tap(find.byKey(TestKeys.composerDetailsToggle));
+    await settle(tester);
     await tester.enterText(
       find.byKey(TestKeys.composerName),
       '${ApiTestHelper.mealPrefix}Manual',
