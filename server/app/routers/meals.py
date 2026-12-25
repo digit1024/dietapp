@@ -168,7 +168,26 @@ async def get_meal(
     return meal
 
 
-@router.post("/meals", status_code=201)
+# create_meal reads the raw body to dispatch between two shapes, so FastAPI
+# cannot infer a requestBody. Declare v2 only (no oneOf: generated clients and
+# agent tools stay simple). `$defs` is dropped because MealItemIn is already in
+# components through MealPatch; tests check that every $ref resolves.
+_CREATE_MEAL_SCHEMA = MealCreateV2.model_json_schema(
+    ref_template="#/components/schemas/{model}"
+)
+_CREATE_MEAL_SCHEMA.pop("$defs", None)
+
+
+@router.post(
+    "/meals",
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": _CREATE_MEAL_SCHEMA}},
+        }
+    },
+)
 async def create_meal(
     request: Request,
     user: User = Depends(current_user),
@@ -178,7 +197,13 @@ async def create_meal(
     and docs/STACK.md §4). The raw body is read once, then validated against
     exactly ONE model; each model rejects the other shape's marker key, so the
     standard 422 envelope answers before any query runs."""
-    raw = await request.json()
+    try:
+        raw = await request.json()
+    except ValueError:  # bad JSON or bad encoding
+        raise HTTPException(
+            422,
+            error_envelope("validation_error", "Request body is not valid JSON"),
+        )
     if not isinstance(raw, dict):
         raise HTTPException(
             422, error_envelope("validation_error", "body must be a JSON object", {})

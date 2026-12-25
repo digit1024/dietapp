@@ -411,3 +411,50 @@ def test_clamp_pagination_bounds_both_arguments():
     # The OFFSET arithmetic every caller performs on the clamped result must
     # stay inside Postgres' bigint, which is the whole point of MAX_PAGE.
     assert (agg.MAX_PAGE - 1) * agg.MAX_LIMIT < 2**63
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"date=2026-12-24", b"@meal.json", b'{"date":', b"\xff\xfe\xff"],
+)
+def test_create_rejects_malformed_body(client, auth, content):
+    resp = client.post(
+        "/api/v1/meals",
+        content=content,
+        headers={**auth, "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422
+    assert resp.json() == {
+        "error": {
+            "code": "validation_error",
+            "message": "Request body is not valid JSON",
+            "details": {},
+        }
+    }
+
+
+def _refs(node):
+    if isinstance(node, dict):
+        if "$ref" in node:
+            yield node["$ref"]
+        for value in node.values():
+            yield from _refs(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _refs(value)
+
+
+def test_openapi_documents_create_meal_body(client):
+    spec = client.app.openapi()
+    body = spec["paths"]["/api/v1/meals"]["post"]["requestBody"]
+    schema = body["content"]["application/json"]["schema"]
+    assert body["required"] is True
+    assert {"date", "items"} <= set(schema["properties"])
+    assert "$defs" not in schema
+    assert "#/components/schemas/MealItemIn" in set(_refs(schema))
+    for ref in _refs(spec):
+        assert ref.startswith("#/"), ref
+        node = spec
+        for part in ref[2:].split("/"):
+            assert part in node, ref
+            node = node[part]

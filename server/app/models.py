@@ -680,14 +680,55 @@ class MealItemIn(BaseModel):
 
     food_id: Optional[FoodId] = None
     label: Optional[str] = None
-    grams: MealItemGrams
+    grams: MealItemGrams = Field(
+        description=(
+            "Amount eaten, in `unit`s. Scales the per-100 macros: "
+            "line total = value * grams / 100."
+        )
+    )
     unit: Optional[str] = None
-    calories: Optional[MealNumeric] = None
-    protein: Optional[MealNumeric] = None
-    carbs: Optional[MealNumeric] = None
-    fat: Optional[MealNumeric] = None
-    fiber: Optional[MealNumeric] = None
-    sugar: Optional[MealNumeric] = None
+    calories: Optional[MealNumeric] = Field(
+        default=None,
+        description=(
+            "Calories (kcal) PER 100 units, NOT the total for the portion; "
+            "`grams` scales it. Ignored when `food_id` is set."
+        ),
+    )
+    protein: Optional[MealNumeric] = Field(
+        default=None,
+        description=(
+            "Protein (g) PER 100 units, NOT the total for the portion; "
+            "`grams` scales it. Ignored when `food_id` is set."
+        ),
+    )
+    carbs: Optional[MealNumeric] = Field(
+        default=None,
+        description=(
+            "Carbohydrates (g) PER 100 units, NOT the total for the portion; "
+            "`grams` scales it. Ignored when `food_id` is set."
+        ),
+    )
+    fat: Optional[MealNumeric] = Field(
+        default=None,
+        description=(
+            "Fat (g) PER 100 units, NOT the total for the portion; "
+            "`grams` scales it. Ignored when `food_id` is set."
+        ),
+    )
+    fiber: Optional[MealNumeric] = Field(
+        default=None,
+        description=(
+            "Fiber (g) PER 100 units, NOT the total for the portion; "
+            "`grams` scales it. Ignored when `food_id` is set."
+        ),
+    )
+    sugar: Optional[MealNumeric] = Field(
+        default=None,
+        description=(
+            "Sugar (g) PER 100 units, NOT the total for the portion; "
+            "`grams` scales it. Ignored when `food_id` is set."
+        ),
+    )
 
     @field_validator("label")
     @classmethod
