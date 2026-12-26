@@ -4,7 +4,7 @@ import 'package:dietapp/widgets/macro_bars.dart';
 import 'package:flutter/material.dart';
 
 /// PROTOTYPE ONLY — not wired into the app. Run with:
-///   cd app && flutter -d <device|linux> -t lib/prototype_hero.dart
+///   cd app && flutter -d `<device|linux>` -t lib/prototype_hero.dart
 /// Renders four candidate "main counter" treatments side by side on one
 /// scrollable page, all fed the SAME numbers so the difference is purely the
 /// design. Nothing here is committed to the shipped screen until the owner

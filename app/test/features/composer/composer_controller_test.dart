@@ -341,9 +341,9 @@ void main() {
         ctl.queryChanged('bbbb');
         await Future<void>.delayed(const Duration(milliseconds: 320));
         second.complete(_page(items: [_food(id: 2)], total: 1));
-        await tester_settle();
+        await testerSettle();
         first.complete(_page(items: [_food(id: 1)], total: 1));
-        await tester_settle();
+        await testerSettle();
         final state = c.read(composerControllerProvider);
         expect(state.results?.items.single.id, 2);
         expect(state.searching, isFalse);
@@ -1118,4 +1118,4 @@ void main() {
   });
 }
 
-Future<void> tester_settle() => Future<void>.delayed(Duration.zero);
+Future<void> testerSettle() => Future<void>.delayed(Duration.zero);

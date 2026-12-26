@@ -37,7 +37,7 @@ Future<ComposerSaved?> openComposerSheet(
   // The scope wraps the WHOLE sheet widget: the back-ladder reads the
   // controller through this widget's own element, which must already sit
   // BELOW the overrides.
-  final builder = (BuildContext _) =>
+  Widget builder(BuildContext _) =>
       _sheetScope(args, _ComposerSheet(wide: wide), wide: wide);
   final result = wide
       ? await showDialog<Object?>(

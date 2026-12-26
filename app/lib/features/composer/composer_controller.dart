@@ -573,7 +573,7 @@ class ComposerController extends Notifier<ComposerState> {
 
   String? _lastAddedKey;
 
-  /// Undo for an ADD snackbar ("Added <name> · Undo"): drops the line again.
+  /// Undo for an ADD snackbar ("Added `<name>` · Undo"): drops the line again.
   void undoLastAdd() {
     final key = _lastAddedKey;
     if (key == null) return;

@@ -1405,7 +1405,7 @@ class _ExpansionRevealState extends State<_ExpansionReveal>
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         ),
-        axisAlignment: -1,
+        alignment: const Alignment(-1.0, -1.0),
         child: child,
       ),
     );

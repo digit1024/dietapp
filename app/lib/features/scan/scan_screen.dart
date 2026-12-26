@@ -159,6 +159,7 @@ class _ScanScreenState extends ConsumerState<ScanScreen>
       // forwarded to the composer exactly, and this screen exits. (B2: the
       // old code DISCARDED the result and re-armed, dead-ending the ladder.)
       await _camera?.stop();
+      if (!mounted) return;
       Navigator.of(context).pop(popped);
       return;
     }
