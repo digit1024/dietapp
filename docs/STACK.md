@@ -18,7 +18,7 @@ it describes the retired legacy stacks (removed in B7), this file wins.
 
 ```
 dietapp/
-├── server/                  # FastAPI backend (Python 3.12) — the only backend
+├── server/                  # FastAPI backend (Python 3.13) — the only backend
 │   ├── app/
 │   │   ├── __init__.py      # __version__ — single source of truth for the API version
 │   │   ├── config.py        # pydantic-settings Settings + lru_cached get_settings()
@@ -1452,7 +1452,7 @@ Riverpod 3 removed `StateProvider` and `StateNotifierProvider`. The rules:
 
 | Component | Version | Notes |
 |---|---|---|
-| Python | **3.12** | Runtime, venv, CI, and `Dockerfile` (`python:3.12-slim`) all agree |
+| Python | **3.13** | Runtime, venv, CI, and `Dockerfile` (`python:3.13-slim`) all agree |
 | FastAPI | `>=0.165.0` | |
 | Uvicorn | `>=0.54.0` | `[standard]` extra |
 | Pydantic | `>=2.14.4` | v2 API only — no v1 shims |
@@ -1471,8 +1471,8 @@ Riverpod 3 removed `StateProvider` and `StateNotifierProvider`. The rules:
 | Gradle | **9.5.0** | `app/android/gradle/wrapper/gradle-wrapper.properties` |
 | Android Gradle Plugin | **9.3.1** | `app/android/settings.gradle.kts` |
 | Kotlin Gradle Plugin | **2.4.20** | `app/android/settings.gradle.kts` |
-| SQLite | stdlib | Helio profile only; FTS5 must be enabled in the build (it is, on CPython 3.12) |
-| Docker base | `python:3.12-slim` | |
+| SQLite | stdlib | Helio profile only; FTS5 must be enabled in the build (it is, on CPython 3.13) |
+| Docker base | `python:3.13-slim` | |
 
 Bump these deliberately, one at a time, and update this table in the same commit.
 `ruff` stays an **exact** pin so lint output is reproducible across machines and CI.
@@ -1492,7 +1492,7 @@ All must pass before merge. Run from the repo root unless stated.
 # secrets into the gitignored .env.
 python3 scripts/gen_env.py
 docker compose up -d db
-python3.12 -m venv .venv && . .venv/bin/activate
+python3.13 -m venv .venv && . .venv/bin/activate
 pip install -r server/requirements.lock   # exact, reproducible resolve
 
 cd server
