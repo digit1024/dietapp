@@ -12,6 +12,7 @@ scenario starts with only the bootstrapped admin.
 """
 
 import importlib.util
+import os
 import pathlib
 import sys
 import threading
@@ -318,8 +319,11 @@ def test_e_dry_run_zero_writes_and_checks_before_mutation(client, cli, capsys):
     #      show the real delete stalls at its own SELECT ... FOR UPDATE with the
     #      account, product and line all still present and no audit written. ----
     uid = _uid("deldry")
+    # connect as the harness does: DATABASE_URL (conftest pins it to the test
+    # DB) carries scheme, credentials, host and port — never hardcode them,
+    # CI's service Postgres lives on 5432, dev's on 5433.
     holder = psycopg.connect(
-        "postgresql://" + _dsn_userinfo() + f"@localhost:5433/{_dbname()}",
+        os.environ["DATABASE_URL"],
         autocommit=False, row_factory=dict_row)
     holder.execute(pg_sql.SQL("SET search_path TO {}, public").format(
         pg_sql.Identifier(DB_SCHEMA)))
@@ -364,22 +368,6 @@ def test_e_dry_run_zero_writes_and_checks_before_mutation(client, cli, capsys):
             holder.close()
         if th.is_alive():
             th.join(timeout=15)
-
-
-def _dsn_userinfo():
-    # reuse the harness credentials without ever printing them. Read them from
-    # DATABASE_URL (conftest pins it): CI exports no POSTGRES_USER at job scope,
-    # it only lives inside the postgres service container.
-    import os
-    from urllib.parse import urlsplit
-    parts = urlsplit(os.environ["DATABASE_URL"])
-    return f"{parts.username}:{parts.password}"
-
-
-def _dbname():
-    import os
-    from urllib.parse import urlsplit
-    return urlsplit(os.environ["DATABASE_URL"]).path.lstrip("/")
 
 
 # ===================================================== 2(f): meal SET NULL ===
