@@ -367,9 +367,13 @@ def test_e_dry_run_zero_writes_and_checks_before_mutation(client, cli, capsys):
 
 
 def _dsn_userinfo():
-    # reuse the harness credentials without ever printing them
+    # reuse the harness credentials without ever printing them. Read them from
+    # DATABASE_URL (conftest pins it): CI exports no POSTGRES_USER at job scope,
+    # it only lives inside the postgres service container.
     import os
-    return f"{os.environ['POSTGRES_USER']}:{os.environ['POSTGRES_PASSWORD']}"
+    from urllib.parse import urlsplit
+    parts = urlsplit(os.environ["DATABASE_URL"])
+    return f"{parts.username}:{parts.password}"
 
 
 def _dbname():
