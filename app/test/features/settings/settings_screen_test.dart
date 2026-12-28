@@ -136,10 +136,13 @@ void main() {
       );
       await tapFinder(tester, find.byKey(TestKeys.settingsServerSave));
 
+      await tapFinder(tester, find.byKey(TestKeys.settingsServerConfirm));
+
       expect(find.text('Server URL updated'), findsOneWidget);
       // Trailing slashes are stripped so request paths stay correct.
       expect(storage.getBaseUrl(), 'http://192.168.1.20:8000');
-      expect(find.text('http://192.168.1.20:8000'), findsOneWidget);
+      // Another server means another account: the session ended.
+      expectRoutedToLogin(tester);
     },
   );
 

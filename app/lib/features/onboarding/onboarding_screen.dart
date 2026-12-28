@@ -16,6 +16,7 @@ import '../../domain/models/goals.dart';
 import '../../domain/models/user_profile.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
+import '../account/account_actions.dart';
 import '../settings/settings_provider.dart';
 import 'onboarding_provider.dart';
 import 'profile_provider.dart';
@@ -333,7 +334,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final showBack = _index > 0 || widget.edit;
     final counter = _index == 0 ? 'Welcome' : 'Step $_index of $totalSteps';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 20, 4),
+      padding: EdgeInsets.fromLTRB(12, 4, widget.edit ? 20 : 8, 4),
       child: Row(
         children: [
           if (showBack)
@@ -386,6 +387,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ),
             ),
           ),
+          // First-run setup hides Settings; editing the plan later does not.
+          if (!widget.edit) AccountMenuButton(enabled: !_saving),
         ],
       ),
     );

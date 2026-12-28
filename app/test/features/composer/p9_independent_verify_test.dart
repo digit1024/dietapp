@@ -852,11 +852,14 @@ void main() {
         );
         final label = (chip.label as Text).data ?? '';
         // create mode with NO slot seeds the live clock, so the time/type
-        // pieces are asserted by SHAPE, not by a fixed value.
+        // pieces are asserted by SHAPE, not by a fixed value ('Other' is the
+        // type outside the meal bands, e.g. after 21:00).
         expect(
           label,
           matches(
-            RegExp(r'^Dec 19 · \d{2}:\d{2} · (Breakfast|Lunch|Snack|Dinner)$'),
+            RegExp(
+              r'^Dec 19 · \d{2}:\d{2} · (Breakfast|Lunch|Snack|Dinner|Other)$',
+            ),
           ),
           reason: 'the ONE chip carries day + time + type',
         );

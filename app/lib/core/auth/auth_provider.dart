@@ -5,7 +5,7 @@ import 'auth_storage_base.dart';
 
 // `normalizeServerUrl` lives with the storage contract (the remembered-username
 // key uses it) and stays visible to existing importers of this file.
-export 'auth_storage_base.dart' show normalizeServerUrl;
+export 'auth_storage_base.dart' show isSameServer, normalizeServerUrl;
 
 /// What the client knows about the current session.
 class AuthState {
@@ -119,8 +119,15 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
+  /// Points the app at [url]. A DIFFERENT server ends the session first: a
+  /// token is only ever valid for, and only ever sent to, the server that issued
+  /// it. The order matters twice. In storage, a crash between the two writes must
+  /// not pair the old token with the new URL; in state, no rebuild may see both.
+  ///
+  /// Screens use `changeServer` (features/account), which also drops the caches.
   Future<void> setBaseUrl(String url) async {
     final normalized = normalizeServerUrl(url);
+    if (!isSameServer(state.baseUrl, normalized)) await signOut();
     await _storage.saveBaseUrl(normalized);
     // Pointing at another server means another account history: re-resolve the
     // pre-fill from that server's entry instead of carrying the old one over.

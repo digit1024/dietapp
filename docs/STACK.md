@@ -182,6 +182,13 @@ Rules:
   never change after the first Play upload; the Kotlin package and `namespace`
   keep the old name. `AppConfig.androidApplicationId` mirrors it (a test compares
   them). Release signing reads the gitignored `android/key.properties`.
+- **Changing the server ends the session.** `AuthNotifier.setBaseUrl` drops the
+  token before a different server's URL is stored or visible, so a token never
+  reaches a server that did not issue it. Screens call `changeServer`, which also
+  clears every cached value of the old server. `isSameServer` decides.
+- **No device backup.** `allowBackup="false"` plus `res/xml/data_extraction_rules.xml`
+  (Android 12+ ignores the flag for device transfer) keep the token and cached
+  goals out of cloud backups and transfers.
 - **Deleting an account** (`features/account/`) calls `POST /me/delete`, then
   signs out and removes that account's caches, drafts and remembered username. A
   new per-account `shared_preferences` key must be added to
@@ -232,6 +239,14 @@ GET /healthz  →  200 {"ok": true, "version": "1.0.0"}
 
 Unauthenticated, mounted **outside** `/api/v1`, `Cache-Control: no-store`.
 There is no `/health` and no `/api-docs*`.
+
+### Public pages
+
+`GET /privacy` and `GET /delete-account` (`routers/legal.py`) serve the
+self-contained HTML in `server/app/legal/`, the only copy. No login, not in the
+OpenAPI schema, independent of the web bundle, and registered before the SPA
+catch-all. Google Play links to these URLs: do not move them. The text describes
+the public server, so anyone hosting their own should edit it.
 
 ### Meals — composite logging (P6a wire v2 + compat matrix)
 
@@ -1038,7 +1053,8 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
     `user.create` stores the username and `user.suspend` an admin's free text;
     action and time stay. This is the one exception to "audit history is
     immutable". A CLI deletion still records the username.
-  - **What remains:** anonymous `scan_misses` rows (never linked to a user),
+  - **What remains:** anonymous `scan_misses` rows (never linked to a user; no
+    schedule for `07_prune_misses.sh` ships with the repo, only samples),
     server access logs (IP address and request URL, including food search text)
     and database backups, both for as long as the operator keeps them.
 - **Self-registration is scaffolded but DISABLED by default, behind a

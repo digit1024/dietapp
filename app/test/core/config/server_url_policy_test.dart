@@ -161,6 +161,8 @@ void main() {
         );
         await tapFinder(tester, find.byKey(TestKeys.settingsServerSave));
         expect(find.byKey(TestKeys.settingsServerUrl), findsNothing);
+        final confirm = find.byKey(TestKeys.settingsServerConfirm);
+        if (confirm.evaluate().isNotEmpty) await tapFinder(tester, confirm);
         expect(storage.getBaseUrl(), 'https://new.example.com');
         debugHttpsOnlyOverride = null;
       },
@@ -176,6 +178,8 @@ void main() {
     String manifest(String variant) =>
         File('android/app/src/$variant/AndroidManifest.xml').readAsStringSync();
     expect(manifest('main'), contains('usesCleartextTraffic="false"'));
+    expect(manifest('main'), contains('allowBackup="false"'));
+    expect(manifest('main'), contains('@xml/data_extraction_rules'));
     expect(manifest('debug'), contains('usesCleartextTraffic="true"'));
     expect(manifest('profile'), contains('usesCleartextTraffic="true"'));
   });

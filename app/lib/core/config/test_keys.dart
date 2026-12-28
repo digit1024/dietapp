@@ -400,6 +400,12 @@ abstract final class TestKeys {
   static const settingsTokens = Key('settings_tokens');
   static const settingsDeleteAccount = Key('settings_delete_account');
   static const settingsHealthNote = Key('settings_health_note');
+  static const settingsServerConfirm = Key('settings_server_confirm');
+
+  /// The account menu on the gate and first-run setup screens.
+  static const accountMenu = Key('account_menu');
+  static const accountMenuLogout = Key('account_menu_logout');
+  static const accountMenuDelete = Key('account_menu_delete');
   static const deleteAccountDialog = Key('delete_account_dialog');
   static const deleteAccountPassword = Key('delete_account_password');
   static const deleteAccountSubmit = Key('delete_account_submit');

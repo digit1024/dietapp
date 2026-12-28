@@ -17,7 +17,7 @@ import '../../widgets/common.dart';
 import '../../widgets/off_attribution.dart';
 import '../../widgets/privacy_policy_link.dart';
 import '../../widgets/server_url_dialog.dart';
-import '../account/delete_account_dialog.dart';
+import '../account/account_actions.dart';
 import 'settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -40,10 +40,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       hint: AppConfig.defaultServer,
     );
     if (url == null || !mounted) return;
-    await ref.read(authStateProvider.notifier).setBaseUrl(url);
+    final leaving = !isSameServer(current, url);
+    if (leaving) {
+      final confirmed = await confirmDialog(
+        context,
+        title: 'Change server?',
+        message:
+            'You will be signed out of $current, and unfinished entries on '
+            'this device will be removed. You need an account on the new '
+            'server.',
+        confirmLabel: 'Change server',
+        confirmKey: TestKeys.settingsServerConfirm,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    // Before the change: signing out may replace this screen.
+    showAppSnackBar(context, 'Server URL updated');
+    await changeServer(ref, url);
     if (!mounted) return;
     setState(() => _connectionResult = null);
-    showAppSnackBar(context, 'Server URL updated');
+    if (leaving) context.go('/login');
   }
 
   Future<void> _testConnection() async {
@@ -71,23 +87,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _connectionResult = e.message;
       });
     }
-  }
-
-  Future<void> _logout() async {
-    final confirmed = await confirmDialog(
-      context,
-      title: 'Log out?',
-      message: 'This removes the stored token from this device.',
-      confirmLabel: 'Log out',
-    );
-    if (!confirmed) return;
-    await ref.read(authStateProvider.notifier).signOut();
-    if (mounted) context.go('/login');
-  }
-
-  Future<void> _deleteAccount() async {
-    final deleted = await showDeleteAccountDialog(context);
-    if (deleted && mounted) context.go('/login');
   }
 
   /// Theme mode is a server-backed preference (B3): the change is written to
@@ -232,7 +231,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       key: TestKeys.settingsLogout,
-                      onPressed: _logout,
+                      onPressed: () => confirmLogout(context, ref),
                       icon: Icon(Icons.logout, size: 18, color: scheme.error),
                       label: Text(
                         'Log out',
@@ -244,7 +243,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       key: TestKeys.settingsDeleteAccount,
-                      onPressed: _deleteAccount,
+                      onPressed: () => confirmDeleteAccount(context),
                       icon: Icon(
                         Icons.delete_forever_outlined,
                         size: 18,

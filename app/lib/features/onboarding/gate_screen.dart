@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/test_keys.dart';
 import '../../theme.dart';
+import '../account/account_actions.dart';
 import 'profile_provider.dart';
 
 /// The gate: shown while the profile check is unresolved, and when it failed
@@ -27,6 +28,13 @@ class GateScreen extends ConsumerWidget {
 
     return Scaffold(
       key: TestKeys.gateScreen,
+      // Settings is unreachable from here, so signing out and deleting the
+      // account must be possible without it.
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        automaticallyImplyLeading: false,
+        actions: const [AccountMenuButton(), SizedBox(width: 8)],
+      ),
       body: SafeArea(
         child: Center(
           child: Padding(

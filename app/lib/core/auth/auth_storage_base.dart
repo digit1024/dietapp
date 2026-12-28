@@ -30,3 +30,19 @@ abstract interface class AuthStorageBase {
 /// the same request URLs — and the same remembered-username key.
 String normalizeServerUrl(String url) =>
     url.trim().replaceAll(RegExp(r'/+$'), '');
+
+/// Whether two URLs name the same server: scheme and host ignoring case, the
+/// port including its default, and any base path. Decides whether a session may
+/// be kept, so anything unparsable only matches itself.
+bool isSameServer(String a, String b) {
+  final first = normalizeServerUrl(a);
+  final second = normalizeServerUrl(b);
+  if (first == second) return true;
+  final x = Uri.tryParse(first);
+  final y = Uri.tryParse(second);
+  if (x == null || y == null || x.host.isEmpty || y.host.isEmpty) return false;
+  return x.scheme == y.scheme &&
+      x.host == y.host &&
+      x.port == y.port &&
+      x.path == y.path;
+}

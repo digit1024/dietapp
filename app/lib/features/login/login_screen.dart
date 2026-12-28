@@ -9,6 +9,7 @@ import '../../core/config/test_keys.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/server_url_dialog.dart';
+import '../account/account_actions.dart';
 import 'login_provider.dart';
 
 /// Username + password sign-in against `POST /api/v1/login`. Replaces the old
@@ -78,8 +79,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       current: current,
       hint: AppConfig.defaultServer,
     );
-    if (url == null) return;
-    await ref.read(authStateProvider.notifier).setBaseUrl(url);
+    if (url == null || !mounted) return;
+    await changeServer(ref, url);
     if (!mounted) return;
     // Another server, another account history: show that server's pre-fill.
     _username.text = ref.read(authStateProvider).rememberedUsername;

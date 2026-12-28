@@ -4,11 +4,17 @@
          cleartext on for a local dev server (http://10.0.2.2:8000, or
          http://<lan-ip>:8000). Dart sockets do not honour this attribute, so
          lib/core/config/server_url_policy.dart enforces the same rule. -->
+    <!-- No backup or device transfer: app data holds the sign-in token and health
+         data, and the diary itself lives on the server. From Android 12 on,
+         allowBackup alone does not stop device transfer; the rules do. -->
     <application
         android:label="Diet Tracker"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="false"
+        android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"

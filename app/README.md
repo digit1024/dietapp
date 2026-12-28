@@ -75,17 +75,18 @@ flag, `lib/core/config/server_url_policy.dart` checks every request too.
 ## Google Play build
 
 ```bash
-PRIVACY_URL=https://<policy-page> ../scripts/build_play.sh   # signed AAB; uploads nothing
+../scripts/build_play.sh                      # signed AAB; uploads nothing
 ../scripts/build_play.sh --unsigned-check     # verify the build without the upload key
 ```
 
 The signed build needs `android/key.properties` (gitignored; template:
 `android/key.properties.example`). Without it, release builds fall back to the
 debug key so `flutter run --release` works, and the script refuses the result.
-`PRIVACY_URL` also works with a plain `flutter build web --dart-define=…`; when it
-is empty the privacy link is hidden. Icons and store images come from
+`DIET_SERVER` and `PRIVACY_URL` default to the public server and its `/privacy`
+page. In any other build the privacy link is hidden unless you pass
+`--dart-define=PRIVACY_URL=…`. Icons and store images come from
 `../scripts/render_icons.py`, listing drafts are in `../store/listing.md`, and the
-public pages in `../docs/legal/`.
+public pages in `../server/app/legal/`.
 
 ## Signing in
 
