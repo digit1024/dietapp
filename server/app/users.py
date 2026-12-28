@@ -522,8 +522,9 @@ def _delete_guard(row: dict, plan: dict) -> None:
 
 async def delete_user(conn, actor_id: int | None, user_id: int, *,
                       dry_run: bool = False,
-                      force_detach: bool = False) -> dict:
-    """HARD-delete an account (owner tooling; manage_users `delete`).
+                      force_detach: bool = False,
+                      self_service: bool = False) -> dict:
+    """HARD-delete an account (manage_users `delete`, and `delete_own_account`).
 
     Destruction model (P6c, corrected by the review round):
     * meals, user_settings, personal_access_tokens, templates (and their own
@@ -541,7 +542,11 @@ async def delete_user(conn, actor_id: int | None, user_id: int, *,
       refused with the blocking template ids — `force_detach` deletes just
       those lines (counted into the audit detail) instead;
     * admin_audit_log references are SET NULL: the trail survives, so the
-      audit detail carries the username and every count.
+      audit detail carries the username and every count;
+    * `self_service` (the user asked for erasure) must not leave the name
+      behind: the entry carries the user id and counts only, and the `detail`
+      of EARLIER entries about this account (user.create stores the username,
+      user.suspend an admin's free text) is cleared. Action and time stay.
 
     Race posture (item 13): the last-admin check and both FK scans run
     INSIDE the delete transaction after a FOR UPDATE lock on the target row;
@@ -555,11 +560,14 @@ async def delete_user(conn, actor_id: int | None, user_id: int, *,
                 "dry_run": True, **plan}
 
     async with conn.transaction():
+        # Admin rows are locked too, in id order: two admins deleting their own
+        # accounts at once would otherwise each count the other as the survivor.
         cur = await conn.execute(
-            "SELECT status, role, username FROM users WHERE id = %s FOR UPDATE",
+            "SELECT id, status, role, username FROM users"
+            " WHERE id = %s OR role = 'admin' ORDER BY id FOR UPDATE",
             (user_id,),
         )
-        locked = await cur.fetchone()
+        locked = next((r for r in await cur.fetchall() if r["id"] == user_id), None)
         if locked is None:
             raise InvalidUserState(f"user {user_id} vanished (deleted concurrently)")
         row = {**row, **locked}
@@ -596,6 +604,13 @@ async def delete_user(conn, actor_id: int | None, user_id: int, *,
                 (user_id, str(user_id)),
             )
             detached = cur.rowcount
+        if self_service:
+            # Before the user row goes: the FK is SET NULL, and afterwards
+            # nothing ties these entries to the account any more.
+            await conn.execute(
+                "UPDATE admin_audit_log SET detail = NULL WHERE target_user_id = %s",
+                (user_id,),
+            )
         await conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
         await conn.execute(
             "DELETE FROM foods WHERE source = 'custom'"
@@ -604,7 +619,9 @@ async def delete_user(conn, actor_id: int | None, user_id: int, *,
         )
         await record_audit(
             conn, actor_id, "user.delete", None,
-            f"username={row['username']} meals={plan['meals']}"
+            (f"self-service user_id={user_id}" if self_service
+             else f"username={row['username']}")
+            + f" meals={plan['meals']}"
             f" templates={plan['templates']} tokens={plan['tokens']}"
             f" custom_foods={plan['custom_foods']}"
             f" approvals_cleared={plan['approval_refs']}"
@@ -612,6 +629,22 @@ async def delete_user(conn, actor_id: int | None, user_id: int, *,
         )
     return {"username": row["username"], "user_id": user_id, "dry_run": False,
             **plan, "detached_lines": detached}
+
+
+async def delete_own_account(conn, user_id: int) -> dict:
+    """Self-service deletion. The caller has already re-authenticated.
+
+    `force_detach`: someone else's template must not be able to block an
+    erasure. Such a line is already dead for everybody but this account — reads
+    mask it as "(removed food)" with zero macros and logging the template fails
+    (templates._ingredients_by_template / log_template) — so dropping it changes
+    no total and makes the template loggable again. The API only lets it exist
+    where an ADMIN built a shared template on their own custom product, or in
+    rows that predate the visibility check.
+
+    No actor id: the audit row is written after the account is gone.
+    """
+    return await delete_user(conn, None, user_id, force_detach=True, self_service=True)
 
 
 async def reset_password(conn, actor_id: int | None, user_id: int, password: str) -> dict:

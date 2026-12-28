@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     # additionally throttled per user over rate_limit_window_seconds.
     pat_max_per_user: int = 20
     pat_create_rate_max: int = Field(default=10, ge=1)
+    # Self-service account deletion (POST /me/delete): per-user ATTEMPT budget
+    # over rate_limit_window_seconds. Every attempt runs a PBKDF2 check, and a
+    # stolen session must not get to guess the password through this route.
+    account_delete_rate_max: int = Field(default=5, ge=1)
     # last_used_at is updated at most this often per token. The update is a
     # single conditional UPDATE, so a burst of calls cannot hammer the row.
     pat_last_used_throttle_seconds: int = 300

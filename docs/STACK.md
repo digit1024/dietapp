@@ -999,6 +999,32 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   minimum length, re-hashes. Required in practice because admins create the
   initial accounts. Existing tokens stay valid (stateless JWT) — suspension,
   not a password change, is the immediate kill switch.
+- **Self-service account deletion:** `POST /api/v1/me/delete`
+  (`{current_password}`) → **204**. Same re-auth contract as the PAT mint: a
+  wrong password is **403 `bad_current_password`** and deletes nothing; attempts
+  are budgeted per user (`ACCOUNT_DELETE_RATE_MAX`, default 5 per
+  `RATE_LIMIT_WINDOW_SECONDS`, **429 `rate_limited`**). The last active admin is
+  a **409 `invalid_state`**; the delete locks every admin row, so two admins
+  leaving at once cannot both pass that check. Only an `active` account can call
+  it (a pending or suspended one has no session): the operator runs
+  `manage_users.py delete` for those.
+  - It reuses `users.delete_user`: meals and items, settings, profile, private
+    templates, tokens and custom products all go in one transaction, and every
+    JWT/PAT of the account is a 401 on its next request.
+  - **Other people's templates never block it.** A foreign or global line on the
+    account's custom product is dropped. That line was already masked with zero
+    macros for everyone else and made the template impossible to log, so no total
+    changes. (The CLI still refuses without `--force-detach`.) A template whose
+    only line was dropped stays, empty, for its owner to edit or delete.
+  - **Audit.** The `user.delete` row has no actor and reads
+    `self-service user_id=<id> meals=… …`: id and counts, no username. The
+    `detail` of earlier rows targeting the account is cleared as well, because
+    `user.create` stores the username and `user.suspend` an admin's free text;
+    action and time stay. This is the one exception to "audit history is
+    immutable". A CLI deletion still records the username.
+  - **What remains:** anonymous `scan_misses` rows (never linked to a user),
+    server access logs (IP address and request URL, including food search text)
+    and database backups, both for as long as the operator keeps them.
 - **Self-registration is scaffolded but DISABLED by default, behind a
   PERSISTED runtime switch.** `REGISTRATION_ENABLED=false` is only the
   **startup default**: migration `0006_runtime_flags` seeds
@@ -1035,7 +1061,7 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
 - Rate limiting is mandatory, not optional. P6c: EVERY rate ceiling in
   `config.Settings` (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS`,
   `LOGIN_RATE_LIMIT_MAX`, `LOGIN_FAIL_THROTTLE_MAX`, `PAT_CREATE_RATE_MAX`,
-  `SCAN_MISS_RATE_MAX`, `CUSTOM_FOOD_RATE_MAX`, `TEMPLATE_WRITE_RATE_MAX`)
+  `ACCOUNT_DELETE_RATE_MAX`, `SCAN_MISS_RATE_MAX`, `CUSTOM_FOOD_RATE_MAX`, `TEMPLATE_WRITE_RATE_MAX`)
   validates `ge=1` — a 0 budget would SILENTLY block every request in its
   class, so an invalid value fails startup rather than shipping a self-DoS.
   A global per-client-IP limit on

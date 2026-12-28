@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.routing import APIRoute
 from starlette.routing import Match
 
 from .. import runtime_flags, users
 from ..config import get_settings
 from ..deps import (
+    ACCOUNT_DELETE_LIMITER,
     clear_login_failures,
     current_user,
     db_conn,
@@ -12,6 +13,7 @@ from ..deps import (
     record_login_failure,
 )
 from ..models import (
+    AccountDeleteIn,
     LoginIn,
     PasswordChangeIn,
     RegisterIn,
@@ -137,6 +139,48 @@ async def change_password(
     # Existing tokens stay valid (stateless JWT — see docs/STACK.md §5);
     # suspension is the immediate kill switch, not a password change.
     return {"password_changed": True}
+
+
+@router.post("/me/delete", status_code=204)
+async def delete_my_account(
+    body: AccountDeleteIn, user: User = Depends(current_user), conn=Depends(db_conn)
+):
+    """Permanently delete the caller's own account and everything it owns.
+
+    Requires the caller's current password (re-auth, the PAT-mint contract): a
+    wrong one is a 403 `bad_current_password` and deletes nothing. The last
+    active admin is refused with a 409 `invalid_state`. On 204 every JWT and
+    personal access token of the account is dead on its next request, because
+    `current_user` reloads the account each time.
+
+    POST rather than `DELETE /me`: the body carries the password, and a DELETE
+    body is dropped by some proxies and HTTP clients.
+    """
+    settings = get_settings()
+    # Throttle first, before any PBKDF2 work (see routers/tokens.py).
+    if not ACCOUNT_DELETE_LIMITER.allow(
+        f"account-delete:{user.id}",
+        settings.account_delete_rate_max,
+        settings.rate_limit_window_seconds,
+    ):
+        raise HTTPException(
+            status_code=429,
+            detail=error_envelope("rate_limited", "Too many requests"),
+            headers={"Cache-Control": "no-store", "Retry-After": "60"},
+        )
+    if not await users.verify_current_password(conn, user.id, body.current_password):
+        # 403, not 401: the session is valid, only the re-auth failed.
+        raise HTTPException(
+            status_code=403,
+            detail=error_envelope(
+                "bad_current_password", "Current password is incorrect"
+            ),
+        )
+    try:
+        await users.delete_own_account(conn, user.id)
+    except users.UserError as exc:
+        raise translate_user_error(exc)
+    return Response(status_code=204)
 
 
 @router.get("/registration/status", response_model=RegistrationStatusOut)

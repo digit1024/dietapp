@@ -180,6 +180,14 @@ class PasswordChangeIn(BaseModel):
     new_password: str
 
 
+class AccountDeleteIn(BaseModel):
+    """POST /api/v1/me/delete body: the re-auth proof and nothing else."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1)
+
+
 # --- Personal Access Tokens (B8a) -------------------------------------------
 #
 # A PAT is minted on the user's own /me surface and shown exactly once. `name`

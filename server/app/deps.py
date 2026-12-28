@@ -232,6 +232,9 @@ LOGIN_FAIL_LIMITER = SlidingWindowLimiter()
 # session cannot hammer it. Keyed by user id, not IP (an authenticated caller
 # is identified by the account). In-process like the other limiters.
 PAT_CREATE_LIMITER = SlidingWindowLimiter()
+# Per-USER account-deletion budget: the same password re-auth as the PAT mint,
+# but its own counter so failed deletions never lock token creation.
+ACCOUNT_DELETE_LIMITER = SlidingWindowLimiter()
 # Per-USER scan-miss budget (OFF P2 / N2): every capture is an INSERT, so an
 # authenticated flood (buggy client loop, scripted PAT abuse) is a write
 # amplifier. Keyed by user id like PAT_CREATE_LIMITER; the cap is deliberately
@@ -258,6 +261,7 @@ def reset_rate_limits() -> None:
     LOGIN_LIMITER.reset()
     LOGIN_FAIL_LIMITER.reset()
     PAT_CREATE_LIMITER.reset()
+    ACCOUNT_DELETE_LIMITER.reset()
     SCAN_MISS_LIMITER.reset()
     CUSTOM_FOOD_LIMITER.reset()
     TEMPLATE_WRITE_LIMITER.reset()
