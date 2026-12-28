@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the launcher icons and the Play Store images from store/src/*.svg.
+"""Render the launcher icons, the web icons and the Play Store images from store/src/*.svg.
 
     pip install resvg-py pillow && python3 scripts/render_icons.py
 
@@ -47,9 +47,11 @@ def render(svg: str, out: Path, width: int, height: int | None = None,
     print(f"{out.relative_to(ROOT)}  {width}x{height or width}")
 
 
-def icon(background: str) -> str:
-    """The visible 72-unit middle of the 108-unit adaptive canvas."""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">'
+def icon(background: str, view: int = 72) -> str:
+    """The middle `view` units of the 108-unit adaptive canvas (72 is what Android
+    shows)."""
+    offset = (108 - view) // 2
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{offset} {offset} {view} {view}">'
             f'{background}{inner(SRC / "icon-foreground.svg")}</svg>')
 
 
@@ -62,6 +64,15 @@ def main() -> None:
         render(legacy, RES / f"mipmap-{density}" / "ic_launcher.png", int(48 * factor))
         for name, svg in (("foreground", foreground), ("monochrome", monochrome)):
             render(svg, RES / f"mipmap-{density}" / f"ic_launcher_{name}.png", int(108 * factor))
+
+    web = ROOT / "app" / "web"
+    # Tight crop: every pixel counts in a browser tab.
+    render(icon("", 66), web / "favicon.png", 32)
+    # Maskable icons must survive a crop to the middle 80 %, so the plate is smaller.
+    maskable = icon(f'<rect width="108" height="108" fill="{BACKGROUND}"/>', 84)
+    for size in (192, 512):
+        render(legacy, web / "icons" / f"Icon-{size}.png", size)
+        render(maskable, web / "icons" / f"Icon-maskable-{size}.png", size)
 
     # Google Play rounds the corners itself and wants a full square.
     render(icon(f'<rect width="108" height="108" fill="{BACKGROUND}"/>'),
