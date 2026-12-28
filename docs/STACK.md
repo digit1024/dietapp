@@ -941,9 +941,10 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   seed exactly one bootstrap admin idempotently (no hash rotation on
   redeploy); they are the first-admin bootstrap only. Change that password
   after first login (docs/DEPLOY.md §6). Accounts carry `role`
-  (`user`/`admin`) and `status` (`pending`/`active`/`suspended`).
+  (`user`/`admin`) and `status` (`pending`/`active`/`suspended`, and `unconfirmed`
+  until the address of a new account is proven, docs/EMAIL.md).
 - **The account object** (`users.account_dict`, the ONLY wire shape for a user
-  row) is `{id, username, email, role, status, created_at, approved_at,
+  row) is `{id, username, email, email_verified, role, status, created_at, approved_at,
   suspended_at, max_private_recipes}` plus `meal_count` on the admin list. It
   is a whitelist: `password_hash` can never appear. `GET /api/v1/me` and the
   login `user` field both return it. This is an **additive** change to the
@@ -1048,7 +1049,9 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   (`{current_password, new_password}`) verifies the old password, enforces the
   minimum length, re-hashes. Required in practice because admins create the
   initial accounts. Existing tokens stay valid (stateless JWT) — suspension,
-  not a password change, is the immediate kill switch.
+  not a password change, is the immediate kill switch. A reset by EMAIL is different:
+  it raises `users.session_epoch`, which ends every JWT, and revokes PATs and OAuth
+  grants (docs/EMAIL.md).
 - **Self-service account deletion:** `POST /api/v1/me/delete`
   (`{current_password}`) → **204**. Same re-auth contract as the PAT mint: a
   wrong password is **403 `bad_current_password`** and deletes nothing; attempts
@@ -1084,12 +1087,12 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   `app/runtime_flags.py` is the single resolver every caller uses — the flag-
   gated route, the public status read, and the admin control:
   - `GET /api/v1/registration/status` → `{"enabled": bool, "approval": "manual" |
-    "automatic"}`. Public,
+    "automatic", "email_verification": bool, "password_reset": bool}`. Public,
     unauthenticated, always served whatever the switch says, `Cache-Control:
-    no-store` from the `/api` middleware. It reveals ONLY those two — never
+    no-store` from the `/api` middleware. It reveals ONLY those four — never
     who changed them, when, or why.
   - `GET` / `POST /api/v1/admin/registration` (admin, `require_admin`) →
-    the same shape. `POST` with `{"enabled": bool, "approval"?}` upserts the row and
+    `enabled` and `approval` only. `POST` with `{"enabled": bool, "approval"?}` upserts the row and
     writes one `admin_audit_log` row (`registration.enable` /
     `registration.disable`, `target_user_id` NULL, detail `enabled=true|false`)
     in the SAME transaction; the in-process value is replaced only after the
@@ -1098,10 +1101,10 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   and is absent from `/openapi.json` — the status endpoint is the ONLY disclosure
   of the state, never the register route. When enabled it creates a `pending`
   account that cannot log in until an admin approves it, or an active one when the
-  approval mode is `automatic` (docs/REGISTRATION.md, update note). The captcha and
-  email-confirmation steps are documented stubs (`users.verify_captcha`,
-  `users.queue_email_confirmation`) — **do not enable publicly until they are
-  implemented.** The resolved value is cached in-process (exact for the
+  approval mode is `automatic` (docs/REGISTRATION.md, update note). The captcha
+  step is a documented stub (`users.verify_captcha`); email confirmation is optional
+  (`EMAIL_VERIFICATION_REQUIRED`, docs/EMAIL.md) — **turn it on before opening sign-up to
+  the public.** The resolved value is cached in-process (exact for the
   single-container deployment); multiple workers/replicas need a shared store or
   an invalidation signal first (docs/DEPLOY.md §9). Full design:
   docs/REGISTRATION.md.

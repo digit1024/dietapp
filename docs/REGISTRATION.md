@@ -18,7 +18,12 @@
 > address and `REGISTER_DAILY_MAX` on the whole server in 24 hours (429
 > `signup_limit_reached`), the login attempt budget, reserved names, names that differ
 > only by case, and per-account storage limits. The per-address limit needs a correct
-> client address (DEPLOY §8). Captcha and email confirmation are still stubs.
+> client address (DEPLOY §8). Captcha is still a stub.
+
+> **Update: email confirmation is implemented** as an option, off by default:
+> [EMAIL.md](EMAIL.md). It replaces §4 and the "stub" notes about email below. A new
+> account is `unconfirmed` until the user types the code from the mail, then `pending` or
+> `active` according to the approval mode, so admins only review proven addresses.
 
 Companion to [STACK.md](STACK.md) (conventions), [DEPLOY.md](DEPLOY.md)
 (operations), [REGISTRATION_FLOWS.md](REGISTRATION_FLOWS.md) (intended UX), and

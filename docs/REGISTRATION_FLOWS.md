@@ -7,6 +7,10 @@
 > decisions and [REGISTRATION.md](REGISTRATION.md) for account lifecycle and
 > backend extension points.
 >
+> Email confirmation now exists as an option ([EMAIL.md](EMAIL.md)): the email field is
+> then required and a code screen follows the form. The rest of this document describes
+> sign-up without it.
+>
 > Server registration is flag-gated and email confirmation/captcha remain out of
 > scope. The flows below describe the product decision made for the next
 > implementation, not behaviour that exists in the Flutter client today.

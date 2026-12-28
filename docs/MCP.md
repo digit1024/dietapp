@@ -86,7 +86,7 @@ have that, set `MCP_CIMD_HOSTS=` and Claude registers dynamically instead.
 - **Account changes**: suspension and deletion apply on the next request, and
   deleting the account deletes its grants, codes and tokens. A
   password change does not revoke OAuth grants, just as it does not revoke
-  sessions or PATs.
+  sessions or PATs. A password reset by email revokes all three (docs/EMAIL.md).
 - **Ending access**: removing the connector in Claude revokes if the client
   calls `/oauth/revoke`. An operator can force it, effective immediately:
 

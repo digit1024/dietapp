@@ -53,9 +53,12 @@ public server only.</p>
 <h2>What is stored on the server</h2>
 <div class="scroll"><table>
 <tr><th>Data</th><th>Details</th><th>Why</th></tr>
-<tr><td>Account</td><td>Username, optional email address, password (only as a salted
-hash), account status and dates</td><td>Signing in, reviewing new accounts,
-answering your requests. The app itself sends no email.</td></tr>
+<tr><td>Account</td><td>Username, email address and whether you confirmed it, password (only as a
+salted hash), account status and dates</td><td>Signing in, confirming that the address is yours,
+resetting a forgotten password, answering your requests</td></tr>
+<tr><td>Email codes</td><td>A hash of the last code we sent you and the address it went to;
+for two days, a keyed fingerprint of each address we wrote to</td><td>Checking the code,
+limiting how much mail is sent</td></tr>
 <tr><td>Profile and health data</td><td>Sex, year of birth (worked out from the age you
 enter), height, weight, activity level, weight goal and pace, diet style. If you choose
 to tell us: pregnancy or breastfeeding, or a history of an eating disorder.
@@ -106,6 +109,10 @@ Cloudflare, which decrypts it, protects the server and passes it on. Cloudflare 
 handles your IP address and everything sent, on our behalf, and may do so in other
 countries. See
 <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.</p>
+<p>We send email only about your account: codes to confirm an address or reset a password,
+and notices about changes. No newsletters, no tracking. A mail service,
+<mark>MAIL_PROVIDER_TODO</mark>, delivers them on our behalf. It receives your email address,
+your username and the text of the message, and may process them in other countries.</p>
 <p>We do not sell your data or give it to anyone else, unless you connect an app yourself
 (next section) or the law requires it.</p>
 
@@ -162,10 +169,13 @@ API tokens are stored as hashes. No system is perfectly secure.</p>
 <li>Health profile: until you delete it, withdraw consent or delete your account.</li>
 <li>Unknown barcodes (anonymous): no fixed period. They are not deleted automatically;
 we clear old entries from time to time.</li>
-<li>Server logs: at most 30 days.</li>
-<li>Database backups: 14 days. Data you delete, or a deleted account, can remain in backups
-until they expire. If we ever have to restore a backup, we repeat the deletions made since
-then.</li>
+<li>Accounts whose email address is never confirmed: deleted after about a day.</li>
+<li>Server logs: limited by size, not by time. The oldest entries are overwritten once the
+log is full.</li>
+<li>Database backups: we make copies occasionally, mostly before updates, and delete them after
+30 days at the latest. Data you delete, or a deleted account, can remain in such a copy until
+then. If we ever have to restore one, we repeat the deletions made since, as far as our records
+show them.</li>
 </ul>
 
 <h2 id="delete">Deleting your account</h2>
@@ -177,7 +187,8 @@ for the periods above. If you no longer have the app, see
 <a href="/delete-account">how to delete your account without it</a>.</p>
 
 <h2>Your choices and rights</h2>
-<p>Email, the whole health profile, notes and the camera are optional.
+<p>The whole health profile, notes and the camera are optional. New accounts on our public
+server need an email address; you can change it in Settings.
 You can correct your profile and meals in the app. Depending on where you live, you may
 have the right to get a copy of your data, to have it corrected or deleted, to object to
 its use, and to complain to the data protection authority where you live. Write to

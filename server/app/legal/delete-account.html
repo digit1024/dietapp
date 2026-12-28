@@ -46,9 +46,12 @@ account</strong>.</p>
 first-time setup, use the account icon at the top right.</p>
 
 <h2 id="email">By email</h2>
-<p>Use this if you cannot sign in: you have forgotten your password (it cannot be reset
-automatically), or your account is suspended or <strong>still waiting for
-approval</strong>.</p>
+<p><strong>Forgotten your password?</strong> If you confirmed an email address, choose
+"Forgot password?" on the sign-in screen, set a new password and delete the account
+yourself.</p>
+<p>Write to us if that is not possible: you never confirmed an address, or your account is
+suspended or <strong>still waiting for approval</strong>. An account whose email address was
+never confirmed deletes itself after about a day.</p>
 <p>Write to <a href="mailto:mb.michal.banas@gmail.com">mb.michal.banas@gmail.com</a> with the subject "Delete my Diet Tracker account"
 and tell us your username. If you gave an email address when registering, write from that
 address; otherwise tell us roughly when you registered, so that we can check the account
@@ -78,9 +81,12 @@ also contains your username.</li>
 <li>Numbers of barcodes the server did not recognise. They were never linked to your
 account. There is no fixed period for deleting them.</li>
 <li>Server logs (IP address, requested addresses, and a line with your former account
-number): at most 30 days.</li>
-<li>Database backups: your deleted account can remain in them until they expire, after 14
-days. If we have to restore a backup, we delete your account again.</li>
+number): until they are overwritten. The log is limited by size, not by time.</li>
+<li>Database backups: we make copies occasionally, mostly before updates. Your deleted account
+can remain in one until we delete it, after 30 days at the latest. If we have to restore a
+copy, we delete your account again.</li>
+<li>Messages we sent to your email address: the mail service that delivers them may keep a
+record for a time under its own rules.</li>
 <li>Your email to us, if you wrote one: <mark>EMAIL_RETENTION_TODO</mark>.</li>
 </ul>
 

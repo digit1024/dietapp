@@ -19,8 +19,9 @@ itself to head at startup.
 > in-process-HTTPS deployment scripts were removed in B7; **Docker Compose is
 > the deployment story** (topology A below). Self-registration is scaffolded
 > but **disabled by default** (`REGISTRATION_ENABLED=false` is only the startup
-> seed — an admin runtime override wins; §9) and its captcha /
-> email-confirmation steps are stubs — see [REGISTRATION.md](REGISTRATION.md).
+> seed — an admin runtime override wins; §9) and its captcha
+> step is a stub — see [REGISTRATION.md](REGISTRATION.md). Email confirmation and password
+> reset need mail settings: [EMAIL.md](EMAIL.md).
 > Nothing below documents unimplemented behaviour.
 
 ---

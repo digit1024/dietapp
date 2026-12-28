@@ -126,8 +126,9 @@ separate front-end host and the API is same-origin.
 - **Food translation pipeline** (B6)
 - **Self-registration**: scaffolded but **disabled by default**
   (`REGISTRATION_ENABLED=false`). While off, `/api/v1/register` answers exactly
-  like an unknown route. Its captcha/email-confirmation steps are still stubs —
-  see [`docs/REGISTRATION.md`](docs/REGISTRATION.md). Do not enable publicly.
+  like an unknown route. Its captcha step is still a stub
+  ([`docs/REGISTRATION.md`](docs/REGISTRATION.md)). Before opening it to the public, turn on
+  email confirmation ([`docs/EMAIL.md`](docs/EMAIL.md)), which also enables password reset.
 
 The legacy Node/React stack and its deployment scripts were removed in B7;
 `server/` and `app/` are the only runtimes.
