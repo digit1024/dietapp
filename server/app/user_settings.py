@@ -80,7 +80,14 @@ PREFERENCE_ENUMS = {
     "language": ("en", "pl"),
     "theme_mode": ("light", "dark", "system"),
     "units": ("metric", "imperial"),
+    # app/lib/core/theme/color_theme.dart; a test compares the two lists.
+    "color_theme": (
+        "garden", "lagoon", "ocean", "midnight", "aurora", "orchid", "rose",
+        "ember", "honey", "forest", "mint", "mocha", "graphite",
+    ),
 }
+
+PREFERENCE_BOOLS = ("pure_black",)
 
 # Non-enumerated preferences: key -> inclusive integer range.
 # week_start_day is the ISO-8601 weekday: 1 = Monday … 7 = Sunday (Python's
@@ -92,11 +99,17 @@ DEFAULT_PREFERENCES = {
     "theme_mode": "system",
     "units": "metric",
     "week_start_day": 1,
+    "color_theme": "garden",
+    "pure_black": False,
 }
 
 
 def _known_preference(key) -> bool:
-    return key in PREFERENCE_ENUMS or key in PREFERENCE_INT_RANGES
+    return (
+        key in PREFERENCE_ENUMS
+        or key in PREFERENCE_INT_RANGES
+        or key in PREFERENCE_BOOLS
+    )
 
 
 def _settings_dict(row) -> dict:

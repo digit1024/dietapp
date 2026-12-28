@@ -10,6 +10,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StrictBool,
     field_validator,
     model_validator,
 )
@@ -470,6 +471,12 @@ class PreferencesIn(BaseModel):
     # ISO-8601 weekday: 1 = Monday … 7 = Sunday (Python isoweekday() and
     # Dart's DateTime.weekday agree).
     week_start_day: Optional[int] = Field(default=None, ge=1, le=7)
+    color_theme: Optional[Literal[
+        "garden", "lagoon", "ocean", "midnight", "aurora", "orchid", "rose",
+        "ember", "honey", "forest", "mint", "mocha", "graphite",
+    ]] = None
+    # Strict: "yes" or 1 is a client bug, not a preference.
+    pure_black: Optional[StrictBool] = None
 
     @model_validator(mode="after")
     def _reject_explicit_nulls(self):

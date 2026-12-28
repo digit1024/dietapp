@@ -22,6 +22,7 @@ Covers, per requirement:
 import asyncio
 import importlib.util
 import pathlib
+import re
 import sys
 import typing
 
@@ -60,6 +61,8 @@ DEFAULT_PREFS_WIRE = {
     "theme_mode": "system",
     "units": "metric",
     "week_start_day": 1,
+    "color_theme": "garden",
+    "pure_black": False,
 }
 
 SETTINGS = "/api/v1/me/settings"
@@ -189,6 +192,20 @@ def test_preferences_only_put_does_not_touch_goals(client, alice):
     assert r.json()["goals"]["calorie_goal"] == 1800
 
 
+def test_colour_theme_is_stored_and_the_app_offers_the_same_names(client, alice):
+    r = client.put(SETTINGS, headers=alice,
+                   json={"preferences": {"color_theme": "ember", "pure_black": True}})
+    assert r.status_code == 200
+    r = client.put(SETTINGS, headers=alice, json={"preferences": {"theme_mode": "dark"}})
+    prefs = client.get(SETTINGS, headers=alice).json()["preferences"]
+    assert prefs == r.json()["preferences"]
+    assert (prefs["color_theme"], prefs["pure_black"]) == ("ember", True)
+
+    source = pathlib.Path(__file__).parents[2] / "app/lib/core/theme/color_theme.dart"
+    names = re.findall(r"^  (\w+)\('\w+', Color\(", source.read_text(), re.M)
+    assert tuple(names) == user_settings.PREFERENCE_ENUMS["color_theme"]
+
+
 def test_preferences_merge_key_by_key(client, alice):
     client.put(SETTINGS, headers=alice, json={"preferences": {"theme_mode": "dark"}})
     r = client.put(SETTINGS, headers=alice, json={"preferences": {"units": "imperial"}})
@@ -272,6 +289,10 @@ def test_successful_put_bumps_updated_at(client, alice):
     {"preferences": {"theme_mode": "midnight"}},
     {"preferences": {"language": "de"}},
     {"preferences": {"units": "cubic"}},
+    {"preferences": {"color_theme": "sunset"}},
+    {"preferences": {"color_theme": None}},
+    {"preferences": {"pure_black": "yes"}},
+    {"preferences": {"pure_black": 1}},
     # week_start_day outside ISO 1..7
     {"preferences": {"week_start_day": 0}},
     {"preferences": {"week_start_day": 8}},
@@ -388,7 +409,9 @@ def test_model_and_domain_preference_vocabularies_agree():
     allowlist is one deliberate commit touching both."""
     fields = PreferencesIn.model_fields
     assert set(fields) == (
-        set(user_settings.PREFERENCE_ENUMS) | set(user_settings.PREFERENCE_INT_RANGES)
+        set(user_settings.PREFERENCE_ENUMS)
+        | set(user_settings.PREFERENCE_INT_RANGES)
+        | set(user_settings.PREFERENCE_BOOLS)
     )
     for key, allowed in user_settings.PREFERENCE_ENUMS.items():
         # Optional[Literal[...]] -> (Literal[...], NoneType)
