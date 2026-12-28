@@ -54,6 +54,9 @@ void main() {
     expect(odblLink, findsOneWidget);
     expect(find.text('world.openfoodfacts.org'), findsOneWidget);
     expect(find.text('ODbL 1.0 license'), findsOneWidget);
+    // Pictures carry their own licence, separate from the database's.
+    expect(find.byKey(TestKeys.settingsAttributionImages), findsOneWidget);
+    expect(find.text('Product images: CC BY-SA 3.0'), findsOneWidget);
     // Each is tappable (InkWell) — the links are affordances, not prose.
     expect(
       find.descendant(of: offLink, matching: find.byType(InkWell)),

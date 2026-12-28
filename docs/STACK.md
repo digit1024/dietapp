@@ -170,6 +170,22 @@ Rules:
   falls back to the cached values with a non-blocking offline indication. A
   failed SAVE surfaces an error and keeps the previous values — it never
   pretends it succeeded.
+- **Release builds are HTTPS only.** `core/config/server_url_policy.dart` is the
+  single rule: native release builds accept only `https://` origins, debug and
+  profile builds and web are unaffected. `buildDio` checks every request, the
+  server dialog refuses the URL with a message, and a session stored for an
+  `http://` server is dropped at startup with a notice on the login screen. The
+  manifests say the same (`usesCleartextTraffic` is false in main, true in debug
+  and profile), but Dart sockets do not honour that flag. Tests switch the rule
+  on with `debugHttpsOnlyOverride`.
+- **Android identity.** `applicationId` is `io.github.digit1024.dietapp` and can
+  never change after the first Play upload; the Kotlin package and `namespace`
+  keep the old name. `AppConfig.androidApplicationId` mirrors it (a test compares
+  them). Release signing reads the gitignored `android/key.properties`.
+- **Deleting an account** (`features/account/`) calls `POST /me/delete`, then
+  signs out and removes that account's caches, drafts and remembered username. A
+  new per-account `shared_preferences` key must be added to
+  `clearLocalAccountData`.
 - `flutter analyze` must be clean; prefer fixing the warning over `// ignore:`.
 
 ---

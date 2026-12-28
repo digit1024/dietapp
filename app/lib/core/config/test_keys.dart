@@ -316,6 +316,7 @@ abstract final class TestKeys {
   static const settingsAttribution = Key('settings_attribution');
   static const settingsAttributionOff = Key('settings_attribution_off');
   static const settingsAttributionOdbl = Key('settings_attribution_odbl');
+  static const settingsAttributionImages = Key('settings_attribution_images');
   static const settingsDataVintage = Key('settings_data_vintage');
 
   static const manualName = Key('manual_meal_name');

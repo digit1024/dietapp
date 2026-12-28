@@ -11,6 +11,10 @@ import 'common.dart';
 const offHomeUrl = 'https://world.openfoodfacts.org';
 const odblLicenseUrl = 'https://opendatacommons.org/licenses/odbl/1-0/';
 
+/// The licence Open Food Facts publishes product PICTURES under (the ODbL only
+/// covers the database): https://world.openfoodfacts.org/terms-of-use
+const offImagesLicenseUrl = 'https://creativecommons.org/licenses/by-sa/3.0/';
+
 /// Opens [url] externally; a device without any handler degrades to a toast
 /// showing the URL instead of a silent no-op. Never throws to callers.
 Future<void> openExternalUrl(BuildContext context, String url) async {
@@ -112,6 +116,11 @@ class OffAttributionCard extends StatelessWidget {
                 key: TestKeys.settingsAttributionOdbl,
                 url: odblLicenseUrl,
                 label: 'ODbL 1.0 license',
+              ),
+              OffAttributionLink(
+                key: TestKeys.settingsAttributionImages,
+                url: offImagesLicenseUrl,
+                label: 'Product images: CC BY-SA 3.0',
               ),
             ],
           ),

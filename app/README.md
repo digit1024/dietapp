@@ -63,13 +63,30 @@ flutter build apk --release                    # release signing = android key.p
 Override the native default at build time:
 
 ```bash
-flutter build apk --dart-define=DIET_SERVER=http://192.168.1.20:8000
+flutter build apk --debug --dart-define=DIET_SERVER=http://192.168.1.20:8000
 ```
 
 The value is persisted under `dietapp.server` and can be changed at runtime in
-**Settings → Server URL**. Cleartext HTTP is allowed in `AndroidManifest.xml`
-for local development only — a production build must serve HTTPS and drop
-`android:usesCleartextTraffic`.
+**Settings → Server URL**. Plain HTTP works in debug and profile builds only. A
+**release** build refuses any server that is not `https://`, including a stored
+one: cleartext is off in the main manifest, and because Dart sockets ignore that
+flag, `lib/core/config/server_url_policy.dart` checks every request too.
+
+## Google Play build
+
+```bash
+DIET_SERVER=https://<public-server> PRIVACY_URL=https://<policy-page> \
+  ../scripts/build_play.sh                    # signed AAB; uploads nothing
+../scripts/build_play.sh --unsigned-check     # verify the build without the upload key
+```
+
+The signed build needs `android/key.properties` (gitignored; template:
+`android/key.properties.example`). Without it, release builds fall back to the
+debug key so `flutter run --release` works, and the script refuses the result.
+`PRIVACY_URL` also works with a plain `flutter build web --dart-define=…`; when it
+is empty the privacy link is hidden. Icons and store images come from
+`../scripts/render_icons.py`, listing drafts are in `../store/listing.md`, and the
+public pages in `../docs/legal/`.
 
 ## Signing in
 

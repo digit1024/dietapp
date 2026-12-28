@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diet Tracker: privacy policy</title>
+<style>
+  :root { color-scheme: light dark; --bg:#F3F8F3; --card:#FFFFFF; --ink:#14211A; --muted:#52645A; --line:#C9D6CC; --link:#2A7F4F; --todo:#FBE3C8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101A14; --card:#16241B; --ink:#E6F0E8; --muted:#9BB0A2; --line:#2A4232; --link:#8FC9A2; --todo:#5A4320; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:1.9rem; line-height:1.2; margin:0 0 4px; }
+  h2 { font-size:1.25rem; margin:36px 0 8px; }
+  h3 { font-size:1rem; margin:20px 0 4px; }
+  p, ul, ol { margin:8px 0; } li { margin:4px 0; }
+  a { color:var(--link); }
+  .muted { color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:12px 20px; margin:16px 0; }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; margin:12px 0; font-size:.94rem; }
+  th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--line); }
+  mark { background:var(--todo); color:inherit; padding:0 4px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Diet Tracker: privacy policy</h1>
+<p class="muted">Last updated: <mark>PUBLISH_DATE_TODO</mark></p>
+
+<p>Diet Tracker is a food diary for Android and the web. This policy explains what
+the app and its server store, where the data goes and how to delete it.</p>
+
+<div class="card">
+<p><strong>In short.</strong> Your diary is stored on the server you sign in to, so
+that it works on all your devices. There are no ads, no advertising ID, no location
+access and no sale of data. The barcode scanner uses a Google library that sends
+Google technical usage data. You can delete your account and its data in the app at
+any time.</p>
+</div>
+
+<h2>Who is responsible</h2>
+<p>The app and its default public server are run by <mark>DEVELOPER_NAME_TODO</mark>.
+Contact: <mark>CONTACT_EMAIL_TODO</mark>.</p>
+<p><strong>Self-hosted servers.</strong> Diet Tracker's server is open source, and you
+can point the app at a different one (the server address on the sign-in screen or in
+Settings). Your data then goes to that server and its operator is responsible for it.
+We have no access to it. Ask that operator about their practices. The sections
+below describe what the software does on any server; the retention periods apply to our
+public server only.</p>
+
+<h2>What is stored on the server</h2>
+<div class="scroll"><table>
+<tr><th>Data</th><th>Details</th><th>Why</th></tr>
+<tr><td>Account</td><td>Username, optional email address, password (only as a salted
+hash), account status and dates</td><td>Signing in, reviewing new accounts,
+answering your requests. The app sends no marketing email.</td></tr>
+<tr><td>Profile and health data</td><td>Sex, year of birth (worked out from the age you
+enter), height, weight, activity level, weight goal and pace, diet style. If you choose
+to tell us: pregnancy or breastfeeding, or a history of an eating disorder.</td>
+<td>Calculating your calorie and nutrient targets. The last two only switch off
+calorie-deficit plans.</td></tr>
+<tr><td>Food diary</td><td>Meals with date, time, foods, amounts, nutrients and your
+notes; your saved meals; foods you add yourself</td><td>The diary, summaries and
+suggestions from your own history</td></tr>
+<tr><td>Settings</td><td>Daily goals, theme, units, search language, first day of the
+week</td><td>The same settings on every device</td></tr>
+<tr><td>API tokens</td><td>Only if you create them: the name, a hash of the token, and
+when it was created and last used</td><td>Letting your own tools reach your account</td></tr>
+<tr><td>Unknown barcodes</td><td>The barcode number, a country guessed from your search
+language, and the time. <strong>Not linked to your account.</strong></td><td>Finding out
+which products are missing</td></tr>
+<tr><td>Administration log</td><td>Actions by administrators, such as approving or
+suspending an account, with the reason they gave</td><td>Accountability</td></tr>
+<tr><td>Server access log</td><td>IP address, time and the requested address, which
+includes the text of food searches and scanned barcode numbers</td><td>Security and
+fault finding</td></tr>
+</table></div>
+<p>IP addresses are also held in memory for a short time to limit repeated requests.</p>
+
+<h2>Who can see it</h2>
+<p>Other users cannot see your diary, profile, saved meals or custom foods. In the app,
+an administrator sees your username, email, account status and dates, whether setup is
+finished, and how many meals you have logged, but not their content. Whoever operates
+the server has technical access to its database.</p>
+<p>Our public server is hosted by <mark>HOSTING_PROVIDER_TODO</mark>. We do not sell your data
+or give it to anyone else, unless the law requires it.</p>
+
+<h2>What the app sends to other companies</h2>
+<h3>Google ML Kit (barcode scanner, Android)</h3>
+<p>The camera is used only while the scanner is open. Pictures are analysed on your
+device; the app does not save or upload them. Only the barcode number goes to the
+Diet Tracker server. The Google library that reads the barcodes sends Google technical data for
+diagnostics and usage analytics: device model and Android version, the app's name and
+version, an identifier for this installation, performance figures and error codes. See
+<a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's list</a>.
+You can type barcodes in instead of scanning.</p>
+<h3>Open Food Facts (product pictures)</h3>
+<p>Product pictures load directly from images.openfoodfacts.org. That site receives your
+IP address and which picture was requested, and the picture's address contains the
+product's barcode. Food searches themselves run on the Diet Tracker server and are not sent
+to Open Food Facts.</p>
+<h3>Google (web version only)</h3>
+<p>The web version may download display components and fonts from www.gstatic.com and
+fonts.gstatic.com, which then receive your IP address.</p>
+<p>Links such as this policy or the Open Food Facts website open in your browser only
+when you tap them.</p>
+
+<h2>What stays on your device</h2>
+<p>The app keeps your sign-in token (not your password), the server address, the last
+username, and copies of your goals, settings and unfinished entries. They are in the
+app's private storage and are removed when you uninstall the app. If Android's own
+backup is switched on, your device may include them in your Google backup.</p>
+
+<h2>Security</h2>
+<p>The Android app from Google Play connects to servers over HTTPS only. Passwords and
+API tokens are stored as hashes. No system is perfectly secure.</p>
+
+<h2>How long it is kept</h2>
+<ul>
+<li>Account, profile and diary: until you delete them or your account.</li>
+<li>Unknown barcodes (anonymous): removed after 90 days.</li>
+<li>Server access logs: <mark>LOG_RETENTION_TODO</mark>.</li>
+<li>Database backups: <mark>BACKUP_RETENTION_TODO</mark>. Deleted data disappears from
+backups when they expire.</li>
+</ul>
+
+<h2 id="delete">Deleting your account</h2>
+<p>In the app: <strong>Settings → Account → Delete account</strong>. This immediately
+deletes your account, email, profile, goals, meals, saved meals, custom foods and API
+tokens. What remains is one administration-log entry with your former account number and
+counts of what was deleted, the anonymous unknown barcodes, and access logs and backups
+until they expire. If you no longer have the app, see
+<a href="delete-account.html">how to delete your account without it</a>.</p>
+
+<h2>Your choices and rights</h2>
+<p>Email, the pregnancy and eating-disorder questions, notes and the camera are optional.
+You can correct your profile and meals in the app. Depending on where you live, you may
+have the right to get a copy of your data, to have it corrected or deleted, to object to
+its use, and to complain to a data protection authority. Write to
+<mark>CONTACT_EMAIL_TODO</mark>.</p>
+
+<h2>Age</h2>
+<p>Diet Tracker is not meant for children under 13, and its setup does not accept a lower
+age.</p>
+
+<h2>Not medical advice</h2>
+<p>Calorie and nutrition figures are estimates. Diet Tracker is not a medical device and
+does not diagnose or treat anything. Talk to a doctor or dietitian before changing your
+diet, especially if you have a health condition.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version appears on this page with a new date.</p>
+</main>
+</body>
+</html>

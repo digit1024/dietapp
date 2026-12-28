@@ -186,7 +186,7 @@ flutter run -d <device-id>
 | Physical device (same LAN) | `http://<your-LAN-IP>:8000` |
 
 The native default is `http://10.0.2.2:8000`; override with
-`--dart-define=DIET_SERVER=http://<host>:8000`, or change it at runtime in
+`--dart-define=DIET_SERVER=http://<host>:8000` (release builds accept only `https://`), or change it at runtime in
 **Settings → Server URL**. Full client setup: [`app/README.md`](app/README.md).
 
 ---
