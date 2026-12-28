@@ -65,6 +65,13 @@ class AuthRepository {
   Future<UserAccount> me() async =>
       UserAccount.fromJson(await _client.getMap('/api/v1/me'));
 
+  /// `POST /api/v1/me/delete` (204) — permanently deletes the caller's account.
+  /// A wrong password is `403 bad_current_password` and deletes nothing.
+  Future<void> deleteAccount(String currentPassword) => _client.postForEmpty(
+    '/api/v1/me/delete',
+    body: {'current_password': currentPassword},
+  );
+
   /// `GET /healthz` — unauthenticated reachability probe. Returns the server
   /// version, or throws when the origin is unreachable or unhealthy.
   Future<String> healthCheck(String baseUrl) async {

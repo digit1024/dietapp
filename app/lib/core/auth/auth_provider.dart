@@ -98,6 +98,15 @@ class AuthNotifier extends Notifier<AuthState> {
     state = state.copyWith(rememberedUsername: name);
   }
 
+  /// Drops the login pre-fill for the current server when it names [username]
+  /// (or when the name is unknown). Only for a deleted account; see [signOut].
+  Future<void> forgetUsername(String username) async {
+    final remembered = state.rememberedUsername;
+    if (username.isNotEmpty && remembered != username) return;
+    await _storage.saveRememberedUsername(state.baseUrl, '');
+    state = state.copyWith(rememberedUsername: '');
+  }
+
   /// Also the 401 handler: an expired or revoked token clears the session and
   /// the router redirect sends the user to `/login`.
   ///

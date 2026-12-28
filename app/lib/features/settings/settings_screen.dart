@@ -15,7 +15,9 @@ import '../../features/scan/scan_provider.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/off_attribution.dart';
+import '../../widgets/privacy_policy_link.dart';
 import '../../widgets/server_url_dialog.dart';
+import '../account/delete_account_dialog.dart';
 import 'settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -81,6 +83,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (!confirmed) return;
     await ref.read(authStateProvider.notifier).signOut();
     if (mounted) context.go('/login');
+  }
+
+  Future<void> _deleteAccount() async {
+    final deleted = await showDeleteAccountDialog(context);
+    if (deleted && mounted) context.go('/login');
   }
 
   /// Theme mode is a server-backed preference (B3): the change is written to
@@ -229,6 +236,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       icon: Icon(Icons.logout, size: 18, color: scheme.error),
                       label: Text(
                         'Log out',
+                        style: AppText.ui(size: 14, color: scheme.error),
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: TestKeys.settingsDeleteAccount,
+                      onPressed: _deleteAccount,
+                      icon: Icon(
+                        Icons.delete_forever_outlined,
+                        size: 18,
+                        color: scheme.error,
+                      ),
+                      label: Text(
+                        'Delete account',
                         style: AppText.ui(size: 14, color: scheme.error),
                       ),
                     ),
@@ -415,6 +438,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     'Default origin: ${AppConfig.defaultServer.isEmpty ? 'same origin' : AppConfig.defaultServer}',
                     style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    healthDisclaimer,
+                    key: TestKeys.settingsHealthNote,
+                    style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+                  ),
+                  const PrivacyPolicyLink(),
                 ],
               ),
             ),

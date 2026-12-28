@@ -192,6 +192,16 @@ void main() {
     expect(nextBar.value, closeTo(3 / 11, 0.0001));
   });
 
+  testWidgets('the revealed plan says it is an estimate, not medical advice', (
+    tester,
+  ) async {
+    await pumpOnboarding(tester, draft: _draft());
+
+    final note = find.byKey(TestKeys.onboardingHealthNote);
+    expect(note, findsOneWidget);
+    expect(tester.widget<Text>(note).data, contains('not medical advice'));
+  });
+
   testWidgets('reduced motion skips confetti and shows the final count', (
     tester,
   ) async {

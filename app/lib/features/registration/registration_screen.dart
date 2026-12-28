@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
 import '../../theme.dart';
+import '../../widgets/privacy_policy_link.dart';
 import 'registration_provider.dart';
 
 /// Self-registration (`docs/REGISTRATION_FLOWS.md` §3–4).
@@ -456,6 +457,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
           : const Text('Request account'),
     ),
     const SizedBox(height: 4),
+    const PrivacyPolicyLink(),
     _backToSignIn(),
   ];
 }

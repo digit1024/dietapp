@@ -1763,6 +1763,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           'logging.',
           style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
         ),
+        const SizedBox(height: 6),
+        Text(
+          healthDisclaimer,
+          key: TestKeys.onboardingHealthNote,
+          style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+        ),
         const SizedBox(height: 12),
         Card(
           child: ExpansionTile(

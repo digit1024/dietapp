@@ -295,6 +295,12 @@ class ErrorView extends StatelessWidget {
   }
 }
 
+/// Shown where the calculated plan is revealed and in Settings → About.
+const healthDisclaimer =
+    'Calorie and nutrition figures are estimates only, not medical advice. '
+    'Talk to a doctor or dietitian before changing your diet, especially if '
+    'you have a health condition.';
+
 /// The app's toast: a three-second [SnackBar], matching the React client's
 /// success/error notifications.
 void showAppSnackBar(

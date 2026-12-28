@@ -119,6 +119,7 @@ abstract final class TestKeys {
   static const onboardingPreviewLoading = Key('onboarding_preview_loading');
   static const onboardingPreviewError = Key('onboarding_preview_error');
   static const onboardingPreviewRetry = Key('onboarding_preview_retry');
+  static const onboardingHealthNote = Key('onboarding_health_note');
   static const onboardingHowCalculated = Key('onboarding_how_calculated');
   static const onboardingAdjustTargets = Key('onboarding_adjust_targets');
   static const onboardingAdjustCalories = Key('onboarding_adjust_calories');
@@ -396,6 +397,15 @@ abstract final class TestKeys {
   static const settingsRole = Key('settings_role');
   static const settingsLogout = Key('settings_logout');
   static const settingsTokens = Key('settings_tokens');
+  static const settingsDeleteAccount = Key('settings_delete_account');
+  static const settingsHealthNote = Key('settings_health_note');
+  static const deleteAccountDialog = Key('delete_account_dialog');
+  static const deleteAccountPassword = Key('delete_account_password');
+  static const deleteAccountSubmit = Key('delete_account_submit');
+  static const deleteAccountError = Key('delete_account_error');
+
+  /// Shared by Settings → About and the registration form.
+  static const privacyPolicyLink = Key('privacy_policy_link');
   static const settingsPlan = Key('settings_plan');
   static const settingsPlanLoading = Key('settings_plan_loading');
   static const settingsPlanSummary = Key('settings_plan_summary');
