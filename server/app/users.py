@@ -33,6 +33,17 @@ from .aggregate import clamp_pagination, iso, offset_pagination_meta
 from .security import hash_password, verify_password
 
 ROLES = ("user", "admin")
+
+# Names a public sign-up may not take, because other people would trust them.
+# Compared in lower case. Admins can still create them (and the bootstrap admin).
+RESERVED_USERNAMES = frozenset({
+    "abuse", "admin", "administrator", "anonymous", "api", "billing", "contact",
+    "diet", "dietapp", "diet-tracker", "diet.tracker", "diet_tracker",
+    "diettracker", "help", "helpdesk", "info", "mail", "me", "mod", "moderator",
+    "noreply", "no-reply", "official", "operator", "owner", "postmaster",
+    "privacy", "root", "security", "staff", "support", "sysadmin", "system",
+    "team", "user", "webmaster",
+})
 STATUSES = ("pending", "active", "suspended")
 
 # Minimum length for every password the service accepts (creation, change,
@@ -58,6 +69,7 @@ AUDIT_ACTIONS = (
     "user.delete",
     "registration.enable",
     "registration.disable",
+    "registration.approval",
 )
 
 
@@ -101,6 +113,10 @@ class WeakPassword(UserError):
 
 class BadCurrentPassword(UserError):
     pass
+
+
+class SignupLimitReached(UserError):
+    """The per-address or the server-wide daily sign-up budget is used up."""
 
 
 class DuplicateField(UserError):
@@ -695,16 +711,39 @@ def queue_email_confirmation(row: dict) -> None:
 
 
 async def register(conn, *, username: str, password: str, email: str | None = None,
-                   captcha_token: str | None = None, settings=None) -> dict:
-    """Public self-registration: creates a `pending` account that cannot log
-    in until an admin approves it. Only reachable while the self-registration
-    runtime switch resolves to true (checked by the router through
-    app/runtime_flags); see docs/REGISTRATION.md for the full intended flow and
-    what is stubbed."""
+                   captcha_token: str | None = None, settings,
+                   auto_approve: bool = False) -> dict:
+    """Public self-registration. With ``auto_approve`` the account is active at
+    once; otherwise it is `pending` and cannot log in until an admin approves it.
+    Only reachable while the self-registration runtime switch resolves to true
+    (checked by the router through app/runtime_flags); see docs/REGISTRATION.md
+    for what is stubbed."""
     if not verify_captcha(captcha_token, settings):
         raise CaptchaRejected("captcha verification failed")
-    row = await create_user(conn, username=username, password=password, email=email,
-                            status="pending")
+    check_password_strength(password)
+    if username.lower() in RESERVED_USERNAMES:
+        raise DuplicateField("username")
+    async with conn.transaction():
+        # Serialises sign-ups, so parallel requests cannot pass the cap together.
+        await conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('dietapp.register'))"
+        )
+        # Usernames are case-sensitive, but a public form must not hand out a
+        # look-alike of an existing one.
+        cur = await conn.execute(
+            "SELECT 1 FROM users WHERE lower(username) = lower(%s) LIMIT 1", (username,)
+        )
+        if await cur.fetchone() is not None:
+            raise DuplicateField("username")
+        cur = await conn.execute(
+            "SELECT count(*) AS n FROM users WHERE created_at > now() - interval '1 day'"
+        )
+        if (await cur.fetchone())["n"] >= settings.register_daily_max:
+            raise SignupLimitReached("daily sign-up cap reached")
+        row = await create_user(
+            conn, username=username, password=password, email=email,
+            status="active" if auto_approve else "pending",
+        )
     queue_email_confirmation(row)
     return row
 

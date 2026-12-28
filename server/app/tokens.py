@@ -41,6 +41,10 @@ from .aggregate import clamp_pagination, iso, offset_pagination_meta
 DEFAULT_TOKEN_PAGE_LIMIT = 50
 
 
+# Revoked tokens a user keeps for reference; older ones are dropped on the next mint.
+REVOKED_HISTORY_MAX = 100
+
+
 class TokenError(Exception):
     """Base class for token-domain failures. Routers translate; never raised
     straight to a client."""
@@ -111,6 +115,14 @@ async def create_token(conn, user_id: int, name: str, max_per_user: int) -> tupl
     if active_count >= max_per_user:
         raise TokenLimitExceeded(max_per_user)
 
+    # Revoked rows are kept as history, but not without end.
+    await conn.execute(
+        "DELETE FROM personal_access_tokens WHERE id IN ("
+        " SELECT id FROM personal_access_tokens"
+        " WHERE user_id = %s AND revoked_at IS NOT NULL"
+        " ORDER BY id DESC OFFSET %s)",
+        (user_id, REVOKED_HISTORY_MAX),
+    )
     full_token, prefix, token_hash = security.generate_pat()
     cur = await conn.execute(
         "INSERT INTO personal_access_tokens"

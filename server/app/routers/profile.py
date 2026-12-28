@@ -11,6 +11,12 @@ Routes:
 * ``POST /me/onboarding/preview`` — read-only calculated reveal (no writes)
 * ``PUT  /me/profile``            — recompute an already-completed plan (200)
 * ``POST /me/onboarding/reset``   — clear profile + completion (204)
+* ``POST /me/onboarding/skip``    — use the diary without a profile (200)
+* ``POST /me/health-consent``     — agree to the health-data processing (200)
+* ``DELETE /me/health-consent``   — withdraw; deletes the health profile (204)
+
+Every route that takes body data (completion, preview, update) answers 403
+``health_consent_required`` until the consent is on file.
 """
 
 from fastapi import APIRouter, Depends, Response
@@ -18,7 +24,7 @@ from fastapi import APIRouter, Depends, Response
 from .. import profile
 from ..config import get_settings
 from ..deps import current_user, db_conn
-from ..models import OnboardingIn
+from ..models import HealthConsentIn, OnboardingIn
 from ..users import User
 from .errors import translate_profile_error
 
@@ -65,7 +71,9 @@ async def complete_onboarding(
 
 
 @router.post("/me/onboarding/preview")
-async def preview_onboarding(body: OnboardingIn, user: User = Depends(current_user)):
+async def preview_onboarding(
+    body: OnboardingIn, user: User = Depends(current_user), conn=Depends(db_conn)
+):
     """Authoritative read-only plan preview for the reveal screen.
 
     Persists nothing, does not require the caller to be un-onboarded, and
@@ -73,6 +81,7 @@ async def preview_onboarding(body: OnboardingIn, user: User = Depends(current_us
     ``targets`` were supplied, otherwise ``calculated``.
     """
     try:
+        await profile.require_consent(conn, user.id)
         return profile.build_preview(_data(body))
     except profile.ProfileError as exc:
         raise translate_profile_error(exc)
@@ -92,6 +101,39 @@ async def update_my_profile(
         )
     except profile.ProfileError as exc:
         raise translate_profile_error(exc)
+
+
+@router.post("/me/onboarding/skip")
+async def skip_onboarding(user: User = Depends(current_user), conn=Depends(db_conn)):
+    """Finish setup without a health profile: default targets, no health data."""
+    try:
+        await profile.skip_onboarding(conn, user.id)
+    except profile.ProfileError as exc:
+        raise translate_profile_error(exc)
+    return await profile.get_bundle(
+        conn, user.id, required=get_settings().onboarding_required
+    )
+
+
+@router.post("/me/health-consent")
+async def grant_health_consent(
+    body: HealthConsentIn, user: User = Depends(current_user), conn=Depends(db_conn)
+):
+    """Record the caller's explicit consent. 409 `consent_version_mismatch` when
+    the client showed another version of the text than the current one."""
+    try:
+        return await profile.grant_consent(conn, user.id, body.version)
+    except profile.ProfileError as exc:
+        raise translate_profile_error(exc)
+
+
+@router.delete("/me/health-consent", status_code=204)
+async def withdraw_health_consent(
+    user: User = Depends(current_user), conn=Depends(db_conn)
+):
+    """Withdraw consent and delete the health profile. Meals stay. Idempotent."""
+    await profile.withdraw_consent(conn, user.id)
+    return Response(status_code=204)
 
 
 @router.post("/me/onboarding/reset", status_code=204)

@@ -24,7 +24,7 @@ from .. import aggregate as agg
 from .. import foods as foods_domain
 from ..deps import current_user, db_conn
 from ..models import MealCreate, MealCreateV2, MealPatch, MealRelogIn, MealUpdate
-from ..routers.errors import error_envelope, validation_http
+from ..routers.errors import error_envelope, meal_quota_http, validation_http
 from ..users import User
 
 # No router-level auth dependency: every handler takes `current_user`
@@ -61,6 +61,8 @@ def _meal_not_found() -> HTTPException:
 def _meal_error(exc: agg.MealError) -> HTTPException:
     """Domain meal errors → the one envelope (mirrors translate_template_error:
     unknown food 422 invalid_food; anything else validation_error)."""
+    if isinstance(exc, agg.MealQuotaExceeded):
+        return meal_quota_http(exc)
     if isinstance(exc, agg.MealUnknownFood):
         return HTTPException(
             422,
@@ -218,7 +220,10 @@ async def create_meal(
         # sanitised details; pinned by tests/test_meals.py + compat parity).
         raise validation_http(exc)
     # Every meal is attributed to the authenticated request user (B2).
-    return await agg.create_meal(conn, user.id, body.model_dump())
+    try:
+        return await agg.create_meal(conn, user.id, body.model_dump())
+    except agg.MealError as exc:
+        raise _meal_error(exc)
 
 
 async def _create_meal_v2(raw: dict, user: User, conn) -> dict:

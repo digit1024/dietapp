@@ -253,6 +253,15 @@ def login_headers(client, username: str, password: str) -> dict:
     return {"Authorization": "Bearer " + r.json()["access_token"]}
 
 
+def grant_health_consent(client, headers) -> None:
+    """Agree to the current health-data consent, as the app does before setup."""
+    from app.profile import HEALTH_CONSENT_VERSION
+
+    r = client.post("/api/v1/me/health-consent", headers=headers,
+                    json={"version": HEALTH_CONSENT_VERSION})
+    assert r.status_code == 200, r.text
+
+
 def strict_json(text: str):
     """json.loads a response body the way a strict JSON client would.
 

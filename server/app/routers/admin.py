@@ -188,6 +188,13 @@ def _invalidate_openapi_schema(app) -> None:
             mark_changed()
 
 
+def _registration_state() -> dict:
+    return {
+        "enabled": runtime_flags.registration_enabled(),
+        "approval": runtime_flags.registration_approval(),
+    }
+
+
 @router.get("/registration", response_model=RegistrationStatusOut)
 async def get_registration_flag():
     """The resolved self-registration state (stored override, else env default).
@@ -195,7 +202,7 @@ async def get_registration_flag():
     Read-only and account-free; the same resolver the public status route and
     the flag-gated /register route use.
     """
-    return {"enabled": runtime_flags.registration_enabled()}
+    return _registration_state()
 
 
 @router.post("/registration", response_model=RegistrationStatusOut)
@@ -212,9 +219,15 @@ async def set_registration_flag(
     value is replaced only after the commit, so a failed write leaves every
     reader (public status, this route, /register) on the previous state.
     """
-    enabled = await runtime_flags.set_registration_enabled(conn, actor.id, body.enabled)
-    _invalidate_openapi_schema(request.app)
-    return {"enabled": enabled}
+    # The mode first: opening with "automatic" must not admit a sign-up under the
+    # old mode in between. A mode-only change sends the unchanged `enabled` along,
+    # which must not add an audit row for a switch nobody touched.
+    if body.approval and body.approval != runtime_flags.registration_approval():
+        await runtime_flags.set_registration_approval(conn, actor.id, body.approval)
+    if body.approval is None or body.enabled != runtime_flags.registration_enabled():
+        await runtime_flags.set_registration_enabled(conn, actor.id, body.enabled)
+        _invalidate_openapi_schema(request.app)
+    return _registration_state()
 
 
 # ---------------------------------------------------------------------------

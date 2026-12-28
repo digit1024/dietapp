@@ -42,8 +42,28 @@ class InvalidProfile(ProfileError):
     """A cross-field validation failure (direction, pace, BMI, pregnancy…)."""
 
 
+class HealthConsentRequired(ProfileError):
+    """No current consent on file: health data may be neither stored nor used."""
+
+
+class ConsentVersionMismatch(ProfileError):
+    """The client showed another version of the consent text than is current."""
+
+
 class SafetyOverrideCustomTargets(ProfileError):
     """A safety/minor override cannot be combined with manual targets."""
+
+
+# The consent text the app shows (GDPR Art. 9) and /privacy describes. Raise it
+# only when that text changes in substance: everybody is then asked again. Keep in
+# step with `healthConsentVersion` in app/lib/features/consent/health_consent.dart.
+HEALTH_CONSENT_VERSION = "1"
+
+# Setting up or editing a health profile is for adults. Profiles stored before the
+# rule stay readable (plan.calculate still gives a minor the maintenance plan).
+MIN_AGE = 18
+
+NOT_DISCLOSED = "not_disclosed"
 
 
 def _today(value: date | datetime | None) -> date:
@@ -124,10 +144,33 @@ async def _fetch(conn, user_id: int):
         (user_id,),
     )
     settings_row = await cur.fetchone()
-    return user_row, profile_row, settings_row
+    return user_row, profile_row, settings_row, await _consent_row(conn, user_id)
 
 
-def _bundle(user_row, profile_row, settings_row, *, required: bool, today: date) -> dict:
+async def _consent_row(conn, user_id: int):
+    cur = await conn.execute(
+        "SELECT policy_version, granted_at FROM health_consents WHERE user_id = %s",
+        (user_id,),
+    )
+    return await cur.fetchone()
+
+
+def _consent_dict(row) -> dict:
+    return {
+        "granted": row is not None and row["policy_version"] == HEALTH_CONSENT_VERSION,
+        "version": row["policy_version"] if row else None,
+        "granted_at": iso(row["granted_at"]) if row else None,
+        "current_version": HEALTH_CONSENT_VERSION,
+    }
+
+
+async def require_consent(conn, user_id: int) -> None:
+    if not _consent_dict(await _consent_row(conn, user_id))["granted"]:
+        raise HealthConsentRequired("health data consent is required")
+
+
+def _bundle(user_row, profile_row, settings_row, consent_row, *,
+            required: bool, today: date) -> dict:
     completed_at = user_row["onboarding_completed_at"]
     version = user_row["onboarding_version"]
     bundles = {
@@ -141,6 +184,7 @@ def _bundle(user_row, profile_row, settings_row, *, required: bool, today: date)
             "required": required,
             "setup": setup_status(completed_at, version),
         },
+        "health_consent": _consent_dict(consent_row),
         "profile": None,
         "plan": None,
     }
@@ -169,9 +213,8 @@ def _bundle(user_row, profile_row, settings_row, *, required: bool, today: date)
 async def get_bundle(conn, user_id: int, *, required: bool,
                      today: date | datetime | None = None) -> dict:
     """The caller's own onboarding/profile/plan bundle. Never another user's."""
-    user_row, profile_row, settings_row = await _fetch(conn, user_id)
     return _bundle(
-        user_row, profile_row, settings_row,
+        *await _fetch(conn, user_id),
         required=required, today=_today(today),
     )
 
@@ -181,7 +224,7 @@ def _normalise(data: dict, today: date) -> tuple[dict, dict, dict, str]:
     and by the read-only preview.
 
     Returns ``(profile_row, plan_dict, goals, goals_source)``. The profile row
-    stores the EFFECTIVE plan mode: any safety flag or age < 18 forces
+    stores the EFFECTIVE plan mode: any safety flag forces
     maintenance, with goal weight/pace cleared, while ``goal_type`` keeps the
     user's stated intent.
     """
@@ -197,12 +240,19 @@ def _normalise(data: dict, today: date) -> tuple[dict, dict, dict, str]:
     targets = data.get("targets")
     flags = sorted(set(data.get("safety_flags") or []))
 
+    if age < MIN_AGE:
+        raise InvalidProfile(
+            f"You must be {MIN_AGE} or older to set up a health profile"
+        )
+    if NOT_DISCLOSED in flags and len(flags) > 1:
+        raise InvalidProfile("not_disclosed cannot be combined with other safety flags")
     if "pregnancy_breastfeeding" in flags and sex != "female":
         raise InvalidProfile(
             "pregnancy_breastfeeding is only applicable when sex is female"
         )
 
-    override = bool(flags) or age < 18
+    # Includes not_disclosed: without an answer a deficit cannot be ruled safe.
+    override = bool(flags)
     height_m = height_cm / 100.0
 
     # An override discards goal weight/pace and forces maintenance, so it is
@@ -361,8 +411,6 @@ async def complete_onboarding(conn, user_id: int, data: dict, *,
                               required: bool = True) -> dict:
     """Atomically store profile + goals + completion. 409 if already done."""
     today_date = _today(today)
-    profile_row, _calculated, goals, source = _normalise(data, today_date)
-
     async with conn.transaction():
         cur = await conn.execute(
             "SELECT onboarding_completed_at FROM users WHERE id = %s FOR UPDATE",
@@ -371,8 +419,11 @@ async def complete_onboarding(conn, user_id: int, data: dict, *,
         row = await cur.fetchone()
         if row is None:
             raise InvalidProfile("user not found")
+        # Under the row lock, which a withdrawal takes too.
+        await require_consent(conn, user_id)
         if row["onboarding_completed_at"] is not None:
             raise AlreadyOnboarded("onboarding is already complete")
+        profile_row, _calculated, goals, source = _normalise(data, today_date)
 
         await _upsert_profile(
             conn, user_id, profile_row,
@@ -392,8 +443,6 @@ async def update_profile(conn, user_id: int, data: dict, *,
                          required: bool = True) -> dict:
     """Recompute profile + goals without touching completion fields."""
     today_date = _today(today)
-    profile_row, _calculated, goals, source = _normalise(data, today_date)
-
     async with conn.transaction():
         cur = await conn.execute(
             "SELECT u.onboarding_completed_at, u.onboarding_version, p.safety_flags"
@@ -404,8 +453,10 @@ async def update_profile(conn, user_id: int, data: dict, *,
         row = await cur.fetchone()
         if row is None:
             raise InvalidProfile("user not found")
+        await require_consent(conn, user_id)
         if row["onboarding_completed_at"] is None:
             raise NotOnboarded("onboarding has not been completed")
+        profile_row, _calculated, goals, source = _normalise(data, today_date)
         old_flags = sorted(row["safety_flags"] or [])
         changed = old_flags != profile_row["safety_flags"]
 
@@ -423,6 +474,55 @@ async def update_profile(conn, user_id: int, data: dict, *,
                 (user_id,),
             )
     return await get_bundle(conn, user_id, required=required, today=today_date)
+
+
+async def grant_consent(conn, user_id: int, version: str) -> dict:
+    """Record explicit consent to the CURRENT text. Agreeing again to the same
+    version keeps the original time."""
+    if version != HEALTH_CONSENT_VERSION:
+        raise ConsentVersionMismatch(HEALTH_CONSENT_VERSION)
+    await conn.execute(
+        "INSERT INTO health_consents (user_id, policy_version) VALUES (%s, %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET policy_version = EXCLUDED.policy_version,"
+        " granted_at = now()"
+        " WHERE health_consents.policy_version <> EXCLUDED.policy_version",
+        (user_id, version),
+    )
+    return _consent_dict(await _consent_row(conn, user_id))
+
+
+async def withdraw_consent(conn, user_id: int) -> None:
+    """Withdraw consent: the health profile and the targets derived from it go,
+    the diary stays. A completed account stays completed, in the same "no profile
+    yet" state as a legacy one (version 0), so it is not sent back to setup."""
+    async with conn.transaction():
+        await conn.execute("SELECT 1 FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        await conn.execute("DELETE FROM health_consents WHERE user_id = %s", (user_id,))
+        cur = await conn.execute(
+            "DELETE FROM user_profile WHERE user_id = %s", (user_id,)
+        )
+        if cur.rowcount == 0:
+            return
+        await conn.execute(
+            "UPDATE users SET onboarding_version = 0, updated_at = now() WHERE id = %s",
+            (user_id,),
+        )
+        await _write_goals(
+            conn, user_id, dict(user_settings.DEFAULT_GOALS), "default"
+        )
+
+
+async def skip_onboarding(conn, user_id: int) -> None:
+    """Use the diary without a health profile. Consent must be a free choice, so
+    refusing it cannot cost the user the app. Default targets, nothing stored but
+    the completion mark; a profile can be added later through update_profile."""
+    cur = await conn.execute(
+        "UPDATE users SET onboarding_completed_at = now(), onboarding_version = 0,"
+        " updated_at = now() WHERE id = %s AND onboarding_completed_at IS NULL",
+        (user_id,),
+    )
+    if cur.rowcount == 0:
+        raise AlreadyOnboarded("onboarding is already complete")
 
 
 async def reset_onboarding(conn, user_id: int) -> None:

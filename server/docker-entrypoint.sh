@@ -32,6 +32,14 @@ if [ "${TRUST_PROXY_HEADERS:-false}" = "true" ]; then
         echo "reverse proxy allowed to send X-Forwarded-For (docs/DEPLOY.md §8)." >&2
         exit 1
     fi
+    # "*" makes uvicorn believe the LEFTMOST X-Forwarded-For entry, which is the
+    # one the client wrote. A network of any size works; "everyone" never does.
+    case ",$(printf '%s' "$FORWARDED_ALLOW_IPS" | tr -d ' \t')," in
+        *",*,"*|*"/0,"*)
+            echo "FORWARDED_ALLOW_IPS must name the proxy, not everyone" >&2
+            echo "(docs/DEPLOY.md §8)." >&2
+            exit 1 ;;
+    esac
     exec uvicorn app.main:app --host "$HOST" --port "$PORT" \
         --proxy-headers --forwarded-allow-ips "$FORWARDED_ALLOW_IPS"
 fi

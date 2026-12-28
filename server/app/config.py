@@ -1,5 +1,6 @@
 import re
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
@@ -100,6 +101,15 @@ class Settings(BaseSettings):
     # email-confirmation extension points that must be implemented before this
     # is ever turned on for a public deployment.
     registration_enabled: bool = False
+    # Whether a self-registered account is usable at once ("automatic") or waits
+    # for an admin ("manual"). Like registration_enabled this is only the default:
+    # a mode stored through the admin panel wins.
+    registration_approval: Literal["automatic", "manual"] = "manual"
+    # Sign-up abuse limits, over a sliding 24 hours. Per IP (IPv6: per /64) only
+    # CREATED accounts count, so a typo does not use one up. The daily cap counts
+    # every new account on the server and is the backstop against many addresses.
+    register_per_ip_max: int = Field(default=5, ge=1)
+    register_daily_max: int = Field(default=50, ge=1)
 
     # First-run onboarding (docs/ONBOARDING.md). The gate is a CLIENT redirect
     # keyed on users.onboarding_completed_at; the server does not block other
@@ -152,6 +162,8 @@ class Settings(BaseSettings):
     # non-null, else this default; docs/STACK.md §4 Foods).
     custom_food_rate_max: int = Field(default=20, ge=1)
     max_custom_foods_default: int = 500
+    # Meals one account may store, about ten a day for more than five years.
+    max_meals_per_user: int = Field(default=20_000, ge=1)
     # P6c (F-1 hardening): per-user budget for template DEFINITION writes
     # (POST/PUT /templates) over RATE_LIMIT_WINDOW_SECONDS — the adversarial
     # probe's informational finding closed before it was needed. Logging a

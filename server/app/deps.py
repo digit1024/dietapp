@@ -1,3 +1,4 @@
+import ipaddress
 import math
 import threading
 import time
@@ -244,6 +245,9 @@ PAT_CREATE_LIMITER = SlidingWindowLimiter()
 # Per-USER account-deletion budget: the same password re-auth as the PAT mint,
 # but its own counter so failed deletions never lock token creation.
 ACCOUNT_DELETE_LIMITER = SlidingWindowLimiter()
+# Accounts CREATED per client address (REGISTER_PER_IP_MAX a day), on top of the
+# attempt budget in RateLimitMiddleware.
+SIGNUP_LIMITER = SlidingWindowLimiter()
 # Per-USER scan-miss budget (OFF P2 / N2): every capture is an INSERT, so an
 # authenticated flood (buggy client loop, scripted PAT abuse) is a write
 # amplifier. Keyed by user id like PAT_CREATE_LIMITER; the cap is deliberately
@@ -273,6 +277,7 @@ def reset_rate_limits() -> None:
     LOGIN_FAIL_LIMITER.reset()
     PAT_CREATE_LIMITER.reset()
     ACCOUNT_DELETE_LIMITER.reset()
+    SIGNUP_LIMITER.reset()
     SCAN_MISS_LIMITER.reset()
     CUSTOM_FOOD_LIMITER.reset()
     TEMPLATE_WRITE_LIMITER.reset()
@@ -317,8 +322,21 @@ def _client_ip(scope) -> str:
     # opts in with TRUST_PROXY_HEADERS=true AND names the proxy in
     # FORWARDED_ALLOW_IPS. See docs/DEPLOY.md §8 before putting this behind a
     # reverse proxy.
+    #
+    # An IPv6 visitor usually owns a whole /64 and could take a fresh address per
+    # request, so the /64 is the bucket. An IPv4 address written as IPv6 is the
+    # IPv4 one.
     client = scope.get("client")
-    return client[0] if client else "unknown"
+    host = client[0] if client else "unknown"
+    try:
+        address = ipaddress.ip_address(host.partition("%")[0])
+    except ValueError:
+        return host  # not an address (a test client, a unix socket)
+    if address.version == 4:
+        return str(address)
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network((address, 64), strict=False))
 
 
 def _too_many_requests() -> JSONResponse:

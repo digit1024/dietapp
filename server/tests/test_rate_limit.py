@@ -401,6 +401,55 @@ def test_trusting_a_proxy_without_naming_one_refuses_to_start():
     assert result.stdout == ""  # uvicorn was never launched
 
 
+def test_trusting_everyone_refuses_to_start():
+    # With "*" uvicorn takes the leftmost X-Forwarded-For entry: the client's own.
+    for value in ("*", "172.18.0.1, *", "0.0.0.0/0", "::/0"):
+        result = _run_entrypoint(TRUST_PROXY_HEADERS="true", FORWARDED_ALLOW_IPS=value)
+        assert result.returncode == 1, value
+        assert result.stdout == "", value
+    ok = _run_entrypoint(TRUST_PROXY_HEADERS="true", FORWARDED_ALLOW_IPS="172.18.0.0/16")
+    assert ok.returncode == 0
+
+
+GATEWAY = "172.18.0.1"
+
+
+def _behind_tunnel(peer):
+    """The app exactly as the entrypoint runs it for a Cloudflare Tunnel: uvicorn's
+    own middleware, trusting only the docker gateway cloudflared arrives from."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    return TestClient(ProxyHeadersMiddleware(app, trusted_hosts=GATEWAY),
+                      client=(peer, 40000))
+
+
+def _failed_login(peer, forwarded):
+    return _behind_tunnel(peer).post(
+        "/api/v1/login", json={"username": "nobody-here", "password": "x"},
+        headers={"X-Forwarded-For": forwarded},
+    ).status_code
+
+
+def test_visitors_behind_the_tunnel_have_their_own_budget(client, monkeypatch):
+    _with_settings(monkeypatch, login_fail_throttle_max=1000)
+    limit = get_settings().login_rate_limit_max
+    for _ in range(limit):
+        assert _failed_login(GATEWAY, "203.0.113.9") == 401
+    assert _failed_login(GATEWAY, "203.0.113.9") == 429
+    assert _failed_login(GATEWAY, "198.51.100.4") == 401  # someone else is fine
+    # Cloudflare appends the real address, so a header the visitor sent stays left
+    # of it and buys nothing.
+    assert _failed_login(GATEWAY, "8.8.8.8, 203.0.113.9") == 429
+
+
+def test_forwarded_headers_from_anyone_else_are_ignored(client, monkeypatch):
+    """A LAN device that reaches the published port directly."""
+    _with_settings(monkeypatch, login_fail_throttle_max=1000)
+    limit = get_settings().login_rate_limit_max
+    codes = [_failed_login("192.168.1.50", f"203.0.113.{i}") for i in range(limit + 1)]
+    assert codes == [401] * limit + [429]
+
+
 def test_trust_proxy_headers_accepts_only_the_literal_true():
     # Anything else (including the plausible "1" and "yes") keeps the safe
     # default, so a typo in .env cannot silently open the bypass.

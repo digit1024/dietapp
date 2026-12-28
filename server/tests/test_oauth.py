@@ -19,6 +19,7 @@ from mcp_support import (
     CALLBACK,
     RESOURCE,
     authorize,
+    call,
     connect,
     consent_form,
     exchange,
@@ -709,3 +710,48 @@ def test_download_guards(monkeypatch, status, headers, size, ok):
     body = asyncio.run(cimd._download("https://claude.ai/c.json"))
     assert body == (b"x" * size if ok else None)
     assert seen == ["https://claude.ai/c.json"]  # redirects are not followed
+
+
+# --- self-service account deletion --------------------------------------------
+
+
+def test_deleting_the_account_ends_every_mcp_connection(mcp):
+    """Two connected clients, a rotated refresh token, a code nobody redeemed yet
+    and a logged meal: after POST /me/delete nothing of it works or is left."""
+    uid = create_user("leaver", DEFAULT_USER_PASSWORD)
+    keeper = create_user("keeper", DEFAULT_USER_PASSWORD)
+    login = {"username": "leaver", "password": DEFAULT_USER_PASSWORD}
+    first_id, first = connect(mcp, **login)
+    _second_id, second = connect(mcp, **login)
+    rotated = refresh(mcp, first_id, first["refresh_token"]).json()
+    open_id = register(mcp).json()["client_id"]
+    open_code, verifier = get_code(mcp, open_id, **login)
+    _kid, kept = connect(mcp, username="keeper", password=DEFAULT_USER_PASSWORD)
+    failed, _ = call(mcp, second["access_token"], "log_meal", {
+        "date": "2026-12-28", "request_id": "r-1",
+        "items": [{"label": "Soup", "calories": 200}],
+    })
+    assert not failed
+    assert all(works(mcp, t["access_token"]) for t in (rotated, second, kept))
+
+    jwt = mcp.post("/api/v1/login", json=login).json()["access_token"]
+    r = mcp.post("/api/v1/me/delete", headers={"Authorization": f"Bearer {jwt}"},
+                 json={"current_password": DEFAULT_USER_PASSWORD})
+    assert r.status_code == 204, r.text
+
+    for tokens_ in (first, rotated, second):
+        assert not works(mcp, tokens_["access_token"])
+    assert refresh(mcp, first_id, rotated["refresh_token"]).status_code == 400
+    assert exchange(mcp, open_id, open_code, verifier).status_code == 400
+    with sync_conn() as conn:
+        grants = conn.execute("SELECT user_id FROM oauth_grants").fetchall()
+        assert [g["user_id"] for g in grants] == [keeper]
+        for table in ("oauth_codes", "oauth_tokens"):
+            assert conn.execute(
+                f"SELECT count(*) AS n FROM {table} t WHERE NOT EXISTS"
+                " (SELECT 1 FROM oauth_grants g WHERE g.id = t.grant_id"
+                "  AND g.user_id = %s)", (keeper,)
+            ).fetchone()["n"] == 0
+        assert conn.execute("SELECT count(*) AS n FROM mcp_meal_requests"
+                            " WHERE user_id = %s", (uid,)).fetchone()["n"] == 0
+    assert works(mcp, kept["access_token"])

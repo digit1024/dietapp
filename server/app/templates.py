@@ -68,6 +68,7 @@ from .aggregate import (
     _insert_items,
     _v2_items_and_totals,
     clamp_pagination,
+    enforce_meal_quota,
     get_meal,
     iso,
     now_utc,
@@ -635,6 +636,7 @@ async def log_template(conn, user_id: int, template_id: int, data: dict,
         "notes": None,
     }
     values = [_coerce(col, header.get(col)) for col in MEAL_COLUMNS]
+    await enforce_meal_quota(conn, user_id)
     async with conn.transaction():
         cur = await conn.execute(
             "INSERT INTO meals (user_id, date, time, meal_name, quantity, unit,"

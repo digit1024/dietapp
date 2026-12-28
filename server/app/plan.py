@@ -30,7 +30,9 @@ GOAL_RATES = {
     "gain": (0.25, 0.5),
 }
 
-SAFETY_FLAGS = ("pregnancy_breastfeeding", "eating_disorder_history")
+# "not_disclosed" = the question was skipped; like every flag it forces the
+# maintenance plan, because a deficit cannot be assumed to be safe.
+SAFETY_FLAGS = ("pregnancy_breastfeeding", "eating_disorder_history", "not_disclosed")
 
 # Diet-style macro shares (protein, carbs, fat) of target calories. Vegetarian
 # and vegan use the balanced split in v1 (only a protein-floor warning differs

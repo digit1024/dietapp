@@ -209,6 +209,10 @@ async def log_meal(
             raise ToolError(
                 f"Unknown food_id {exc.food_ids}; use ids returned by search_food"
             )
+        except agg.MealQuotaExceeded:
+            raise ToolError(
+                "The diary is full: this account has reached its meal storage limit"
+            )
         except agg.InvalidMeal as exc:
             raise ToolError(f"Invalid meal: {exc}")
     return {**_meal_view(meal), "already_logged": False}

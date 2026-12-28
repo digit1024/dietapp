@@ -113,8 +113,8 @@ def test_enabled_register_is_advertised_again(client, auth):
 def test_status_endpoint_is_public_and_disabled_by_default(client):
     r = client.get(STATUS)
     assert r.status_code == 200
-    # Exactly one boolean: no actor, timestamp, or reason leaks.
-    assert r.json() == {"enabled": False}
+    # The switch and the approval mode: no actor, timestamp, or reason leaks.
+    assert r.json() == {"enabled": False, "approval": "manual"}
     assert r.headers["cache-control"] == "no-store"
 
 
@@ -122,7 +122,7 @@ def test_status_endpoint_reports_enabled_without_authentication(client, monkeypa
     _enable_registration(monkeypatch)
     r = client.get(STATUS)
     assert r.status_code == 200
-    assert r.json() == {"enabled": True}
+    assert r.json() == {"enabled": True, "approval": "manual"}
     assert r.headers["cache-control"] == "no-store"
 
 
@@ -141,14 +141,14 @@ def test_non_admin_cannot_read_or_write_the_registration_flag(client, auth):
             "code": "forbidden", "message": "Admin access required", "details": {},
         }
     # The rejected write changed nothing anywhere.
-    assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": False}
-    assert client.get(STATUS).json() == {"enabled": False}
+    assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": False, "approval": "manual"}
+    assert client.get(STATUS).json() == {"enabled": False, "approval": "manual"}
 
 
 def test_admin_get_reflects_the_resolved_state(client, auth):
     r = client.get(ADMIN_FLAG, headers=auth)
     assert r.status_code == 200
-    assert r.json() == {"enabled": False}
+    assert r.json() == {"enabled": False, "approval": "manual"}
 
 
 def test_admin_toggle_takes_effect_immediately_everywhere(client, auth):
@@ -156,9 +156,9 @@ def test_admin_toggle_takes_effect_immediately_everywhere(client, auth):
     # route must all follow on the very next request (no restart).
     r = client.post(ADMIN_FLAG, headers=auth, json={"enabled": True})
     assert r.status_code == 200
-    assert r.json() == {"enabled": True}
-    assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": True}
-    assert client.get(STATUS).json() == {"enabled": True}
+    assert r.json() == {"enabled": True, "approval": "manual"}
+    assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": True, "approval": "manual"}
+    assert client.get(STATUS).json() == {"enabled": True, "approval": "manual"}
     assert "/api/v1/register" in client.get("/openapi.json").json()["paths"]
     enabled_signup = client.post("/api/v1/register", json=REGISTER)
     assert enabled_signup.status_code == 201, enabled_signup.text
@@ -168,9 +168,9 @@ def test_admin_toggle_takes_effect_immediately_everywhere(client, auth):
     # path again (same status + body as a path that never existed).
     r = client.post(ADMIN_FLAG, headers=auth, json={"enabled": False})
     assert r.status_code == 200
-    assert r.json() == {"enabled": False}
-    assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": False}
-    assert client.get(STATUS).json() == {"enabled": False}
+    assert r.json() == {"enabled": False, "approval": "manual"}
+    assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": False, "approval": "manual"}
+    assert client.get(STATUS).json() == {"enabled": False, "approval": "manual"}
     assert "/api/v1/register" not in client.get("/openapi.json").json()["paths"]
     disabled = client.post("/api/v1/register", json={**REGISTER, "username": "second"})
     unknown = client.post(
@@ -270,7 +270,7 @@ async def test_persisted_toggle_wins_over_the_env_default_after_a_restart():
             headers = {"Authorization": "Bearer " + login.json()["access_token"]}
             toggled = await ac.post(ADMIN_FLAG, headers=headers, json={"enabled": True})
             assert toggled.status_code == 200
-            assert toggled.json() == {"enabled": True}
+            assert toggled.json() == {"enabled": True, "approval": "manual"}
 
     # "Restart": the process-local cache is gone, so only the persisted row
     # and the (disabled) env default remain.
@@ -284,7 +284,7 @@ async def test_persisted_toggle_wins_over_the_env_default_after_a_restart():
 
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
-            assert (await ac.get(STATUS)).json() == {"enabled": True}
+            assert (await ac.get(STATUS)).json() == {"enabled": True, "approval": "manual"}
             # The advertised surface follows the override too: a restart must
             # not leave /register callable but missing from /openapi.json.
             assert "/api/v1/register" in app.openapi()["paths"]

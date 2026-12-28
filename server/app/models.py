@@ -95,6 +95,15 @@ def _check_no_nul(value: str) -> str:
     return value
 
 
+NOTES_MAX = 2000
+
+
+def _check_notes(value: str) -> str:
+    if len(value) > NOTES_MAX:
+        raise ValueError(f"notes must be at most {NOTES_MAX} characters")
+    return _check_no_nul(value)
+
+
 # Free-text query-string value. A NUL byte cannot be stored in Postgres `text`
 # and, bound straight into a query (e.g. the `fold(%s)` lookup behind food /
 # template search), raises a driver DataError that surfaces as a 500. Annotating
@@ -138,6 +147,13 @@ def _check_non_blank(value: str) -> str:
     if not value.strip():
         raise ValueError("must be a non-empty string")
     return value
+
+
+def _check_v1_text(value: str) -> str:
+    """Name or unit of a flat v1 meal: the header-name bound of the v2 shape."""
+    if len(value) > MEAL_NAME_MAX:
+        raise ValueError(f"must be at most {MEAL_NAME_MAX} characters")
+    return _check_non_blank(value)
 
 
 def _check_finite(value: float) -> float:
@@ -263,25 +279,31 @@ class RegisterIn(BaseModel):
     captcha_token: Optional[str] = None
 
 
+RegistrationApproval = Literal["automatic", "manual"]
+
+
 class RegistrationStatusOut(BaseModel):
     """`GET /api/v1/registration/status` — and the admin GET/POST response.
 
-    Deliberately ONE boolean. The status route is public, so it answers "is
-    self-registration available?" and nothing else: no actor, no timestamp, no
-    reason for the change. It is always served, whether the switch is on or off.
+    The status route is public, so it answers what a sign-up form needs and
+    nothing else: is registration open, and does a new account need approval? No
+    actor, no timestamp, no reason. Always served, whether the switch is on or off.
     """
 
     enabled: bool
+    approval: RegistrationApproval
 
 
 class RegistrationToggleIn(BaseModel):
     """POST /api/v1/admin/registration — the admin's desired state.
 
     Omitted/typed-wrong `enabled` is a 422; the router then persists the value
-    and audits the change.
+    and audits the change. `approval` may be omitted (older clients do): the mode
+    then stays as it is.
     """
 
     enabled: bool
+    approval: Optional[RegistrationApproval] = None
 
 
 class AdminUserCreateIn(BaseModel):
@@ -446,7 +468,17 @@ ONBOARDING_ACTIVITIES = ("sedentary", "light", "moderate", "active", "very_activ
 ONBOARDING_DIET_STYLES = (
     "balanced", "high_protein", "lower_carb", "vegetarian", "vegan",
 )
-ONBOARDING_SAFETY_FLAGS = ("pregnancy_breastfeeding", "eating_disorder_history")
+ONBOARDING_SAFETY_FLAGS = (
+    "pregnancy_breastfeeding", "eating_disorder_history", "not_disclosed",
+)
+
+
+class HealthConsentIn(BaseModel):
+    """POST /me/health-consent: the version of the consent text that was shown."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(min_length=1, max_length=20)
 
 
 class OnboardingIn(BaseModel):
@@ -460,7 +492,9 @@ class OnboardingIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sex: Literal["female", "male"]
-    age: int = Field(ge=13, le=100)
+    # Storage sanity only. The 18+ rule is the profile domain's, so that an older
+    # client gets its readable message instead of a generic validation error.
+    age: int = Field(ge=1, le=100)
     height_cm: FiniteFloat = Field(ge=120, le=230)
     weight_kg: FiniteFloat = Field(ge=30, le=300)
     activity_level: Literal[
@@ -473,7 +507,7 @@ class OnboardingIn(BaseModel):
         "balanced", "high_protein", "lower_carb", "vegetarian", "vegan"
     ]
     safety_flags: list[
-        Literal["pregnancy_breastfeeding", "eating_disorder_history"]
+        Literal["pregnancy_breastfeeding", "eating_disorder_history", "not_disclosed"]
     ] = Field(default_factory=list)
     # Optional manual target overrides on the reveal screen. Missing fields
     # are filled from the calculated plan; the stored source becomes "custom".
@@ -528,12 +562,12 @@ class MealCreate(BaseModel):
     @field_validator("meal_name", "unit")
     @classmethod
     def _validate_non_blank(cls, v):
-        return _check_non_blank(v)
+        return _check_v1_text(v)
 
     @field_validator("notes")
     @classmethod
     def _validate_notes(cls, v):
-        return None if v is None else _check_no_nul(v)
+        return None if v is None else _check_notes(v)
 
     @field_validator("quantity")
     @classmethod
@@ -578,7 +612,7 @@ class MealUpdate(BaseModel):
     @field_validator("meal_name")
     @classmethod
     def _validate_non_blank(cls, v):
-        return None if v is None else _check_non_blank(v)
+        return None if v is None else _check_v1_text(v)
 
     @field_validator("unit")
     @classmethod
@@ -587,12 +621,12 @@ class MealUpdate(BaseModel):
         # whitespace-only junk stays a 422.
         if v == "":
             return v
-        return None if v is None else _check_non_blank(v)
+        return None if v is None else _check_v1_text(v)
 
     @field_validator("notes")
     @classmethod
     def _validate_notes(cls, v):
-        return None if v is None else _check_no_nul(v)
+        return None if v is None else _check_notes(v)
 
     @field_validator("quantity")
     @classmethod
@@ -814,7 +848,7 @@ class MealCreateV2(BaseModel):
     @field_validator("notes")
     @classmethod
     def _validate_notes(cls, v):
-        return None if v is None else _check_no_nul(v)
+        return None if v is None else _check_notes(v)
 
 
 class MealPatch(BaseModel):
@@ -993,7 +1027,7 @@ class TemplateCreate(BaseModel):
     @field_validator("description")
     @classmethod
     def _validate_description(cls, v):
-        return None if v is None else _check_no_nul(v)
+        return None if v is None else _check_notes(v)
 
 
 class TemplateUpdate(BaseModel):

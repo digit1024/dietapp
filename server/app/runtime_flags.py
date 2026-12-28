@@ -30,9 +30,11 @@ from .users import record_audit
 
 log = logging.getLogger("dietapp.runtime_flags")
 
-# The persisted keys. v1 has exactly one; the table is generic so a future
-# switch is a new constant plus a resolver, never a new table.
+# The persisted keys. The table is generic: a new switch is a new constant plus a
+# resolver, never a new table.
 REGISTRATION_ENABLED = "registration_enabled"
+# Stored only once an admin chooses a mode; until then the env default applies.
+REGISTRATION_AUTO_APPROVE = "registration_auto_approve"
 
 # In-process cache of the persisted overrides. Absent key = no override stored,
 # so the env default applies. Kept small and authoritative per process — see the
@@ -63,6 +65,14 @@ def registration_enabled(settings: Settings | None = None) -> bool:
     return (settings or get_settings()).registration_enabled
 
 
+def registration_approval(settings: Settings | None = None) -> str:
+    """``automatic`` or ``manual``: does a new sign-up wait for an admin?"""
+    override = _overrides.get(REGISTRATION_AUTO_APPROVE)
+    if override is not None:
+        return "automatic" if override else "manual"
+    return (settings or get_settings()).registration_approval
+
+
 async def load_runtime_flags(conn) -> dict[str, bool]:
     """Load the persisted overrides into the in-process cache.
 
@@ -77,6 +87,30 @@ async def load_runtime_flags(conn) -> dict[str, bool]:
     _overrides.update(loaded)
     log.info("runtime flags loaded: %s", loaded)
     return loaded
+
+
+async def set_registration_approval(conn, actor_id: int | None, mode: str) -> str:
+    """Persist and audit the approval mode, with the guarantees of
+    ``set_registration_enabled``. Applies to later sign-ups only: accounts that
+    are already pending keep waiting for an admin."""
+    automatic = mode == "automatic"
+    async with conn.transaction():
+        await _store(conn, REGISTRATION_AUTO_APPROVE, automatic, actor_id)
+        await record_audit(
+            conn, actor_id, "registration.approval", None, f"approval={mode}"
+        )
+    _overrides[REGISTRATION_AUTO_APPROVE] = automatic
+    return mode
+
+
+async def _store(conn, key: str, value: bool, actor_id: int | None) -> None:
+    await conn.execute(
+        "INSERT INTO app_runtime_flags (key, value, updated_at, updated_by_user_id)"
+        " VALUES (%s, %s, now(), %s)"
+        " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value,"
+        " updated_at = now(), updated_by_user_id = EXCLUDED.updated_by_user_id",
+        (key, value, actor_id),
+    )
 
 
 async def set_registration_enabled(conn, actor_id: int | None, enabled: bool) -> bool:
@@ -95,13 +129,7 @@ async def set_registration_enabled(conn, actor_id: int | None, enabled: bool) ->
     action = "registration.enable" if enabled else "registration.disable"
     detail = f"enabled={'true' if enabled else 'false'}"
     async with conn.transaction():
-        await conn.execute(
-            "INSERT INTO app_runtime_flags (key, value, updated_at, updated_by_user_id)"
-            " VALUES (%s, %s, now(), %s)"
-            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value,"
-            " updated_at = now(), updated_by_user_id = EXCLUDED.updated_by_user_id",
-            (REGISTRATION_ENABLED, enabled, actor_id),
-        )
+        await _store(conn, REGISTRATION_ENABLED, enabled, actor_id)
         await record_audit(conn, actor_id, action, None, detail)
     _overrides[REGISTRATION_ENABLED] = bool(enabled)
     return bool(enabled)

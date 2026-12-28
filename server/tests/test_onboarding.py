@@ -14,6 +14,7 @@ from conftest import (
     DB_SCHEMA,
     TEST_DATABASE_URL,
     create_user,
+    grant_health_consent,
     login_headers,
     sample_meal,
     seed_meals,
@@ -73,13 +74,32 @@ def worked_projected_date() -> str:
 @pytest.fixture
 def alice(client):
     create_user("alice", ALICE_PASS)
-    return login_headers(client, "alice", ALICE_PASS)
+    headers = login_headers(client, "alice", ALICE_PASS)
+    grant_health_consent(client, headers)
+    return headers
 
 
 @pytest.fixture
 def bob(client):
     create_user("bob", BOB_PASS)
-    return login_headers(client, "bob", BOB_PASS)
+    headers = login_headers(client, "bob", BOB_PASS)
+    grant_health_consent(client, headers)
+    return headers
+
+
+def plant_minor_profile(uid: int) -> None:
+    """A 17-year-old's completed profile, as the server stored it before 18+."""
+    with sync_conn() as conn:
+        conn.execute(
+            "INSERT INTO user_profile (user_id, sex, birth_year, height_cm, weight_kg,"
+            " activity_level, goal_type, plan_mode, diet_style)"
+            " VALUES (%s, 'female', %s, 168, 72, 'light', 'lose', 'maintain', 'balanced')",
+            (uid, date.today().year - 17),
+        )
+        conn.execute(
+            "UPDATE users SET onboarding_completed_at = now(), onboarding_version = 1"
+            " WHERE id = %s", (uid,),
+        )
 
 
 def _complete(client, headers, payload=None):
@@ -96,6 +116,8 @@ def test_new_account_bundle_is_pending_and_empty(client, alice):
     r = client.get(PROFILE_URL, headers=alice)
     assert r.status_code == 200
     body = r.json()
+    consent = body.pop("health_consent")  # tests/test_health_consent.py
+    assert consent["granted"] is True
     assert body == {
         "onboarding": {
             "completed_at": None,
@@ -279,6 +301,7 @@ def test_legacy_completion_upgrades_to_v1_on_profile_update(client):
         ).fetchone()["onboarding_completed_at"]
 
     headers = login_headers(client, "legacyflow", "legacy-pass-123")
+    grant_health_consent(client, headers)
     r = client.put(PROFILE_URL, headers=headers, json=ONBOARD)
     assert r.status_code == 200, r.text
     body = r.json()
@@ -310,19 +333,13 @@ def test_legacy_completion_upgrades_to_v1_on_profile_update(client):
 
 
 def test_minor_lose_profile_stays_maintenance_after_age_rollover(client, monkeypatch):
-    """A stored effective maintain plan must never be recomputed from intent."""
-    create_user("minor", "minor-pass-123")
+    """A stored effective maintain plan must never be recomputed from intent.
+    Minors can no longer sign up a profile, but rows from before the 18+ rule
+    exist, so this one is planted."""
+    uid = create_user("minor", "minor-pass-123")
     headers = login_headers(client, "minor", "minor-pass-123")
-    r = client.post(
-        COMPLETE_URL, headers=headers,
-        json=onboard(
-            age=17,
-            goal_type="lose",
-            goal_weight_kg=None,
-            goal_rate_kg_per_week=None,
-            safety_flags=[],
-        ),
-    )
+    plant_minor_profile(uid)
+    r = client.get(PROFILE_URL, headers=headers)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["profile"]["plan_mode"] == "maintain"
@@ -331,8 +348,6 @@ def test_minor_lose_profile_stays_maintenance_after_age_rollover(client, monkeyp
     assert body["plan"]["effective_rate_kg_per_week"] is None
     assert body["plan"]["projected_date"] is None
 
-    with sync_conn() as conn:
-        uid = user_id_of(conn, "minor")
     rollover = date.today() + timedelta(days=366)
 
     # Direct domain read with a future "today": the stored plan_mode, not the
@@ -460,22 +475,32 @@ def test_flagged_underweight_user_can_complete_to_maintenance(client, alice):
     assert body["plan"]["projected_date"] is None
 
 
-def test_minor_completes_to_maintenance(client, alice):
-    """Age < 18 forces maintenance at the HTTP boundary, not just in plan.py."""
-    r = client.post(
-        COMPLETE_URL, headers=alice,
-        json=onboard(age=17, goal_weight_kg=65, goal_rate_kg_per_week=0.25),
-    )
+@pytest.mark.parametrize("age", [13, 17])
+def test_new_profiles_are_for_adults(client, alice, age):
+    for method, url in (("post", PREVIEW_URL), ("post", COMPLETE_URL)):
+        r = getattr(client, method)(url, headers=alice, json=onboard(age=age))
+        assert r.status_code == 422, url
+        # Readable as it is: older apps let a minor get this far.
+        assert "18 or older" in r.json()["error"]["message"]
+    assert client.get(PROFILE_URL, headers=alice).json()["profile"] is None
+    _complete(client, alice, onboard(age=18))
+
+
+def test_existing_minor_keeps_data_and_diary_but_cannot_edit_the_profile(client, alice):
+    with sync_conn() as conn:
+        uid = user_id_of(conn, "alice")
+    plant_minor_profile(uid)
+    before = client.get(PROFILE_URL, headers=alice).json()
+    assert before["profile"]["plan_mode"] == "maintain"
+    r = client.put(PROFILE_URL, headers=alice, json=onboard(age=17))
+    assert r.status_code == 422
+    assert client.get(PROFILE_URL, headers=alice).json() == before
+    assert client.post(
+        "/api/v1/meals", headers=alice, json=sample_meal()
+    ).status_code == 201
+    # Entering an adult age is an ordinary edit.
+    r = client.put(PROFILE_URL, headers=alice, json=onboard(age=18))
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["profile"]["birth_year"] == date.today().year - 17
-    assert body["profile"]["goal_type"] == "lose"  # intent preserved
-    assert body["profile"]["plan_mode"] == "maintain"
-    assert body["profile"]["goal_weight_kg"] is None
-    assert body["profile"]["goal_rate_kg_per_week"] is None
-    assert body["profile"]["safety_flags"] == []
-    assert body["plan"]["effective_rate_kg_per_week"] is None
-    assert body["plan"]["projected_date"] is None
 
 
 def test_update_recomputes_source_calculated_unless_targets_supplied(client, alice):
@@ -768,6 +793,7 @@ def test_admin_list_shows_pending_done_and_legacy_without_profile_fields(client,
             (legacy_id,),
         )
     done_headers = login_headers(client, "doneuser", "doneuser-pass-1")
+    grant_health_consent(client, done_headers)
     _complete(client, done_headers)
 
     r = client.get("/api/v1/admin/users?limit=100", headers=auth)

@@ -34,6 +34,7 @@ from datetime import date as date_type
 from datetime import datetime, time as time_type, timedelta, timezone
 
 from . import off_rules
+from .config import get_settings
 
 # Meal type is NOT stored — it is derived from `time` at read time, exactly as
 # the Express backend did. Bands are half-open on the hour, inclusive of the
@@ -119,6 +120,24 @@ class MealUnknownFood(MealError):
     def __init__(self, food_ids):
         self.food_ids = sorted({int(i) for i in food_ids if i is not None})
         super().__init__(f"unknown food ids: {self.food_ids}")
+
+
+class MealQuotaExceeded(MealError):
+    def __init__(self, limit: int):
+        super().__init__(f"meal storage limit reached ({limit})")
+        self.limit = limit
+
+
+async def enforce_meal_quota(conn, user_id: int) -> None:
+    """Bound what one account can store. Every INSERT INTO meals on the request
+    path calls this first (pinned by tests/test_abuse_limits.py). A soft
+    check-then-insert like the other quotas."""
+    limit = get_settings().max_meals_per_user
+    cur = await conn.execute(
+        "SELECT count(*) AS n FROM meals WHERE user_id = %s", (user_id,)
+    )
+    if (await cur.fetchone())["n"] >= limit:
+        raise MealQuotaExceeded(limit)
 
 
 class InvalidMeal(MealError):
@@ -401,6 +420,7 @@ async def create_meal(conn, user_id: int, data: dict, now=None) -> dict:
     compat release (docs/STACK.md §4)."""
     now = now or now_utc()
     values = [_coerce(col, data.get(col)) for col in MEAL_COLUMNS]
+    await enforce_meal_quota(conn, user_id)
     async with conn.transaction():
         cur = await conn.execute(
             "INSERT INTO meals (user_id, date, time, meal_name, quantity, unit, calories, protein,"
@@ -674,6 +694,7 @@ async def create_meal_v2(conn, user_id: int, data: dict, lang: str = "en",
         parse_time(data["time"]) if data.get("time")
         else now.time().replace(microsecond=0)
     )
+    await enforce_meal_quota(conn, user_id)
     async with conn.transaction():
         cur = await conn.execute(
             "INSERT INTO meals (user_id, date, time, meal_name, quantity, unit,"
@@ -774,6 +795,7 @@ async def relog_meal(conn, user_id: int, meal_id: int, date: str | None = None,
     ]
     mirrors = _mirror_values(source["meal_name"], item_rows, totals)
     time_value = now.time().replace(microsecond=0)
+    await enforce_meal_quota(conn, user_id)
     async with conn.transaction():
         cur = await conn.execute(
             "INSERT INTO meals (user_id, date, time, meal_name, quantity, unit,"

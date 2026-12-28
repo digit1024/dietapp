@@ -17,6 +17,7 @@ from conftest import (
     DB_SCHEMA,
     TEST_DATABASE_URL,
     create_user,
+    grant_health_consent,
     login_headers,
     sample_meal,
     sync_conn,
@@ -76,6 +77,7 @@ def seed_everything(client, headers):
         json={"name": "Alice secret bowl", "servings": 1,
               "ingredients": [{"food_id": food, "grams": 50}]},
     ).status_code == 201
+    grant_health_consent(client, headers)
     assert client.post(
         "/api/v1/me/onboarding", headers=headers,
         json={"sex": "female", "age": 34, "height_cm": 171.5, "weight_kg": 66.5,
@@ -138,6 +140,7 @@ def test_deletes_everything_and_kills_every_credential(client, auth, alice):
     with sync_conn() as conn:
         for table, column in (("meals", "user_id"), ("user_settings", "user_id"),
                               ("user_profile", "user_id"), ("templates", "owner_id"),
+                              ("health_consents", "user_id"),
                               ("personal_access_tokens", "user_id")):
             assert conn.execute(
                 f"SELECT count(*) AS n FROM {table} WHERE {column} = %s", (uid,)

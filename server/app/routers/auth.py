@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Response
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from starlette.routing import Match
 
@@ -6,6 +8,8 @@ from .. import runtime_flags, users
 from ..config import get_settings
 from ..deps import (
     ACCOUNT_DELETE_LIMITER,
+    SIGNUP_LIMITER,
+    _client_ip,
     clear_login_failures,
     current_user,
     db_conn,
@@ -25,6 +29,10 @@ from ..users import User
 from .errors import error_envelope, translate_user_error
 
 router = APIRouter()
+
+log = logging.getLogger("dietapp.account")
+
+SIGNUP_WINDOW_SECONDS = 24 * 60 * 60
 
 
 class _RegistrationRoute(APIRoute):
@@ -180,6 +188,9 @@ async def delete_my_account(
         await users.delete_own_account(conn, user.id)
     except users.UserError as exc:
         raise translate_user_error(exc)
+    # Outlives the database: after restoring an older backup this line is how the
+    # operator knows which deletions to repeat (docs/PLAY_DEPLOY.md).
+    log.warning("account deleted user_id=%s", user.id)
     return Response(status_code=204)
 
 
@@ -189,21 +200,29 @@ async def registration_status():
 
     Always served, whatever the switch currently says: the client needs a
     truthful answer to choose between the signup form and the "administrator
-    disabled registration" state. It reveals ONLY the boolean — never who
-    changed it, when, or why — and `Cache-Control: no-store` comes from the /api
+    disabled registration" state, and to say whether the account will wait for
+    approval. It reveals only those two — never who changed them, when, or why — and `Cache-Control: no-store` comes from the /api
     middleware so a flip is visible immediately.
 
     The value comes from the shared resolver (runtime_flags), never from
     get_settings() directly: the env variable is only the startup default, and
     an admin override wins.
     """
-    return {"enabled": runtime_flags.registration_enabled()}
+    return {
+        "enabled": runtime_flags.registration_enabled(),
+        "approval": runtime_flags.registration_approval(),
+    }
 
 
 @registration_router.post("/register", status_code=201)
-async def register(body: RegisterIn, conn=Depends(db_conn)):
-    """Create a `pending` account that cannot log in until an admin approves
-    it (docs/REGISTRATION.md).
+async def register(body: RegisterIn, request: Request, conn=Depends(db_conn)):
+    """Create an account (docs/REGISTRATION.md). `status` in the answer says
+    whether it is usable at once (`active`, automatic approval) or waits for an
+    admin (`pending`, manual approval). Never returns a token: the client signs in
+    with the password it still has.
+
+    429 `signup_limit_reached` when this address or the whole server has used up
+    its new accounts for the day.
 
     This route only exists while self-registration is enabled — see
     `_RegistrationRoute`. The switch is resolved from runtime_flags, so it is
@@ -218,6 +237,11 @@ async def register(body: RegisterIn, conn=Depends(db_conn)):
     disabled state. That disclosure belongs to GET /registration/status alone.
     """
     settings = get_settings()
+    key = f"signup:{_client_ip(request.scope)}"
+    # Reserved up front and given back below, so parallel requests cannot share it.
+    if not SIGNUP_LIMITER.allow(key, settings.register_per_ip_max, SIGNUP_WINDOW_SECONDS):
+        raise translate_user_error(users.SignupLimitReached("per address"))
+    created = False
     try:
         row = await users.register(
             conn,
@@ -226,7 +250,12 @@ async def register(body: RegisterIn, conn=Depends(db_conn)):
             email=body.email,
             captcha_token=body.captcha_token,
             settings=settings,
+            auto_approve=runtime_flags.registration_approval() == "automatic",
         )
+        created = True
     except users.UserError as exc:
         raise translate_user_error(exc)
+    finally:
+        if not created:
+            SIGNUP_LIMITER.refund(key)
     return users.account_dict(row)

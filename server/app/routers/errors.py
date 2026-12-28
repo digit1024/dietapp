@@ -66,6 +66,16 @@ def translate_user_error(exc: users.UserError) -> HTTPException:
             "Username already exists" if exc.field == "username" else "Email already in use"
         )
         return HTTPException(409, error_envelope("conflict", message, {"field": exc.field}))
+    if isinstance(exc, users.SignupLimitReached):
+        return HTTPException(
+            429,
+            error_envelope(
+                "signup_limit_reached",
+                "No more new accounts can be created right now. Please try again"
+                " tomorrow.",
+            ),
+            headers={"Cache-Control": "no-store", "Retry-After": "3600"},
+        )
     if isinstance(exc, users.InvalidCredentials):
         return HTTPException(401, error_envelope("unauthorized", "Invalid credentials"))
     if isinstance(exc, users.AccountNotActive):
@@ -105,6 +115,26 @@ def translate_profile_error(exc: profile.ProfileError) -> HTTPException:
         return HTTPException(
             409, error_envelope("not_onboarded", "Onboarding has not been completed")
         )
+    if isinstance(exc, profile.HealthConsentRequired):
+        # Older apps show this message as it is, so it says what to do.
+        return HTTPException(
+            403,
+            error_envelope(
+                "health_consent_required",
+                "Your consent to storing health data is needed first. Update the"
+                " app, or use the web version, to review it. Your diary still works.",
+                {"version": profile.HEALTH_CONSENT_VERSION},
+            ),
+        )
+    if isinstance(exc, profile.ConsentVersionMismatch):
+        return HTTPException(
+            409,
+            error_envelope(
+                "consent_version_mismatch",
+                "The consent text has changed. Update the app and try again.",
+                {"version": profile.HEALTH_CONSENT_VERSION},
+            ),
+        )
     if isinstance(exc, profile.SafetyOverrideCustomTargets):
         return HTTPException(
             422,
@@ -137,6 +167,15 @@ def translate_token_error(exc: tokens.TokenError) -> HTTPException:
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))
 
 
+def meal_quota_http(exc: aggregate.MealQuotaExceeded) -> HTTPException:
+    return HTTPException(
+        409,
+        error_envelope(
+            "quota_exceeded", "Meal storage limit reached", {"limit": exc.limit}
+        ),
+    )
+
+
 def translate_template_error(exc: Exception) -> HTTPException:
     """Template-domain errors → HTTP (P6a rename of translate_recipe_error;
     the ENVELOPES are unchanged — old clients keep their codes). Nothing here
@@ -152,6 +191,8 @@ def translate_template_error(exc: Exception) -> HTTPException:
       limit; the users.max_private_recipes column name predates the rename)
     * anything else from the domain validator: 422 `validation_error`
     """
+    if isinstance(exc, aggregate.MealQuotaExceeded):
+        return meal_quota_http(exc)
     if isinstance(exc, (templates.QuotaExceeded,)):
         return HTTPException(
             409,
