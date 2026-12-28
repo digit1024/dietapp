@@ -210,6 +210,15 @@ class SlidingWindowLimiter:
                     return max(1, math.ceil(hits[0] - cutoff))
         return max(1, math.ceil(window))
 
+    def refund(self, key: str) -> None:
+        """Take back the newest hit of an allow() that turned out not to count,
+        so a failure-only budget can still be reserved up front."""
+        with self._lock:
+            hits = self._hits.get(key)
+            if hits:
+                hits.pop()
+                self._evict_empty_locked(key, hits)
+
     def clear_key(self, key: str) -> None:
         with self._lock:
             self._hits.pop(key, None)
@@ -253,6 +262,8 @@ CUSTOM_FOOD_LIMITER = SlidingWindowLimiter()
 # id like the others; /log is deliberately NOT on this key (diary writes
 # ride their own path and legit logging is frequent).
 TEMPLATE_WRITE_LIMITER = SlidingWindowLimiter()
+# OAuth/MCP budgets (routers/oauth.py), keyed "<endpoint>:<ip>" or "mcp:<user>".
+OAUTH_LIMITER = SlidingWindowLimiter()
 
 
 def reset_rate_limits() -> None:
@@ -265,6 +276,7 @@ def reset_rate_limits() -> None:
     SCAN_MISS_LIMITER.reset()
     CUSTOM_FOOD_LIMITER.reset()
     TEMPLATE_WRITE_LIMITER.reset()
+    OAUTH_LIMITER.reset()
 
 
 def _login_fail_key(username: str) -> str:

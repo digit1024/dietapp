@@ -33,7 +33,6 @@ from app.db import (
     EXIT_DATA,
     _alembic_config,
     _current_revision,
-    _head_revision,
 )
 
 MIG_DB = f"dietapp_p6a_mig_{os.getpid()}"
@@ -267,8 +266,8 @@ def test_rename_preserves_fks_and_downgrades(mig_db):
                      " '2024-05-09', '08:00', 'anchor', 100, 'g', 100)")
     meals_before = _dump_meals(mig_db)
 
-    _to(mig_db, "head")
-    assert _current_revision(_settings(mig_db)) == _head_revision(_settings(mig_db))
+    _to(mig_db, "0012")
+    assert _current_revision(_settings(mig_db)) == "0012"
     with _conn(mig_db) as conn:
         assert conn.execute("SELECT template_id, food_id, grams"
                             " FROM template_items").fetchone() == (rid, fid, 100.0)
@@ -298,7 +297,7 @@ def test_rename_preserves_fks_and_downgrades(mig_db):
         # single-item shape the downgrade requires
         conn.execute("DELETE FROM meal_items WHERE label = 'x'")
 
-    _down(mig_db, 1)  # head -> 0011: pure rename undo, data intact
+    _down(mig_db, 1)  # 0012 -> 0011: pure rename undo, data intact
     with _conn(mig_db) as conn:
         # the line was deleted above (the FK probe); the TABLE is back
         assert conn.execute("SELECT recipe_id FROM recipe_ingredients") \
@@ -312,7 +311,7 @@ def test_rename_preserves_fks_and_downgrades(mig_db):
 
 
 def test_downgrade_refuses_multi_item_meals(mig_db, capsys):
-    _to(mig_db, "head")
+    _to(mig_db, "0012")
     with _conn(mig_db) as conn:
         conn.execute("INSERT INTO users (id, username, password_hash)"
                      " OVERRIDING SYSTEM VALUE SELECT 9, 'u9', 'x'")

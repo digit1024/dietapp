@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -94,7 +94,9 @@ async def lifespan(app: FastAPI):
             # (public status, admin, flag-gated /register) resolves through the
             # in-process cache this fills.
             await load_runtime_flags(conn)
-        yield
+        mcp = getattr(app.state, "mcp", None)
+        async with mcp.run() if mcp else nullcontext():
+            yield
     finally:
         await close_pool()
 
@@ -236,6 +238,13 @@ def create_app() -> FastAPI:
             content=INTERNAL_ERROR_BODY,
             headers={**SECURITY_HEADERS, "Cache-Control": "no-store"},
         )
+
+    # Remote MCP + its OAuth server (docs/MCP.md). Imported and mounted only
+    # when enabled, and BEFORE the SPA catch-all so that cannot swallow them.
+    if settings.mcp_enabled:
+        from .routers import oauth as oauth_router
+
+        app.state.mcp = oauth_router.install(app, settings)
 
     static = Path(settings.static_dir)
     if static.is_dir():

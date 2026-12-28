@@ -402,6 +402,40 @@ endpoints (the test suite reads the in-process `app.openapi()` directly).
 
 ---
 
+## 9a. Remote MCP server for Claude
+
+Optional and off by default. Set `MCP_ENABLED=true` and `MCP_PUBLIC_URL` in
+`.env`; setup, proxy requirements and rate-limit behaviour: [MCP.md](MCP.md).
+Migration `0013` (new tables only) runs at startup either way. Turning MCP off
+needs only `MCP_ENABLED=false` and a redeploy.
+
+### Rolling back past `0013`
+
+An image from before `0013` **does not start** against a migrated database
+(`Can't locate revision identified by '0013'`). Downgrade first, using the NEW
+image (the old one does not contain the script). This drops the MCP tables, so
+every Claude connection has to sign in again and `request_id` history is lost;
+meals are untouched.
+
+```bash
+docker exec dietapp-server alembic downgrade 0012   # new container still running
+# then immediately deploy the old image; a restart of the new one upgrades again
+```
+
+With the home-lab compose file, if the previous image was tagged before the
+upgrade (`docker tag dietapp-server:lab dietapp-server:pre-mcp`):
+
+```bash
+docker tag dietapp-server:pre-mcp dietapp-server:lab
+local/deploy.sh --no-build --skip-web
+```
+
+If the new container cannot run, do the downgrade in a one-off container of the
+new image with the same `DATABASE_URL` and network
+(`docker run --rm --env-file … --network … <new-image> alembic downgrade 0012`).
+
+---
+
 ## 10. First-run onboarding
 
 `ONBOARDING_REQUIRED` (default `true`) controls the **client-side redirect**

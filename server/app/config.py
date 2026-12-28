@@ -1,7 +1,8 @@
 import re
 from functools import lru_cache
+from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # db_schema is interpolated into DDL and into the libpq `options` string, so it
@@ -158,6 +159,34 @@ class Settings(BaseSettings):
     # rides the meal-path budget, not this one.
     template_write_rate_max: int = Field(default=30, ge=1)
 
+    # Remote MCP server at /mcp with its own OAuth 2.1 authorization server
+    # (docs/MCP.md). OFF by default: while false none of those routes exist.
+    mcp_enabled: bool = False
+    # Public origin clients use, e.g. https://diet.example.com. It is the OAuth
+    # issuer and the base of the MCP resource identifier, and is NEVER derived
+    # from request headers. Required when mcp_enabled.
+    mcp_public_url: str = ""
+    # Redirect URIs a client may use (comma-separated, exact match). Loopback
+    # http entries match any port (RFC 8252 §7.3).
+    mcp_redirect_uris: str = (
+        "https://claude.ai/api/mcp/auth_callback,"
+        "http://localhost/callback,http://127.0.0.1/callback"
+    )
+    # Hosts whose Client ID Metadata Documents the server will fetch
+    # (comma-separated). Empty disables CIMD; clients then use DCR.
+    mcp_cimd_hosts: str = "claude.ai"
+    mcp_access_token_ttl_seconds: int = Field(default=3600, ge=60)
+    # Each refresh token's lifetime; rotation issues a fresh one.
+    mcp_refresh_token_ttl_seconds: int = Field(default=30 * 86400, ge=60)
+    # Absolute lifetime of one user consent, after which sign-in is required.
+    mcp_grant_ttl_seconds: int = Field(default=90 * 86400, ge=60)
+    # Ceiling on stored dynamically registered clients, and the per-IP
+    # registration budget over rate_limit_window_seconds.
+    mcp_max_clients: int = Field(default=200, ge=1)
+    mcp_register_rate_max: int = Field(default=20, ge=1)
+    # Per-IP budget of FAILED or unauthenticated /mcp requests over the window.
+    mcp_auth_fail_rate_max: int = Field(default=30, ge=1)
+
     @field_validator("db_schema")
     @classmethod
     def _validate_db_schema(cls, v: str) -> str:
@@ -189,6 +218,36 @@ class Settings(BaseSettings):
                     "lang_market_map values must be country codes or null"
                 )
         return out
+
+    @model_validator(mode="after")
+    def _validate_mcp(self):
+        if not self.mcp_enabled:
+            return self
+        url = urlsplit(self.mcp_public_url.rstrip("/"))
+        local = url.hostname in ("localhost", "127.0.0.1")
+        if (
+            not url.hostname
+            or not (url.scheme == "https" or (url.scheme == "http" and local))
+            or url.path or url.query or url.fragment or "@" in url.netloc
+        ):
+            raise ValueError(
+                "mcp_public_url must be an https origin without a path, e.g."
+                " https://diet.example.com (http only for localhost)"
+            )
+        self.mcp_public_url = f"{url.scheme}://{url.netloc.lower()}"
+        return self
+
+    @property
+    def mcp_resource_url(self) -> str:
+        return f"{self.mcp_public_url}/mcp"
+
+    @property
+    def mcp_redirect_uri_list(self) -> list[str]:
+        return [u.strip() for u in self.mcp_redirect_uris.split(",") if u.strip()]
+
+    @property
+    def mcp_cimd_host_list(self) -> list[str]:
+        return [h.strip().lower() for h in self.mcp_cimd_hosts.split(",") if h.strip()]
 
     @property
     def lang_market(self) -> dict[str, str | None]:

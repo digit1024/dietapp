@@ -73,6 +73,8 @@ os.environ["LOGIN_FAIL_THROTTLE_MAX"] = "5"
 # settings copy on to exercise the enabled path.
 os.environ["REGISTRATION_ENABLED"] = "false"
 os.environ["CORS_ORIGINS"] = ""
+# A developer .env may enable MCP; the suite's default app must not.
+os.environ["MCP_ENABLED"] = "false"
 # PAT minting is throttled per user in production; relax it for the suite so a
 # test exercising the active-token cap is not rate-limited first. The throttle
 # itself is tested explicitly with a patched settings object.

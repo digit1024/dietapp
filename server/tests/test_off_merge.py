@@ -613,14 +613,14 @@ def test_head_gate_refuses_pre_composite_revisions(scratch_db, tmp_path, capsys)
     _write_batch(tmp_path, "off-gateA-20261219", [("4000000000017", "Gate")])
     with psycopg.connect(SCRATCH_URL, autocommit=True) as c:
         c.execute("UPDATE alembic_version SET version_num = '0011'"
-                  " WHERE version_num = '0012'")
+                  " WHERE version_num = '0013'")
     with pytest.raises(SystemExit) as exc:
         _load(tmp_path)
     assert exc.value.code != 0
     err = capsys.readouterr().err
     assert "accepts ONLY" in err and "0012+" in err, err
     with psycopg.connect(SCRATCH_URL, autocommit=True) as c:
-        c.execute("UPDATE alembic_version SET version_num = '0012'"
+        c.execute("UPDATE alembic_version SET version_num = '0013'"
                   " WHERE version_num = '0011'")
     # the SAME command with the accepted head sails past the gate — the next
     # failure (verify-only stops before any write) proves the gate spoke only

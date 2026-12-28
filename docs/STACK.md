@@ -78,6 +78,13 @@ models.py deps.py         security.py  security.py     off_rules.py (pure)
            config.py
 ```
 
+The remote MCP server (off by default, [docs/MCP.md](MCP.md)) adds
+`routers/oauth.py` → `oauth.py` (OAuth storage and policy, the SDK's provider
+interface) / `mcp_tools.py` (tools over `aggregate` and `foods`) / `cimd.py`
+(guarded client-metadata fetch). None of them imports FastAPI, and none is
+imported while `MCP_ENABLED` is false. Its routes speak the OAuth and MCP wire
+formats, not the §4 envelope.
+
 `routers/errors.py` is a thin translation layer (users/recipes/tokens/profile-
 domain error → the standard envelope); it is part of `routers/` and imports
 only `users`, `recipes`, `tokens`, `profile` and `fastapi`.
@@ -1516,6 +1523,7 @@ Riverpod 3 removed `StateProvider` and `StateNotifierProvider`. The rules:
 | Pydantic | `>=2.14.4` | v2 API only — no v1 shims |
 | pydantic-settings | `>=2.16.3` | |
 | PyJWT | `>=2.15.1` | |
+| mcp | `>=2.4.1` | official MCP SDK: `/mcp` transport + OAuth protocol handlers (docs/MCP.md) |
 | psycopg | `>=3.2.0` | `[binary,pool]` extras — async driver + `psycopg_pool` |
 | Alembic | `>=1.16.0` | migrations; async env.py |
 | SQLAlchemy | `>=2.0.36` | `[asyncio]` — **Alembic env only**, never app queries |
