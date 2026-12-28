@@ -8,6 +8,18 @@
 > see §2.1). Read this before enabling registration on any internet-reachable
 > deployment. For what actually runs today, see §2 and docs/STACK.md §5.
 
+> **Update 2026-12-28 (owner decision): approval is a setting.** The server now has an
+> approval mode, `manual` (default, everything below) or `automatic`: a new account is
+> active at once and the app signs it in. `GET /registration/status` and the admin
+> endpoint return `{"enabled", "approval"}`; the admin panel changes both immediately;
+> `REGISTRATION_APPROVAL` is only the first-time default. Accounts already pending stay
+> pending. Where this document says "do not auto-approve", that decision was replaced
+> for the public server, with these limits instead: `REGISTER_PER_IP_MAX` accounts per
+> address and `REGISTER_DAILY_MAX` on the whole server in 24 hours (429
+> `signup_limit_reached`), the login attempt budget, reserved names, names that differ
+> only by case, and per-account storage limits. The per-address limit needs a correct
+> client address (DEPLOY §8). Captcha and email confirmation are still stubs.
+
 Companion to [STACK.md](STACK.md) (conventions), [DEPLOY.md](DEPLOY.md)
 (operations), [REGISTRATION_FLOWS.md](REGISTRATION_FLOWS.md) (intended UX), and
 [BRAND_AND_GRAPHIC_GUIDELINES.md](BRAND_AND_GRAPHIC_GUIDELINES.md) (visual

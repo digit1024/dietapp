@@ -247,6 +247,18 @@ GET /healthz  →  200 {"ok": true, "version": "1.0.0"}
 Unauthenticated, mounted **outside** `/api/v1`, `Cache-Control: no-store`.
 There is no `/health` and no `/api-docs*`.
 
+### Health-data consent and age
+
+`GET /me/profile` carries `health_consent: {granted, version, granted_at,
+current_version}`. `POST /me/health-consent {version}` records consent to the current
+text (409 `consent_version_mismatch` for any other), `DELETE` withdraws it (204): the
+health profile and derived targets go, meals stay, and the account keeps the completed
+"legacy" state. `profile.HEALTH_CONSENT_VERSION` and the app's `healthConsentVersion`
+move together; raising them asks everybody again. Preview, completion and update need
+the consent (403 `health_consent_required`), so an older app shows a readable message.
+`POST /me/onboarding/skip` finishes setup without a profile. The age rule
+(`profile.MIN_AGE`, 18) applies to writes only.
+
 ### Public pages
 
 `GET /privacy` and `GET /delete-account` (`routers/legal.py`) serve the
@@ -1071,12 +1083,13 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   existing row), and after that the stored override WINS across restarts.
   `app/runtime_flags.py` is the single resolver every caller uses — the flag-
   gated route, the public status read, and the admin control:
-  - `GET /api/v1/registration/status` → `{"enabled": bool}`. Public,
+  - `GET /api/v1/registration/status` → `{"enabled": bool, "approval": "manual" |
+    "automatic"}`. Public,
     unauthenticated, always served whatever the switch says, `Cache-Control:
-    no-store` from the `/api` middleware. It reveals ONLY the boolean — never
-    who changed it, when, or why.
+    no-store` from the `/api` middleware. It reveals ONLY those two — never
+    who changed them, when, or why.
   - `GET` / `POST /api/v1/admin/registration` (admin, `require_admin`) →
-    `{"enabled": bool}`. `POST` with `{"enabled": bool}` upserts the row and
+    the same shape. `POST` with `{"enabled": bool, "approval"?}` upserts the row and
     writes one `admin_audit_log` row (`registration.enable` /
     `registration.disable`, `target_user_id` NULL, detail `enabled=true|false`)
     in the SAME transaction; the in-process value is replaced only after the
@@ -1084,7 +1097,8 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   While off, `POST /api/v1/register` answers `404` exactly like an unknown route
   and is absent from `/openapi.json` — the status endpoint is the ONLY disclosure
   of the state, never the register route. When enabled it creates a `pending`
-  account that cannot log in until an admin approves it. The captcha and
+  account that cannot log in until an admin approves it, or an active one when the
+  approval mode is `automatic` (docs/REGISTRATION.md, update note). The captcha and
   email-confirmation steps are documented stubs (`users.verify_captcha`,
   `users.queue_email_confirmation`) — **do not enable publicly until they are
   implemented.** The resolved value is cached in-process (exact for the
@@ -1100,7 +1114,7 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
 - Rate limiting is mandatory, not optional. P6c: EVERY rate ceiling in
   `config.Settings` (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS`,
   `LOGIN_RATE_LIMIT_MAX`, `LOGIN_FAIL_THROTTLE_MAX`, `PAT_CREATE_RATE_MAX`,
-  `ACCOUNT_DELETE_RATE_MAX`, `SCAN_MISS_RATE_MAX`, `CUSTOM_FOOD_RATE_MAX`, `TEMPLATE_WRITE_RATE_MAX`)
+  `ACCOUNT_DELETE_RATE_MAX`, `REGISTER_PER_IP_MAX`, `REGISTER_DAILY_MAX`, `SCAN_MISS_RATE_MAX`, `CUSTOM_FOOD_RATE_MAX`, `TEMPLATE_WRITE_RATE_MAX`)
   validates `ge=1` — a 0 budget would SILENTLY block every request in its
   class, so an invalid value fails startup rather than shipping a self-DoS.
   A global per-client-IP limit on
@@ -1111,6 +1125,10 @@ factory Meal.fromJson(Map<String, dynamic> j) => Meal(
   budget under its own key space. All in-process (single container) by design;
   if the service is ever scaled out, move it to a shared store before adding
   replicas.
+- **What one account can store** is bounded: `MAX_MEALS_PER_USER` (20 000; 409
+  `quota_exceeded` on every way to add a meal, MCP included) with at most 50 items and
+  2 000 characters of notes each, 500 custom foods, 500 templates, 20 active tokens and
+  100 revoked ones. Scan misses are anonymous and limited by rate only.
 - **The per-IP buckets key on the socket peer, never on a request header.**
   `deps._client_ip` reads `scope["client"]` and ignores `X-Forwarded-For` —
   but uvicorn rewrites `scope["client"]` *from* that header when proxy headers

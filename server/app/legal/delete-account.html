@@ -46,8 +46,9 @@ account</strong>.</p>
 first-time setup, use the account icon at the top right.</p>
 
 <h2 id="email">By email</h2>
-<p>Use this if you cannot sign in: your account is <strong>still waiting for
-approval</strong>, is suspended, or you have forgotten your password.</p>
+<p>Use this if you cannot sign in: you have forgotten your password (it cannot be reset
+automatically), or your account is suspended or <strong>still waiting for
+approval</strong>.</p>
 <p>Write to <a href="mailto:mb.michal.banas@gmail.com">mb.michal.banas@gmail.com</a> with the subject "Delete my Diet Tracker account"
 and tell us your username. If you gave an email address when registering, write from that
 address; otherwise tell us roughly when you registered, so that we can check the account
@@ -56,16 +57,17 @@ is yours. <strong>Never send your password.</strong> We answer within
 
 <div class="card">
 <p><strong>Using your own or someone else's server?</strong> This page covers our public
-server. The steps in the app work on any up-to-date Diet Tracker server, but we cannot
+server, run by Michał Banaś. The steps in the app work on any up-to-date Diet Tracker server, but we cannot
 see or delete data held on servers we do not run. Ask that server's operator.</p>
 </div>
 
 <h2>What is deleted</h2>
 <ul>
 <li>Your username, email address and password hash</li>
-<li>Your profile and body data, goals and settings</li>
+<li>Your health profile, your consent, goals and settings</li>
 <li>All meals and notes, saved meals and foods you added</li>
-<li>Your API tokens; every signed-in device is signed out</li>
+<li>Your API tokens and connections to AI assistants; every signed-in device is signed
+out</li>
 </ul>
 
 <h2>What remains, and for how long</h2>
@@ -75,15 +77,17 @@ what was deleted. If we delete the account for you after an email, the entry
 also contains your username.</li>
 <li>Numbers of barcodes the server did not recognise. They were never linked to your
 account. There is no fixed period for deleting them.</li>
-<li>Server access logs (IP address and requested addresses): <mark>LOG_RETENTION_TODO</mark>.</li>
-<li>Database backups: <mark>BACKUP_RETENTION_TODO</mark>.</li>
+<li>Server logs (IP address, requested addresses, and a line with your former account
+number): at most 30 days.</li>
+<li>Database backups: your deleted account can remain in them until they expire, after 14
+days. If we have to restore a backup, we delete your account again.</li>
 <li>Your email to us, if you wrote one: <mark>EMAIL_RETENTION_TODO</mark>.</li>
 </ul>
 
 <h2>Deleting only some data</h2>
 <p>You can keep the account and delete single meals, saved meals and custom foods in the
-app. <strong>Settings → Your plan → Reset setup</strong> removes your profile and body
-data and keeps your meals.</p>
+app. <strong>Settings → Health data → Withdraw consent and delete</strong> removes your
+health profile and keeps your meals.</p>
 
 <p class="muted">More detail: <a href="/privacy">privacy policy</a>.</p>
 </main>

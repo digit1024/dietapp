@@ -19,6 +19,8 @@ Every route that takes body data (completion, preview, update) answers 403
 ``health_consent_required`` until the consent is on file.
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, Response
 
 from .. import profile
@@ -29,6 +31,8 @@ from ..users import User
 from .errors import translate_profile_error
 
 router = APIRouter()
+
+log = logging.getLogger("dietapp.account")
 
 
 def _data(body: OnboardingIn) -> dict:
@@ -133,6 +137,8 @@ async def withdraw_health_consent(
 ):
     """Withdraw consent and delete the health profile. Meals stay. Idempotent."""
     await profile.withdraw_consent(conn, user.id)
+    # Repeated by the operator after restoring an older backup, like a deletion.
+    log.warning("health consent withdrawn user_id=%s", user.id)
     return Response(status_code=204)
 
 

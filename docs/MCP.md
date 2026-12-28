@@ -83,7 +83,8 @@ have that, set `MCP_CIMD_HOSTS=` and Claude registers dynamically instead.
   A consent lasts at most 90 days (`MCP_GRANT_TTL_SECONDS`).
 - **Separation**: OAuth tokens do not work on `/api/v1`; login JWTs do not work
   on `/mcp`; PATs work on both.
-- **Account changes**: suspension and deletion apply on the next request. A
+- **Account changes**: suspension and deletion apply on the next request, and
+  deleting the account deletes its grants, codes and tokens. A
   password change does not revoke OAuth grants, just as it does not revoke
   sessions or PATs.
 - **Ending access**: removing the connector in Claude revokes if the client
@@ -98,7 +99,8 @@ have that, set `MCP_CIMD_HOSTS=` and Claude registers dynamically instead.
 
 Limits are in-process and, except where noted, keyed on the socket peer. Behind
 a tunnel or docker proxy without `TRUST_PROXY_HEADERS` / `FORWARDED_ALLOW_IPS`
-([DEPLOY §8](DEPLOY.md)), **every visitor shares one address**:
+([DEPLOY §8](DEPLOY.md)), **every visitor shares one address**. Setting both, as in
+[PLAY_DEPLOY §2](PLAY_DEPLOY.md), removes every effect in the last column:
 
 | Budget | Key | Shared-IP effect |
 |---|---|---|

@@ -34,13 +34,14 @@ the app and its server store, where the data goes and how to delete it.</p>
 <div class="card">
 <p><strong>In short.</strong> Your diary is stored on the server you sign in to, so
 that it works on all your devices. There are no ads, no advertising ID, no location
-access and no sale of data. The barcode scanner uses a Google library that sends
+access and no sale of data. We ask for your consent before
+storing health data, and you can withdraw it. The barcode scanner uses a Google library that sends
 Google technical usage data. You can delete your account and its data in the app at
 any time.</p>
 </div>
 
 <h2>Who is responsible</h2>
-<p>The app and its default public server are run by <mark>DEVELOPER_NAME_TODO</mark>.
+<p>The app and its default public server are run by Michał Banaś, who is responsible for your data there (the controller).
 Contact: <a href="mailto:mb.michal.banas@gmail.com">mb.michal.banas@gmail.com</a>.</p>
 <p><strong>Self-hosted servers.</strong> Diet Tracker's server is open source, and you
 can point the app at a different one (the server address on the sign-in screen or in
@@ -54,17 +55,22 @@ public server only.</p>
 <tr><th>Data</th><th>Details</th><th>Why</th></tr>
 <tr><td>Account</td><td>Username, optional email address, password (only as a salted
 hash), account status and dates</td><td>Signing in, reviewing new accounts,
-answering your requests. The app sends no marketing email.</td></tr>
+answering your requests. The app itself sends no email.</td></tr>
 <tr><td>Profile and health data</td><td>Sex, year of birth (worked out from the age you
 enter), height, weight, activity level, weight goal and pace, diet style. If you choose
-to tell us: pregnancy or breastfeeding, or a history of an eating disorder.</td>
+to tell us: pregnancy or breastfeeding, or a history of an eating disorder.
+<strong>Stored only with your explicit consent.</strong></td>
 <td>Calculating your calorie and nutrient targets. The last two only switch off
-calorie-deficit plans.</td></tr>
+calorie-deficit plans; you can answer "prefer not to say".</td></tr>
 <tr><td>Food diary</td><td>Meals with date, time, foods, amounts, nutrients and your
 notes; your saved meals; foods you add yourself</td><td>The diary, summaries and
 suggestions from your own history</td></tr>
 <tr><td>Settings</td><td>Daily goals, theme, units, search language, first day of the
 week</td><td>The same settings on every device</td></tr>
+<tr><td>Consent</td><td>When you agreed to the storage of health data, and to which
+version of the text</td><td>Proof of your consent</td></tr>
+<tr><td>Connected apps</td><td>Only if you connect one: which app, when, and hashes of
+its access keys</td><td>Letting that app reach your diary</td></tr>
 <tr><td>API tokens</td><td>Only if you create them: the name, a hash of the token, and
 when it was created and last used</td><td>Letting your own tools reach your account</td></tr>
 <tr><td>Unknown barcodes</td><td>The barcode number, a country guessed from your search
@@ -76,15 +82,49 @@ suspending an account, with the reason they gave</td><td>Accountability</td></tr
 includes the text of food searches and scanned barcode numbers</td><td>Security and
 fault finding</td></tr>
 </table></div>
-<p>IP addresses are also held in memory for a short time to limit repeated requests.</p>
+<p>IP addresses are also held in memory for up to a day to limit repeated requests and
+sign-ups.</p>
+
+<h2 id="consent">Consent to health data</h2>
+<p>Before the first question about your body, the app asks whether you agree. You can use
+the diary without agreeing; you then get general targets instead of calculated ones. You
+can withdraw at any time in <strong>Settings → Health data</strong>. That deletes your
+health profile and the targets based on it, and keeps your meals. It does not make earlier
+use unlawful.</p>
+<p>We use the other data because the app cannot work without it (your account and diary),
+and because we have a legitimate interest in keeping the server secure (logs and
+limits).</p>
 
 <h2>Who can see it</h2>
 <p>Other users cannot see your diary, profile, saved meals or custom foods. In the app,
 an administrator sees your username, email, account status and dates, whether setup is
 finished, and how many meals you have logged, but not their content. Whoever operates
 the server has technical access to its database.</p>
-<p>Our public server is hosted by <mark>HOSTING_PROVIDER_TODO</mark>. We do not sell your data
-or give it to anyone else, unless the law requires it.</p>
+<p>Our public server is the developer's own machine at home, reached through
+<strong>Cloudflare</strong>. All traffic between you and the server passes through
+Cloudflare, which decrypts it, protects the server and passes it on. Cloudflare therefore
+handles your IP address and everything sent, on our behalf, and may do so in other
+countries. See
+<a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.</p>
+<p>We do not sell your data or give it to anyone else, unless you connect an app yourself
+(next section) or the law requires it.</p>
+
+<h2 id="connected-apps">AI assistants and other apps you connect</h2>
+<p>You can connect an AI assistant such as Claude to your diary. This happens only if you
+set it up yourself, sign in and choose <strong>Allow</strong>. A connected assistant can:</p>
+<ul>
+<li>search foods, including the ones you added,</li>
+<li>read the meals and totals of any day,</li>
+<li>add meals.</li>
+</ul>
+<p>It cannot see your profile and body data, email or password, and it cannot change or
+delete meals. What it reads goes to the company behind it (for Claude, Anthropic) and is
+then covered by that company's policy. Remove the connection in the assistant to end it. It
+also ends when you delete your account, and after 90 days at the latest unless you allow it
+again. If you cannot remove it, write to us.</p>
+<p>An <strong>API token</strong> you create under Settings is different: whoever has it can
+do everything in your account that does not ask for your password, including reading your
+health profile. Revoke it in the same place.</p>
 
 <h2>What the app sends to other companies</h2>
 <h3>Google ML Kit (barcode scanner, Android)</h3>
@@ -119,31 +159,33 @@ API tokens are stored as hashes. No system is perfectly secure.</p>
 <h2>How long it is kept</h2>
 <ul>
 <li>Account, profile and diary: until you delete them or your account.</li>
+<li>Health profile: until you delete it, withdraw consent or delete your account.</li>
 <li>Unknown barcodes (anonymous): no fixed period. They are not deleted automatically;
 we clear old entries from time to time.</li>
-<li>Server access logs: <mark>LOG_RETENTION_TODO</mark>.</li>
-<li>Database backups: <mark>BACKUP_RETENTION_TODO</mark>. Deleted data disappears from
-backups when they expire.</li>
+<li>Server logs: at most 30 days.</li>
+<li>Database backups: 14 days. Data you delete, or a deleted account, can remain in backups
+until they expire. If we ever have to restore a backup, we repeat the deletions made since
+then.</li>
 </ul>
 
 <h2 id="delete">Deleting your account</h2>
 <p>In the app: <strong>Settings → Account → Delete account</strong>. This immediately
-deletes your account, email, profile, goals, meals, saved meals, custom foods and API
-tokens. What remains is one administration-log entry with your former account number and
+deletes your account, email, profile, consent, goals, meals, saved meals, custom foods, API
+tokens and connections to other apps. What remains is one administration-log entry with your former account number and
 counts of what was deleted, the anonymous unknown barcodes, and access logs and backups
 for the periods above. If you no longer have the app, see
 <a href="/delete-account">how to delete your account without it</a>.</p>
 
 <h2>Your choices and rights</h2>
-<p>Email, the pregnancy and eating-disorder questions, notes and the camera are optional.
+<p>Email, the whole health profile, notes and the camera are optional.
 You can correct your profile and meals in the app. Depending on where you live, you may
 have the right to get a copy of your data, to have it corrected or deleted, to object to
-its use, and to complain to a data protection authority. Write to
+its use, and to complain to the data protection authority where you live. Write to
 <a href="mailto:mb.michal.banas@gmail.com">mb.michal.banas@gmail.com</a>.</p>
 
 <h2>Age</h2>
-<p>Diet Tracker is not meant for children under 13, and its setup does not accept a lower
-age.</p>
+<p>Diet Tracker is for people aged 18 or older. The setup does not accept a lower age. If
+you believe a minor has an account, write to us and we will delete it.</p>
 
 <h2>Not medical advice</h2>
 <p>Calorie and nutrition figures are estimates. Diet Tracker is not a medical device and

@@ -9,6 +9,20 @@
 > Companion to [REGISTRATION.md](REGISTRATION.md) (account lifecycle),
 > [STACK.md](STACK.md) (conventions), and [DEPLOY.md](DEPLOY.md) (operations).
 
+> **Update 2026-12-28 (owner decisions), replacing what differs below.**
+> 1. **Consent first.** Before any body or health question the user sees an unticked
+>    consent. The server stores its time and text version (`health_consents`, migration
+>    0014) and answers 403 `health_consent_required` to preview, completion and update
+>    without it. "Continue without a plan" finishes setup with default targets
+>    (`POST /me/onboarding/skip`). Users with an older profile get a card on Today once
+>    and keep their diary and plan meanwhile; only changing the plan needs the consent.
+>    Withdrawing (Settings → Health data) deletes the profile and resets the targets.
+> 2. **18 and over.** New and edited profiles need an age of 18 to 100. A stored
+>    younger profile still shows its maintenance plan and can be deleted, but not
+>    edited until the age is 18.
+> 3. **"Prefer not to say"** (`not_disclosed`) answers the safety question. It gives the
+>    maintenance plan: without the answer a calorie deficit cannot be assumed safe.
+
 ---
 
 ## 1. Goal and success metric
@@ -186,7 +200,7 @@ Recomposition is not offered in v1; its value is reserved in the vocabulary
 | 0 | Welcome | Units: metric / imperial | — | Locale; existing preference | "About 2 minutes. Every answer can be changed later." |
 | 1 | Goal | Lose / Stay the same / Gain weight or muscle | One required | None | "We'll build your calories and macros around this." |
 | 2 | Sex | Female / Male | One required, no skip | None | "Calorie needs differ by about 160 kcal. Used only for the estimate." |
-| 3 | Age | Number | 13–100; store birth year | — | "Calorie needs drop slowly with age." |
+| 3 | Age | Number | 18–100; store birth year | — | "Calorie needs drop slowly with age." |
 | 4 | Safety | See §4.2 | Explicit choice | None | Shown after sex and age, before body data |
 | 5 | Height | cm, or ft + in | 120–230 cm | Last used | Numeric keypad + slider |
 | 6 | Weight | kg or lb | 30–300 kg | Last used | "A rough number is fine — you can update it later." |

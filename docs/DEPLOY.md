@@ -319,19 +319,20 @@ FORWARDED_ALLOW_IPS=<the proxy's address as this container sees it>
   the proxy's address on the compose network (typically the gateway, e.g.
   `172.18.0.1`) or `127.0.0.1` for a host-network proxy. A comma-separated
   list or a CIDR is accepted; `*` trusts everyone and is never correct here.
-- Behind **Cloudflare Tunnel**, `cloudflared` connects out to Cloudflare and
-  serves the app from localhost, so `FORWARDED_ALLOW_IPS=127.0.0.1` is right —
-  but note the tunnel terminates TLS itself, and the real client IP arrives in
-  `CF-Connecting-IP` / `X-Forwarded-For` only if `cloudflared` is configured to
-  set it. Rate limiting then applies per Cloudflare edge, not per visitor.
+- Behind **Cloudflare Tunnel** with `cloudflared` on the host and the server in
+  Docker, the container sees the tunnel as the **gateway of its Docker network**
+  (e.g. `172.18.0.1`), not as `127.0.0.1`. Cloudflare appends the visitor's
+  address to `X-Forwarded-For` without any setting, so limits are per visitor.
+  Publish the port on `127.0.0.1` only: other ways into it can also look like the
+  gateway. Worked example: [PLAY_DEPLOY.md](PLAY_DEPLOY.md) §2.
 - **TLS is the proxy's job.** uvicorn here serves plain HTTP; terminate TLS in
   the proxy and forward `X-Forwarded-Proto: https`. Do not add `--ssl-*` flags
   to the container.
 
 The entrypoint **refuses to start** if `TRUST_PROXY_HEADERS=true` and
-`FORWARDED_ALLOW_IPS` is empty: passing an empty value to uvicorn silently
-means its spoofable default, which is the one failure mode this contract
-exists to prevent.
+`FORWARDED_ALLOW_IPS` is empty (uvicorn would silently fall back to its spoofable
+default) or trusts everyone (`*`, `0.0.0.0/0`: uvicorn would then believe the entry
+the client wrote itself). Limits treat an IPv6 visitor's whole `/64` as one address.
 
 ### What happens if you get it wrong
 
