@@ -113,7 +113,9 @@ void main() {
     // Only this account: another server's name and another user's flag stay.
     expect(storage.getRememberedUsername(_otherServer), 'alice-elsewhere');
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getKeys(), {'${AppConfig.kOffBatch}.bob'});
+    expect(prefs.getKeys().difference({AppConfig.kAppearance}), {
+      '${AppConfig.kOffBatch}.bob',
+    });
   });
 
   testWidgets('after a restart the name is looked up before deleting', (
@@ -126,7 +128,9 @@ void main() {
     await openDialog(tester, username: '');
     await submit(tester, 'alice-pass');
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getKeys(), {'${AppConfig.kOffBatch}.bob'});
+    expect(prefs.getKeys().difference({AppConfig.kAppearance}), {
+      '${AppConfig.kOffBatch}.bob',
+    });
     expect(storage.getRememberedUsername(_server), isNull);
   });
 

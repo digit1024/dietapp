@@ -45,7 +45,7 @@ class CalorieRing extends StatelessWidget {
                 value: ratio.clamp(0.0, 1.0),
                 strokeWidth: 12,
                 strokeCap: StrokeCap.round,
-                backgroundColor: scheme.surfaceContainerHighest,
+                backgroundColor: scheme.track,
                 color: color,
               ),
             ),
@@ -77,7 +77,7 @@ class CalorieRing extends StatelessWidget {
                   ),
                   Text(
                     'of $goal goal',
-                    style: AppText.ui(size: 11, color: scheme.outline),
+                    style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
                   ),
                 ] else ...[
                   AnimatedCount(consumed, style: AppText.display(size: 30)),

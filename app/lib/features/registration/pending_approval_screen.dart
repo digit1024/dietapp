@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/config/test_keys.dart';
 import '../../theme.dart';
+import '../../widgets/themed_artwork.dart';
 
 /// Where the user came from, which only changes the copy — never the visuals.
 ///
@@ -95,6 +96,7 @@ class PendingApprovalScreen extends StatelessWidget {
                         width: heroSize,
                         height: heroSize,
                         fit: BoxFit.contain,
+                        colorMapper: ThemedArtwork(scheme),
                         excludeFromSemantics: true,
                       ),
                     ),

@@ -378,6 +378,8 @@ Future<void> pumpApp(
   String? initialLocation,
   Size surface = const Size(460, 1200),
   bool settle = true,
+  bool signedOut = false,
+  List<Override> overrides = const [],
 }) async {
   SharedPreferences.setMockInitialValues({});
   registerFallbacks();
@@ -395,7 +397,10 @@ Future<void> pumpApp(
       accountEmail: accountEmail,
       settings: settings,
       profile: profile,
-      authState: authState,
+      authState: signedOut
+          ? const AuthState(baseUrl: 'http://test.local')
+          : authState,
+      overrides: overrides,
       authStorage: authStorage,
       goals: goals,
       preferences: preferences,

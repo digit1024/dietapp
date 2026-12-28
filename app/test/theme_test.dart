@@ -1,272 +1,401 @@
 import 'dart:math' as math;
 
+import 'package:dietapp/core/config/test_keys.dart';
+import 'package:dietapp/core/theme/color_theme.dart';
+import 'package:dietapp/domain/models/registration_flag.dart';
+import 'package:dietapp/domain/models/user_preferences.dart';
+import 'package:dietapp/features/scan/widgets/review_logic.dart';
+import 'package:dietapp/features/settings/appearance_provider.dart';
+import 'package:dietapp/shell.dart';
 import 'package:dietapp/theme.dart';
+import 'package:dietapp/widgets/themed_artwork.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 
-/// WCAG 2.x relative luminance for one sRGB channel in 0..1.
-double _channel(double value) => value <= 0.03928
-    ? value / 12.92
-    : math.pow((value + 0.055) / 1.055, 2.4).toDouble();
+import 'helpers/app_harness.dart';
 
-double _luminance(Color color) =>
-    0.2126 * _channel(color.r) +
-    0.7152 * _channel(color.g) +
-    0.0722 * _channel(color.b);
+/// Every theme in light, dark and pure black.
+final variants = [
+  for (final theme in ColorTheme.values)
+    for (final (name, brightness, black) in [
+      ('light', Brightness.light, false),
+      ('dark', Brightness.dark, false),
+      ('amoled', Brightness.dark, true),
+    ])
+      (
+        name: '${theme.name} $name',
+        theme: theme,
+        brightness: brightness,
+        black: black,
+      ),
+];
 
-double _contrast(Color foreground, Color background) {
-  final a = _luminance(foreground);
-  final b = _luminance(background);
-  final lighter = math.max(a, b);
-  final darker = math.min(a, b);
-  return (lighter + 0.05) / (darker + 0.05);
+typedef Variant = ({
+  String name,
+  ColorTheme theme,
+  Brightness brightness,
+  bool black,
+});
+
+ThemeData dataOf(Variant v) =>
+    themeData(brightness: v.brightness, theme: v.theme, pureBlack: v.black);
+
+/// WCAG 2.x contrast. [Color.computeLuminance] is the WCAG relative luminance.
+double contrast(Color a, Color b) {
+  final x = a.computeLuminance(), y = b.computeLuminance();
+  return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+}
+
+/// The colour pairs the app really paints: name -> (foreground, background).
+({Map<String, (Color, Color)> text, Map<String, (Color, Color)> graphics})
+pairsOf(ThemeData theme) {
+  final s = theme.colorScheme;
+  final page = theme.scaffoldBackgroundColor;
+  final card = theme.cardTheme.color!;
+  final input = theme.inputDecorationTheme.fillColor!;
+  final nav = theme.navigationRailTheme.backgroundColor!;
+  final dialog = s.surfaceContainerHigh;
+  final rail = theme.navigationRailTheme;
+  final bar = theme.navigationBarTheme;
+  Color tint(Color color, double alpha, Color on) =>
+      Color.alphaBlend(color.withValues(alpha: alpha), on);
+  const selected = {WidgetState.selected};
+  final nutrients = {
+    'protein': s.protein,
+    'carbs': s.carbs,
+    'fat': s.fat,
+    'fiber': s.fiber,
+  };
+  return (
+    text: {
+      for (final (where, fill) in [
+        ('page', page),
+        ('card', card),
+        ('dialog', dialog),
+        ('bottom sheet', s.surfaceContainerLow),
+        ('composer', s.surface),
+        ('menu', s.surfaceContainer),
+      ]) ...{
+        'text on $where': (s.onSurface, fill),
+        'secondary text on $where': (s.onSurfaceVariant, fill),
+        'link on $where': (s.primary, fill),
+        'error on $where': (s.error, fill),
+      },
+      'text in input': (s.onSurface, input),
+      'hint in input': (s.onSurfaceVariant, input),
+      'app bar title': (
+        theme.appBarTheme.titleTextStyle!.color!,
+        theme.appBarTheme.backgroundColor!,
+      ),
+      'rail label': (rail.unselectedLabelTextStyle!.color!, nav),
+      'rail label selected': (rail.selectedLabelTextStyle!.color!, nav),
+      'bar label': (
+        bar.labelTextStyle!.resolve({})!.color!,
+        bar.backgroundColor!,
+      ),
+      'bar label selected': (
+        bar.labelTextStyle!.resolve(selected)!.color!,
+        bar.backgroundColor!,
+      ),
+      'filled button': (s.onPrimary, s.primary),
+      'destructive button': (s.onError, s.error),
+      'selected (primary container)': (
+        s.onPrimaryContainer,
+        s.primaryContainer,
+      ),
+      'tonal button, note': (s.onSecondaryContainer, s.secondaryContainer),
+      'warning note': (s.onTertiaryContainer, s.tertiaryContainer),
+      'error chip': (s.onErrorContainer, s.errorContainer),
+      'snack bar': (s.onInverseSurface, s.inverseSurface),
+      'snack bar action': (s.inversePrimary, s.inverseSurface),
+      'date pill': (s.onSurface, tint(s.surfaceContainerHighest, 0.6, page)),
+      'info chip': (s.onSurfaceVariant, tint(s.onSurfaceVariant, 0.1, card)),
+      'allergen chip': (s.tertiary, tint(s.tertiary, 0.1, card)),
+      for (final MapEntry(:key, :value) in nutrients.entries) ...{
+        '$key chip letter': (value, tint(value, 0.12, card)),
+        '$key chip value': (s.onSurface, tint(value, 0.12, card)),
+      },
+    },
+    graphics: {
+      'icon on page': (s.onSurfaceVariant, page),
+      'rail icon': (rail.unselectedIconTheme!.color!, nav),
+      'rail icon selected': (
+        rail.selectedIconTheme!.color!,
+        rail.indicatorColor!,
+      ),
+      'bar icon selected': (
+        bar.iconTheme!.resolve(selected)!.color!,
+        bar.indicatorColor!,
+      ),
+      'outline on page': (s.outline, page),
+      'outline on card': (s.outline, card),
+      'focus ring on input': (s.primary, input),
+      'ring fill on card': (s.primary, card),
+      'ring fill on track': (s.primary, s.track),
+      'over goal on track': (s.error, s.track),
+      'week bar on page': (s.primary, page),
+      'week bar over goal': (s.error, page),
+      'goal line on page': (s.onSurfaceVariant, page),
+      'day dot within goal': (s.withinGoal, page),
+      'day dot over goal': (s.overGoal, page),
+      'switch thumb': (s.onPrimary, s.primary),
+      for (final MapEntry(:key, :value) in nutrients.entries) ...{
+        '$key bar on track': (value, s.track),
+        '$key bar on card': (value, card),
+      },
+    },
+  );
 }
 
 void main() {
-  // Every role the app reads from Theme.of(context).colorScheme. A missing role
-  // cannot compile, so this list guards against a token silently landing on a
-  // generated default that clashes with the hand-written palette.
-  const usedRoles = <String>[
-    'primary',
-    'primaryContainer',
-    'onPrimaryContainer',
-    'secondaryContainer',
-    'onSecondaryContainer',
-    'tertiaryContainer',
-    'onTertiaryContainer',
-    'error',
-    'errorContainer',
-    'onError',
-    'onErrorContainer',
-    'surface',
-    'onSurface',
-    'onSurfaceVariant',
-    'surfaceContainer',
-    'surfaceContainerLow',
-    'surfaceContainerHigh',
-    'surfaceContainerHighest',
-    'outline',
-    'outlineVariant',
-  ];
-
-  for (final brightness in Brightness.values) {
-    final name = brightness == Brightness.light ? 'light' : 'dark';
-
-    test(
-      '$name scheme defines the roles the app uses and wires the widgets',
-      () {
-        final scheme = colorSchemeFor(brightness);
-        final theme = themeData(brightness: brightness);
-
-        expect(scheme.brightness, brightness);
-        expect(theme.colorScheme, scheme);
-        expect(theme.brightness, brightness);
-
-        // Cards, dividers, the app bar and both navigation surfaces all resolve
-        // from the explicit scheme rather than a seed-generated fallback.
-        expect(
-          theme.scaffoldBackgroundColor,
-          brightness == Brightness.light
-              ? AppColors.scaffoldLight
-              : AppColors.scaffoldDark,
-        );
-        expect(theme.cardTheme.color, scheme.surfaceContainerLow);
-        expect(
-          theme.inputDecorationTheme.fillColor,
-          scheme.surfaceContainerLow,
-        );
-        expect(theme.dividerTheme.color, scheme.outlineVariant);
-        expect(theme.appBarTheme.backgroundColor, scheme.surface);
-        expect(theme.appBarTheme.foregroundColor, scheme.onSurface);
-        expect(
-          theme.navigationBarTheme.indicatorColor,
-          scheme.primaryContainer,
-        );
-        expect(
-          theme.navigationRailTheme.indicatorColor,
-          scheme.primaryContainer,
-        );
-
-        // The decorative palette is registered as an extension and follows the
-        // active brightness.
-        final palette = theme.extension<AppPalette>();
-        expect(palette, isNotNull);
-        expect(
-          palette!.green,
-          brightness == Brightness.light
-              ? AppPalette.light.green
-              : AppPalette.dark.green,
-        );
-        expect(
-          palette.ink,
-          brightness == Brightness.light
-              ? AppPalette.light.ink
-              : AppPalette.dark.ink,
-        );
-
-        for (final role in usedRoles) {
-          expect(
-            _roleColors(scheme)[role],
-            isNotNull,
-            reason: '$name is missing $role',
-          );
-        }
-        // Opaque surfaces/ink: no accidental translucent token.
-        for (final color in _roleColors(scheme).values) {
-          expect(color!.a, 1.0, reason: 'a role colour is translucent');
-        }
-      },
-    );
-
-    test('$name key text and CTA pairs clear WCAG AA contrast', () {
-      final scheme = colorSchemeFor(brightness);
-      final pairs = <String, (Color, Color)>{
-        'body text': (scheme.onSurface, scheme.surface),
-        'secondary text': (scheme.onSurfaceVariant, scheme.surface),
-        'card body': (scheme.onSurface, scheme.surfaceContainerLow),
-        'card secondary': (scheme.onSurfaceVariant, scheme.surfaceContainerLow),
-        'primary number': (scheme.primary, scheme.surface),
-        'primary CTA': (scheme.onPrimary, scheme.primary),
-        'selected card': (scheme.onPrimaryContainer, scheme.primaryContainer),
-        'selected card subtitle': (
-          scheme.onSurfaceVariant,
-          scheme.primaryContainer,
-        ),
-        'info note': (scheme.onSecondaryContainer, scheme.secondaryContainer),
-        'error text': (scheme.onError, scheme.error),
-        'accent text': (scheme.onTertiary, scheme.tertiary),
-        'inverse surface': (scheme.onInverseSurface, scheme.inverseSurface),
-      };
-
-      pairs.forEach((label, pair) {
-        expect(
-          _contrast(pair.$1, pair.$2),
-          greaterThanOrEqualTo(4.5),
-          reason: '$name $label must meet AA for normal text',
-        );
-      });
-    });
-
-    test('$name cards, inputs and outlines keep visible boundaries', () {
-      final scheme = colorSchemeFor(brightness);
-      final theme = themeData(brightness: brightness);
-      final scaffold = theme.scaffoldBackgroundColor;
-      final card = theme.cardTheme.color!;
-      final inputFill = theme.inputDecorationTheme.fillColor!;
-
-      // A card is not the page: the two fills must differ and be visibly
-      // separable even before a shadow or border is considered.
-      expect(card, isNot(scaffold));
-      expect(
-        _contrast(card, scaffold),
-        greaterThan(1.05),
-        reason: '$name card must separate from the scaffold',
-      );
-      expect(inputFill, card);
-
-      // WCAG 1.4.11 non-text contrast for the input boundary.
-      expect(
-        _contrast(scheme.outline, inputFill),
-        greaterThanOrEqualTo(3.0),
-        reason: '$name input outline must meet 3:1 against its fill',
-      );
-
-      // M3 container ramp: light gets darker as elevation rises, dark gets
-      // lighter. A swapped pair (the previous dark Highest) would fail here.
-      final ramp = [
-        scheme.surfaceContainerLowest,
-        scheme.surfaceContainerLow,
-        scheme.surfaceContainer,
-        scheme.surfaceContainerHigh,
-        scheme.surfaceContainerHighest,
-      ].map(_luminance).toList();
-      for (var i = 1; i < ramp.length; i++) {
-        if (brightness == Brightness.light) {
-          expect(
-            ramp[i],
-            lessThanOrEqualTo(ramp[i - 1] + 1e-9),
-            reason: '$name container ramp must darken with elevation',
-          );
-        } else {
-          expect(
-            ramp[i],
-            greaterThanOrEqualTo(ramp[i - 1] - 1e-9),
-            reason: '$name container ramp must lighten with elevation',
-          );
-        }
+  test('every painted colour pair is readable in every theme', () {
+    final lowest = <String, (double, String)>{};
+    final failures = <String>[];
+    void check(
+      String kind,
+      double minimum,
+      String pair,
+      String variant,
+      (Color, Color) c,
+    ) {
+      final value = contrast(c.$1, c.$2);
+      final id = '$kind | $pair';
+      if (value < (lowest[id]?.$1 ?? 99)) lowest[id] = (value, variant);
+      if (value < minimum) {
+        failures.add('$variant: $pair ${value.toStringAsFixed(2)} < $minimum');
       }
-    });
+    }
 
-    test('$name scaffold and outline tokens match the audited boundaries', () {
-      final scheme = colorSchemeFor(brightness);
-      final theme = themeData(brightness: brightness);
-      final scaffold = theme.scaffoldBackgroundColor;
-
-      // The exact audited page tints.
-      expect(
-        scaffold,
-        brightness == Brightness.light
-            ? const Color(0xFFF3F8F3)
-            : const Color(0xFF101A14),
-      );
-
-      // The card is a distinct fill from the page in both themes.
-      final card = theme.cardTheme.color!;
-      expect(card, isNot(scaffold));
-      expect(_contrast(card, scaffold), greaterThan(1.05));
-
-      // `outline` is the control boundary token: it must clear WCAG 1.4.11's
-      // 3:1 against every adjacent fill it is drawn on (page, card, input).
-      for (final fill in [
-        scaffold,
-        card,
-        theme.inputDecorationTheme.fillColor!,
-      ]) {
-        expect(
-          _contrast(scheme.outline, fill),
-          greaterThanOrEqualTo(3.0),
-          reason: '$name outline vs $fill must meet 3:1',
+    for (final v in variants) {
+      final pairs = pairsOf(dataOf(v));
+      pairs.text.forEach((n, c) => check('text', 4.5, n, v.name, c));
+      pairs.graphics.forEach((n, c) => check('graphics', 3, n, v.name, c));
+    }
+    for (final grade in ['a', 'b', 'c', 'd', 'e']) {
+      final fill = NutriScoreView.from(grade)!.color;
+      final text = fill.computeLuminance() > 0.179
+          ? Colors.black
+          : Colors.white;
+      check('text', 4.5, 'Nutri-Score $grade', 'all', (text, fill));
+    }
+    // The table for docs/BRAND_AND_GRAPHIC_GUIDELINES.md:
+    //   flutter test test/theme_test.dart --dart-define=CONTRAST_TABLE=true
+    if (const bool.fromEnvironment('CONTRAST_TABLE')) {
+      final rows = lowest.entries.toList()
+        ..sort((a, b) => a.value.$1.compareTo(b.value.$1));
+      for (final row in rows) {
+        // ignore: avoid_print
+        print(
+          '${row.value.$1.toStringAsFixed(2)} | ${row.key} | ${row.value.$2}',
         );
+      }
+    }
+    expect(failures, isEmpty, reason: failures.join('\n'));
+  });
+
+  test('surfaces are layered the same way in every theme', () {
+    for (final v in variants) {
+      final theme = dataOf(v);
+      final s = theme.colorScheme;
+      final page = theme.scaffoldBackgroundColor;
+      final card = theme.cardTheme.color!;
+      expect(contrast(card, page), greaterThan(1.05), reason: v.name);
+      // The empty track is visible on a card.
+      expect(contrast(s.track, card), greaterThan(1.25), reason: v.name);
+      // The bar must not look like a strip on the page.
+      expect(theme.appBarTheme.backgroundColor, page, reason: v.name);
+      if (v.black) expect(page, Colors.black);
+
+      final ramp = [
+        s.surfaceContainerLowest,
+        s.surfaceContainerLow,
+        s.surfaceContainer,
+        s.surfaceContainerHigh,
+        s.surfaceContainerHighest,
+      ].map((c) => c.computeLuminance()).toList();
+      for (var i = 1; i < ramp.length; i++) {
+        final step = v.brightness == Brightness.light
+            ? ramp[i - 1] - ramp[i]
+            : ramp[i] - ramp[i - 1];
+        expect(step, greaterThanOrEqualTo(-1e-9), reason: '${v.name} step $i');
+      }
+    }
+  });
+
+  test('component text styles bring their own colour and font', () {
+    // A style without a colour is painted black by the rail and the bar. That
+    // was the unreadable navigation in dark mode.
+    final theme = themeData(brightness: Brightness.dark);
+    for (final style in [
+      theme.navigationRailTheme.selectedLabelTextStyle,
+      theme.navigationRailTheme.unselectedLabelTextStyle,
+      theme.navigationBarTheme.labelTextStyle!.resolve({}),
+      theme.appBarTheme.titleTextStyle,
+    ]) {
+      expect(style!.color, isNotNull);
+      expect(style.fontFamily, theme.textTheme.bodyMedium!.fontFamily);
+    }
+  });
+
+  test('a nutrient keeps its hue in every theme', () {
+    double hue(Color c) => HSLColor.fromColor(c).hue;
+    final light = ColorTheme.garden.scheme(Brightness.light);
+    for (final v in variants) {
+      final s = dataOf(v).colorScheme;
+      for (final (a, b) in [
+        (s.protein, light.protein),
+        (s.carbs, light.carbs),
+        (s.fat, light.fat),
+        (s.fiber, light.fiber),
+      ]) {
+        expect((hue(a) - hue(b)).abs(), lessThan(12), reason: v.name);
+      }
+    }
+  });
+
+  test('unknown theme names fall back, known ones are stable', () {
+    expect(ColorTheme.byName('sunset'), ColorTheme.garden);
+    expect(ColorTheme.byName(null), ColorTheme.garden);
+    expect(ColorTheme.values.map((t) => t.name), [
+      'garden', 'lagoon', 'ocean', 'midnight', 'aurora', 'orchid', 'rose', //
+      'ember', 'honey', 'forest', 'mint', 'mocha', 'graphite',
+    ]);
+  });
+
+  test('artwork takes the ink, the green and the paper from the theme', () {
+    final s = ColorTheme.rose.scheme(Brightness.dark);
+    Color paint(Color c) =>
+        ThemedArtwork(s).substitute(null, 'path', 'fill', c);
+    expect(paint(AppPalette.dark.green), s.primary);
+    expect(paint(AppPalette.dark.ink), s.onSurface);
+    expect(paint(const Color(0xFF16241B)), s.surfaceContainerLow);
+    expect(paint(AppPalette.dark.amber), AppPalette.dark.amber);
+    expect(
+      paint(AppPalette.dark.green.withValues(alpha: 0.5)).a,
+      closeTo(0.5, 0.01),
+    );
+  });
+
+  // --- Rendered ---------------------------------------------------------------
+
+  Future<void> pumpLook(
+    WidgetTester tester,
+    Variant v, {
+    required Size size,
+    String location = '/settings',
+    MockAuthRepository? auth,
+    bool signedIn = true,
+  }) async {
+    final look = Appearance(
+      mode: v.brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light,
+      theme: v.theme,
+      pureBlack: v.black,
+    );
+    await pumpApp(
+      tester,
+      auth: auth,
+      surface: size,
+      initialLocation: location,
+      signedOut: !signedIn,
+      preferences: UserPreferences.fromJson(look.toPreferences()),
+      overrides: [
+        appearanceProvider.overrideWith(
+          () => AppearanceNotifier((look: look, pending: {})),
+        ),
+      ],
+    );
+  }
+
+  Color painted(WidgetTester tester, Finder label) {
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: label, matching: find.byType(RichText)).first,
+    );
+    return paragraph.text.style!.color!;
+  }
+
+  for (final (name, size, bar) in [
+    ('rail', const Size(1280, 900), NavigationRail),
+    ('bottom bar', const Size(390, 844), NavigationBar),
+  ]) {
+    testWidgets('the $name paints readable labels in every theme', (
+      tester,
+    ) async {
+      for (final v in variants) {
+        await pumpLook(tester, v, size: size);
+        final scheme = dataOf(v).colorScheme;
+        for (final destination in destinations) {
+          final label = find.descendant(
+            of: find.byType(bar),
+            matching: find.text(destination.label),
+          );
+          expect(
+            contrast(painted(tester, label.first), scheme.surface),
+            greaterThanOrEqualTo(4.5),
+            reason: '${v.name}: ${destination.label}',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
       }
     });
   }
 
-  test('macro colours are identical in both themes', () {
-    // A nutrient hue carries meaning, so it must not shift with brightness.
-    expect(AppColors.protein, const Color(0xFF1E88E5));
-    expect(AppColors.carbs, const Color(0xFFFB8C00));
-    expect(AppColors.fat, const Color(0xFF8E24AA));
-    expect(AppColors.fiber, const Color(0xFF00897B));
-    expect(AppColors.sugar, const Color(0xFFD81B60));
+  testWidgets('rendered text passes the contrast guideline', (tester) async {
+    final auth = MockAuthRepository();
+    when(() => auth.registrationStatus(any())).thenAnswer(
+      (_) async => const RegistrationFlag(enabled: true, automatic: true),
+    );
+    for (final v in variants) {
+      for (final (location, signedIn) in [
+        ('/settings', true),
+        ('/settings/appearance', true),
+        ('/goals', true),
+        ('/register', false),
+      ]) {
+        await pumpLook(
+          tester,
+          v,
+          size: const Size(1280, 1600),
+          location: location,
+          auth: auth,
+          signedIn: signedIn,
+        );
+        final result = await textContrastGuideline.evaluate(tester);
+        expect(
+          result.passed,
+          isTrue,
+          reason: '${v.name} $location: ${result.reason}',
+        );
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
 
-    // The same constants are used by the reveal chips in both themes (the code
-    // references AppColors directly), so a seeded scheme cannot recolour them.
-    final light = colorSchemeFor(Brightness.light);
-    final dark = colorSchemeFor(Brightness.dark);
-    expect(light.primary, isNot(AppColors.protein));
-    expect(dark.primary, isNot(AppColors.protein));
+  testWidgets('content is centred beside the rail and above the navigation', (
+    tester,
+  ) async {
+    final garden = variants[1];
+    for (final width in [1280.0, 1792.0, 2560.0]) {
+      await pumpLook(tester, garden, size: Size(width, 1000));
+      final rail = tester.getRect(find.byType(NavigationRail));
+      final content = tester.getRect(find.byKey(TestKeys.settingsScreen));
+      expect(content.width, AppShell.wideContentWidth);
+      expect(content.center.dx, closeTo((rail.right + 1 + width) / 2, 1));
+      final appBar = tester.getRect(find.byType(AppBar));
+      expect((appBar.left, appBar.right), (content.left, content.right));
+      await tester.pumpWidget(const SizedBox());
+
+      await pumpLook(
+        tester,
+        garden,
+        size: Size(width, 1000),
+        location: '/goals',
+      );
+      final goals = tester.getRect(find.byType(AppBar));
+      expect(goals.width, AppShell.narrowContentWidth);
+      expect(goals.center.dx, closeTo(width / 2, 1));
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 }
-
-Map<String, Color?> _roleColors(ColorScheme scheme) => {
-  'primary': scheme.primary,
-  'primaryContainer': scheme.primaryContainer,
-  'onPrimaryContainer': scheme.onPrimaryContainer,
-  'secondaryContainer': scheme.secondaryContainer,
-  'onSecondaryContainer': scheme.onSecondaryContainer,
-  'tertiaryContainer': scheme.tertiaryContainer,
-  'onTertiaryContainer': scheme.onTertiaryContainer,
-  'error': scheme.error,
-  'errorContainer': scheme.errorContainer,
-  'onError': scheme.onError,
-  'onErrorContainer': scheme.onErrorContainer,
-  'surface': scheme.surface,
-  'onSurface': scheme.onSurface,
-  'onSurfaceVariant': scheme.onSurfaceVariant,
-  'surfaceContainer': scheme.surfaceContainer,
-  'surfaceContainerLow': scheme.surfaceContainerLow,
-  'surfaceContainerHigh': scheme.surfaceContainerHigh,
-  'surfaceContainerHighest': scheme.surfaceContainerHighest,
-  'outline': scheme.outline,
-  'outlineVariant': scheme.outlineVariant,
-};

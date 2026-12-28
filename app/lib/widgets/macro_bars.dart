@@ -30,13 +30,14 @@ class MacroBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
-        _bar(context, 'CARBS', carbs, carbsGoal, AppColors.carbs),
+        _bar(context, 'CARBS', carbs, carbsGoal, scheme.carbs),
         const SizedBox(height: 8),
-        _bar(context, 'PROTEIN', protein, proteinGoal, AppColors.protein),
+        _bar(context, 'PROTEIN', protein, proteinGoal, scheme.protein),
         const SizedBox(height: 8),
-        _bar(context, 'FAT', fat, fatGoal, AppColors.fat),
+        _bar(context, 'FAT', fat, fatGoal, scheme.fat),
       ],
     );
   }
@@ -95,9 +96,7 @@ class MacroBars extends StatelessWidget {
                     if (fillFlex < 1000)
                       Expanded(
                         flex: 1000 - fillFlex,
-                        child: ColoredBox(
-                          color: scheme.surfaceContainerHighest,
-                        ),
+                        child: ColoredBox(color: scheme.track),
                       ),
                   ],
                 ),

@@ -58,6 +58,19 @@ void main() {
       expect(prefs.units, 'metric');
     });
 
+    test('keeps the look as sent and omits what the server did not send', () {
+      final prefs = UserPreferences.fromJson({
+        'color_theme': 'from-a-newer-app',
+        'pure_black': true,
+      });
+      expect(prefs.colorTheme, 'from-a-newer-app');
+      expect(prefs.toJson()['pure_black'], true);
+      final old = UserPreferences.fromJson({'color_theme': 7, 'pure_black': 1});
+      expect(old.colorTheme, isNull);
+      expect(old.pureBlack, isNull);
+      expect(old.toJson().keys, isNot(contains('color_theme')));
+    });
+
     test('clamps a week_start_day outside ISO 1..7', () {
       expect(UserPreferences.fromJson({'week_start_day': 0}).weekStartDay, 1);
       expect(UserPreferences.fromJson({'week_start_day': 8}).weekStartDay, 1);

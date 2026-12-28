@@ -81,16 +81,17 @@ class SectionTitle extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8, top: 4),
       child: Row(
         children: [
-          Text(
-            text.toUpperCase(),
-            style: AppText.ui(
-              size: 12,
-              weight: FontWeight.w700,
-              letterSpacing: 1.0,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+          Expanded(
+            child: Text(
+              text.toUpperCase(),
+              style: AppText.ui(
+                size: 12,
+                weight: FontWeight.w700,
+                letterSpacing: 1.0,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
-          const Spacer(),
           ?trailing,
         ],
       ),
@@ -313,7 +314,10 @@ void showAppSnackBar(
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(message),
+        content: Text(
+          message,
+          style: isError ? TextStyle(color: scheme.onError) : null,
+        ),
         duration: const Duration(seconds: 3),
         backgroundColor: isError ? scheme.error : null,
       ),

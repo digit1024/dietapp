@@ -127,6 +127,8 @@ class _DayView extends ConsumerWidget {
           // the fixed label+value columns of MacroBars starved the track to
           // a tick on phones; stacked, every bar gets the card's full width.
           AppCard(
+            // The ring's stroke is drawn half outside its box.
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
             child: Column(
               children: [
                 CalorieRing(

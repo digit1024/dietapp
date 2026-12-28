@@ -228,9 +228,8 @@ void main() {
     );
     await pumpToday(tester);
 
-    final palette = AppPalette.of(
-      tester.element(find.byKey(TestKeys.weekStrip)),
-    );
+    final scheme = Theme.of(tester.element(find.byKey(TestKeys.weekStrip)))
+        .colorScheme;
     Color dotColor(String iso) {
       final box = tester.widget<DecoratedBox>(
         find.byKey(TestKeys.weekDayDot(iso)),
@@ -238,8 +237,8 @@ void main() {
       return (box.decoration as BoxDecoration).color!;
     }
 
-    expect(dotColor('2026-12-08'), palette.green); // 1900 ≤ 2000
-    expect(dotColor('2026-12-07'), palette.amber); // 2400 > 2000
+    expect(dotColor('2026-12-08'), scheme.withinGoal); // 1900 ≤ 2000
+    expect(dotColor('2026-12-07'), scheme.overGoal); // 2400 > 2000
     expect(find.byKey(TestKeys.weekDayDot('2026-12-09')), findsNothing);
   });
 

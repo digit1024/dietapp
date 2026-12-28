@@ -99,18 +99,25 @@ class AppShell extends StatelessWidget {
           : _content(wide),
       bottomNavigationBar: wide
           ? null
-          : NavigationBar(
-              selectedIndex: navigationShell.currentIndex,
-              onDestinationSelected: navigationShell.goBranch,
-              destinations: [
-                for (final destination in destinations)
-                  NavigationDestination(
-                    key: destination.key,
-                    icon: Icon(destination.icon),
-                    selectedIcon: Icon(destination.selectedIcon),
-                    label: destination.label,
-                  ),
-              ],
+          : DecoratedBox(
+              // The bar has the page's colour in dark mode: draw its edge.
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: scheme.outlineVariant)),
+              ),
+              child: NavigationBar(
+                selectedIndex: navigationShell.currentIndex,
+                onDestinationSelected: navigationShell.goBranch,
+                destinations: [
+                  for (final destination in destinations)
+                    NavigationDestination(
+                      key: destination.key,
+                      icon: Icon(destination.icon),
+                      selectedIcon: Icon(destination.selectedIcon),
+                      label: destination.label,
+                    ),
+                ],
+              ),
             ),
     );
   }

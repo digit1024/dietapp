@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_exception.dart';
@@ -8,6 +7,7 @@ import '../../core/auth/auth_provider.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../domain/models/goals.dart';
 import '../../domain/models/user_preferences.dart';
+import 'appearance_provider.dart';
 
 /// The settings plus how they relate to the server copy.
 ///
@@ -149,6 +149,8 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final goalsEpoch = _goalsEpoch;
     if (_syncInFlight || !ref.read(isLoggedInProvider)) return;
     _syncInFlight = true;
+    final look = ref.read(appearanceProvider.notifier);
+    final lookRevision = look.revision;
     try {
       final fresh = await ref.read(settingsRepositoryProvider).fetch();
       // The session may have changed while the request was in flight; a result
@@ -159,6 +161,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       final goals = goalsEpoch == _goalsEpoch ? fresh.goals : state.goals;
       state = SettingsState(goals: goals, preferences: fresh.preferences);
       unawaited(_writeCache(goals, fresh.preferences));
+      look.adopt(fresh.preferences, revision: lookRevision);
     } on ApiException catch (e) {
       if (e.isUnauthorized || !_isCurrent(generation)) return;
       // Keep the cached values on screen; flag staleness only when the server
@@ -260,16 +263,4 @@ final preferencesProvider = Provider<UserPreferences>(
 /// server could not be reached — screens render a non-blocking stale hint.
 final settingsOfflineProvider = Provider<bool>(
   (ref) => ref.watch(settingsProvider).offline,
-);
-
-/// The mapped Flutter [ThemeMode]. Seeded from the cache before the first
-/// frame (no theme flash on startup), superseded by the server's preference
-/// as soon as [SettingsNotifier.sync] lands. Unknown values degrade to
-/// system, matching the server default.
-final themeModeProvider = Provider<ThemeMode>(
-  (ref) => switch (ref.watch(preferencesProvider).themeMode) {
-    'light' => ThemeMode.light,
-    'dark' => ThemeMode.dark,
-    _ => ThemeMode.system,
-  },
 );

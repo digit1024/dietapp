@@ -401,9 +401,9 @@ class NutriScoreBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    // Very light grade colours need dark text; keep the letter legible.
-    final onBadge = view.isNeutral || isDark
+    // The badge keeps its official colour in dark mode, so the text depends on
+    // that colour and not on the brightness.
+    final onBadge = view.isNeutral
         ? Theme.of(context).colorScheme.onSurface
         : _readableText(view.color);
     return Container(
@@ -447,10 +447,9 @@ class NutriScoreBadge extends StatelessWidget {
     );
   }
 
+  /// Black or white, whichever contrasts more; one of them always reaches 4.5:1.
   static Color _readableText(Color bg) =>
-      ThemeData.estimateBrightnessForColor(bg) == Brightness.light
-      ? const Color(0xFF14211A)
-      : Colors.white;
+      bg.computeLuminance() > 0.179 ? Colors.black : Colors.white;
 }
 
 /// The provenance + attribution block: what the source says, when it was

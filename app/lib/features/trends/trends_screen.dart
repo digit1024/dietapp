@@ -69,7 +69,12 @@ class TrendsScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Tap a bar to open that day',
+                week.summaries.any(
+                      (day) => day.totalCalories > goals.calorieGoal,
+                    )
+                    ? 'Outlined bars are over your goal. Tap a bar to open that '
+                          'day.'
+                    : 'Tap a bar to open that day',
                 textAlign: TextAlign.center,
                 style: AppText.ui(
                   size: 12,

@@ -9,6 +9,7 @@ import 'core/config/server_url_policy.dart';
 import 'data/repositories/settings_repository.dart';
 import 'features/composer/composer_draft.dart';
 import 'features/onboarding/profile_provider.dart';
+import 'features/settings/appearance_provider.dart';
 import 'features/settings/settings_provider.dart';
 
 /// Starts the app; used by `main()` and by the integration-test harness.
@@ -30,6 +31,9 @@ Future<void> bootstrapApp() async {
     goals: await cache.loadGoals(),
     preferences: await cache.loadPreferences(),
   );
+  final appearance = await const AppearanceStore().load(
+    fallback: seed.preferences,
+  );
   final profileSeed = await const OnboardingCache().load();
   // Composer drafts age out (14 days) before the first frame — kept context
   // must not pile up across absences (F7, mirrors the onboarding sweeps).
@@ -42,6 +46,7 @@ Future<void> bootstrapApp() async {
         authStateProvider.overrideWith(() => AuthNotifier(session)),
         sessionNoticeProvider.overrideWith(() => SessionNotice(notice)),
         settingsProvider.overrideWith(() => SettingsNotifier(seed)),
+        appearanceProvider.overrideWith(() => AppearanceNotifier(appearance)),
         profileProvider.overrideWith(() => ProfileNotifier(profileSeed)),
       ],
       child: const DietApp(),

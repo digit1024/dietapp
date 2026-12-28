@@ -51,13 +51,15 @@ class OffAttributionLink extends StatelessWidget {
           children: [
             Icon(Icons.link, size: 14, color: scheme.primary),
             const SizedBox(width: 4),
-            Text(
-              label,
-              style: AppText.ui(
-                size: 12,
-                weight: FontWeight.w600,
-                color: scheme.primary,
-              ).copyWith(decoration: TextDecoration.underline),
+            Flexible(
+              child: Text(
+                label,
+                style: AppText.ui(
+                  size: 12,
+                  weight: FontWeight.w600,
+                  color: scheme.primary,
+                ).copyWith(decoration: TextDecoration.underline),
+              ),
             ),
           ],
         ),

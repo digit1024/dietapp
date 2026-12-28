@@ -43,6 +43,11 @@ class AppConfig {
   static const kGoals = 'dietapp.goals';
   static const kPreferences = 'dietapp.preferences';
 
+  /// The look of the app on this device. Unlike [kPreferences] it is not tied to
+  /// a session: the login screen uses it, and so does web/index.html, which reads
+  /// it before the app has loaded.
+  static const kAppearance = 'dietapp.appearance';
+
   /// The onboarding gate's cached `{token, status}` pair. Only the gate status
   /// is cached locally; the profile bundle itself always comes from the server.
   static const kOnboarding = 'dietapp.onboarding';

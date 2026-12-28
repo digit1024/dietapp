@@ -6,8 +6,8 @@ import '../domain/models/weekly_summary.dart';
 import '../theme.dart';
 
 /// Seven (or more) bars of daily calories with the goal drawn as a dashed line.
-/// Bars at or under the goal use the primary colour, over-goal bars the error
-/// colour. Tapping a bar reports that day's `YYYY-MM-DD`.
+/// Bars at or under the goal are filled with the primary colour, over-goal bars
+/// are outlined in the error colour. Tapping a bar reports that day's `YYYY-MM-DD`.
 class WeeklyCalorieChart extends StatelessWidget {
   const WeeklyCalorieChart({
     super.key,
@@ -37,12 +37,24 @@ class WeeklyCalorieChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final goal = calorieGoal.toDouble();
+    bool over(int i) => summaries[i].totalCalories > goal;
 
     return BarChart(
       BarChartData(
         alignment: BarChartAlignment.spaceAround,
         maxY: _maxY,
         barTouchData: BarTouchData(
+          touchTooltipData: BarTouchTooltipData(
+            getTooltipColor: (_) => scheme.inverseSurface,
+            getTooltipItem: (_, _, rod, _) => BarTooltipItem(
+              '${rod.toY.round()} kcal',
+              AppText.ui(
+                size: 12,
+                weight: FontWeight.w600,
+                color: scheme.onInverseSurface,
+              ),
+            ),
+          ),
           touchCallback: (event, response) {
             final index = response?.spot?.touchedBarGroupIndex;
             if (event is! FlTapUpEvent) return;
@@ -73,10 +85,17 @@ class WeeklyCalorieChart extends StatelessWidget {
               },
             ),
           ),
-          leftTitles: const AxisTitles(
+          leftTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
               reservedSize: leftAxisReserved,
+              getTitlesWidget: (value, meta) => SideTitleWidget(
+                meta: meta,
+                child: Text(
+                  meta.formattedValue,
+                  style: AppText.ui(size: 11, color: scheme.onSurfaceVariant),
+                ),
+              ),
             ),
           ),
           topTitles: const AxisTitles(),
@@ -88,13 +107,13 @@ class WeeklyCalorieChart extends StatelessWidget {
           horizontalLines: [
             HorizontalLine(
               y: goal,
-              color: scheme.primary.withValues(alpha: 0.5),
+              color: scheme.onSurfaceVariant,
               strokeWidth: 2,
               dashArray: const [6, 4],
               label: HorizontalLineLabel(
                 show: true,
                 alignment: Alignment.topRight,
-                style: AppText.ui(size: 10, color: scheme.primary),
+                style: AppText.ui(size: 11, color: scheme.onSurfaceVariant),
                 labelResolver: (_) => 'goal',
               ),
             ),
@@ -107,9 +126,14 @@ class WeeklyCalorieChart extends StatelessWidget {
               barRods: [
                 BarChartRodData(
                   toY: summaries[i].totalCalories,
-                  color: summaries[i].totalCalories <= goal
-                      ? scheme.primary
-                      : scheme.error,
+                  // Outlined, not just another colour: in a red theme the
+                  // error colour looks like the primary one.
+                  color: over(i)
+                      ? scheme.error.withValues(alpha: 0.25)
+                      : scheme.primary,
+                  borderSide: over(i)
+                      ? BorderSide(color: scheme.error, width: 2)
+                      : BorderSide.none,
                   width: 18,
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(6),

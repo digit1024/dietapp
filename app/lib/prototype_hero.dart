@@ -1,3 +1,4 @@
+import 'package:dietapp/core/theme/color_theme.dart';
 import 'package:dietapp/theme.dart';
 import 'package:dietapp/widgets/calorie_ring.dart';
 import 'package:dietapp/widgets/macro_bars.dart';
@@ -27,7 +28,9 @@ class HeroPrototype extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: themeData(brightness: Brightness.light),
       home: Scaffold(
-        backgroundColor: AppColors.scaffoldLight,
+        backgroundColor: ColorTheme.fallback
+            .scheme(Brightness.light)
+            .surfaceDim,
         appBar: AppBar(title: const Text('Counter prototypes')),
         body: ListView(
           padding: const EdgeInsets.all(16),
@@ -104,19 +107,19 @@ class _RingLeft extends StatelessWidget {
                   label: 'PROTEIN',
                   value: HeroPrototype._protein,
                   goal: HeroPrototype._proteinGoal,
-                  color: AppColors.protein,
+                  color: Theme.of(context).colorScheme.protein,
                 ),
                 _MiniRing(
                   label: 'CARBS',
                   value: HeroPrototype._carbs,
                   goal: HeroPrototype._carbsGoal,
-                  color: AppColors.carbs,
+                  color: Theme.of(context).colorScheme.carbs,
                 ),
                 _MiniRing(
                   label: 'FAT',
                   value: HeroPrototype._fat,
                   goal: HeroPrototype._fatGoal,
-                  color: AppColors.fat,
+                  color: Theme.of(context).colorScheme.fat,
                 ),
               ],
             ),
@@ -228,7 +231,7 @@ class _StackedArc extends StatelessWidget {
                       value: (HeroPrototype._protein / macroTotal),
                       strokeWidth: 8,
                       backgroundColor: Colors.transparent,
-                      color: AppColors.protein,
+                      color: Theme.of(context).colorScheme.protein,
                     ),
                   ),
                   Column(
@@ -256,19 +259,19 @@ class _StackedArc extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _Legend(
-                    color: AppColors.protein,
+                    color: Theme.of(context).colorScheme.protein,
                     label: 'Protein',
                     value: HeroPrototype._protein,
                     goal: HeroPrototype._proteinGoal,
                   ),
                   _Legend(
-                    color: AppColors.carbs,
+                    color: Theme.of(context).colorScheme.carbs,
                     label: 'Carbs',
                     value: HeroPrototype._carbs,
                     goal: HeroPrototype._carbsGoal,
                   ),
                   _Legend(
-                    color: AppColors.fat,
+                    color: Theme.of(context).colorScheme.fat,
                     label: 'Fat',
                     value: HeroPrototype._fat,
                     goal: HeroPrototype._fatGoal,
@@ -401,17 +404,17 @@ class _Battery extends StatelessWidget {
                 _Chip(
                   label: 'P',
                   pct: HeroPrototype._protein / HeroPrototype._proteinGoal,
-                  color: AppColors.protein,
+                  color: Theme.of(context).colorScheme.protein,
                 ),
                 _Chip(
                   label: 'C',
                   pct: HeroPrototype._carbs / HeroPrototype._carbsGoal,
-                  color: AppColors.carbs,
+                  color: Theme.of(context).colorScheme.carbs,
                 ),
                 _Chip(
                   label: 'F',
                   pct: HeroPrototype._fat / HeroPrototype._fatGoal,
-                  color: AppColors.fat,
+                  color: Theme.of(context).colorScheme.fat,
                 ),
               ],
             ),

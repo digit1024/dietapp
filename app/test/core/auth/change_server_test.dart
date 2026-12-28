@@ -185,7 +185,13 @@ void main() {
       expectRoutedToLogin(tester);
       expect(storage.getBaseUrl(), 'http://new.test');
       expect(await storage.getToken(), isNull);
-      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+      // The look belongs to the device, not to the account.
+      expect(
+        (await SharedPreferences.getInstance()).getKeys().difference({
+          AppConfig.kAppearance,
+        }),
+        isEmpty,
+      );
     });
 
     testWidgets('cancelling the warning changes nothing', (tester) async {
@@ -223,7 +229,13 @@ void main() {
       await tapFinder(tester, find.byKey(TestKeys.loginServer));
       await enterServer(tester, 'http://new.test');
       expect(storage.getBaseUrl(), 'http://new.test');
-      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+      // The look belongs to the device, not to the account.
+      expect(
+        (await SharedPreferences.getInstance()).getKeys().difference({
+          AppConfig.kAppearance,
+        }),
+        isEmpty,
+      );
     },
   );
 }

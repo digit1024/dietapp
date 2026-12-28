@@ -12,6 +12,8 @@ class UserPreferences {
     this.themeMode = defaultThemeMode,
     this.units = defaultUnits,
     this.weekStartDay = defaultWeekStartDay,
+    this.colorTheme,
+    this.pureBlack,
   });
 
   /// The server's allowlists (models.PreferencesIn / user_settings). A value
@@ -32,16 +34,26 @@ class UserPreferences {
   final String units;
   final int weekStartDay;
 
+  /// The colour theme and the black background. Null when the server did not send
+  /// them because it is older than this app; the choice then stays on the device.
+  /// The name is kept as sent, so one this app does not know is not lost.
+  final String? colorTheme;
+  final bool? pureBlack;
+
   UserPreferences copyWith({
     String? language,
     String? themeMode,
     String? units,
     int? weekStartDay,
+    String? colorTheme,
+    bool? pureBlack,
   }) => UserPreferences(
     language: language ?? this.language,
     themeMode: themeMode ?? this.themeMode,
     units: units ?? this.units,
     weekStartDay: weekStartDay ?? this.weekStartDay,
+    colorTheme: colorTheme ?? this.colorTheme,
+    pureBlack: pureBlack ?? this.pureBlack,
   );
 
   /// The PUT patch shape — snake_case, exactly the server's allowed keys.
@@ -50,6 +62,8 @@ class UserPreferences {
     'theme_mode': themeMode,
     'units': units,
     'week_start_day': weekStartDay,
+    'color_theme': ?colorTheme,
+    'pure_black': ?pureBlack,
   };
 
   factory UserPreferences.fromJson(Map<String, dynamic> j) {
@@ -69,6 +83,10 @@ class UserPreferences {
       weekStartDay: weekStart >= 1 && weekStart <= 7
           ? weekStart
           : defaultWeekStartDay,
+      colorTheme: j['color_theme'] is String
+          ? j['color_theme'] as String
+          : null,
+      pureBlack: j['pure_black'] is bool ? j['pure_black'] as bool : null,
     );
   }
 }

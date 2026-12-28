@@ -30,6 +30,23 @@
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
+  <!-- The page colour until the app has loaded. The script reads the look the app
+       last stored on this device (lib/features/settings/appearance_provider.dart). -->
+  <style>
+    html { background: #f0f6f1; color-scheme: light dark; }
+    @media (prefers-color-scheme: dark) { html { background: #0f1311; } }
+  </style>
+  <script>
+    try {
+      // shared_preferences stores a string JSON-encoded, and this one is JSON.
+      var look = JSON.parse(JSON.parse(localStorage.getItem('flutter.dietapp.appearance')));
+      var dark = look.theme_mode === 'dark' || (look.theme_mode !== 'light' &&
+        matchMedia('(prefers-color-scheme: dark)').matches);
+      var page = dark ? look.page_dark : look.page_light;
+      if (/^#[0-9a-f]{6}$/.test(page)) document.documentElement.style.background = page;
+    } catch (e) { /* first visit: the colours above */ }
+  </script>
+
   <title>Diet Tracker</title>
   <link rel="manifest" href="manifest.json">
 </head>

@@ -33,7 +33,6 @@ class WeekStrip extends ConsumerWidget {
       for (final d in week?.summaries ?? const <DaySummary>[]) d.date: d,
     };
     final goal = ref.watch(goalsProvider).calorieGoal;
-    final palette = AppPalette.of(context);
     final scheme = Theme.of(context).colorScheme;
     final today = DateTime.now();
     final todayIso = formatDate(today);
@@ -69,8 +68,8 @@ class WeekStrip extends ConsumerWidget {
                       DateTime(monday.year, monday.month, monday.day + i),
                     ) ==
                     todayIso,
-                green: palette.green,
-                amber: palette.amber,
+                green: scheme.withinGoal,
+                amber: scheme.overGoal,
                 scheme: scheme,
                 onTap: () => onChanged(
                   DateTime(monday.year, monday.month, monday.day + i),

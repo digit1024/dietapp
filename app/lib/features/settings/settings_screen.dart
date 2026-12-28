@@ -23,6 +23,7 @@ import '../../widgets/server_url_dialog.dart';
 import '../account/account_actions.dart';
 import '../account/email_dialog.dart';
 import '../consent/health_consent.dart';
+import 'appearance_provider.dart';
 import 'settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -91,28 +92,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _connectionFailed = true;
         _connectionResult = e.message;
       });
-    }
-  }
-
-  /// Theme mode is a server-backed preference (B3): the change is written to
-  /// `/api/v1/me/settings` and applied from the provider's answer. A failure
-  /// is surfaced as an error toast — the selector never pretends it saved.
-  /// Only the changed key is sent (not the full preference set), so the
-  /// server's per-key JSONB merge is exercised and this device cannot clobber
-  /// another device's `language`/`units`/`week_start_day`.
-  Future<void> _setThemeMode(String mode) async {
-    final saved = await ref
-        .read(settingsProvider.notifier)
-        .save(preferences: {'theme_mode': mode});
-    if (!mounted) return;
-    if (saved) {
-      showAppSnackBar(context, 'Theme updated');
-    } else {
-      showAppSnackBar(
-        context,
-        ref.read(settingsProvider).error ?? 'Could not save the theme',
-        isError: true,
-      );
     }
   }
 
@@ -442,23 +421,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: ListTile(
                 key: TestKeys.settingsTheme,
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.dark_mode_outlined),
+                leading: const Icon(Icons.palette_outlined),
                 title: const Text('Theme'),
                 subtitle: Text(
-                  _themeLabel(settings.preferences.themeMode),
+                  _lookLabel(ref.watch(appearanceProvider)),
                   style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
                 ),
-                trailing: SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: 'system', label: Text('Auto')),
-                    ButtonSegment(value: 'light', label: Text('Light')),
-                    ButtonSegment(value: 'dark', label: Text('Dark')),
-                  ],
-                  selected: {settings.preferences.themeMode},
-                  onSelectionChanged: (selection) =>
-                      _setThemeMode(selection.first),
-                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/settings/appearance'),
               ),
             ),
             const SizedBox(height: 20),
@@ -563,11 +533,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return parts.join(' · ');
   }
 
-  String _themeLabel(String mode) => switch (mode) {
-    'light' => 'Light',
-    'dark' => 'Dark',
-    _ => 'Follow system',
-  };
+  String _lookLabel(Appearance look) => [
+    look.theme.label,
+    switch (look.mode) {
+      ThemeMode.light => 'Light',
+      ThemeMode.dark => 'Dark',
+      ThemeMode.system => 'Follow system',
+    },
+    if (look.pureBlack && look.mode != ThemeMode.light) 'Pure black',
+  ].join(' · ');
 
   String _languageLabel(String code) => switch (code) {
     'pl' => 'Polish names first',

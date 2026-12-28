@@ -24,13 +24,14 @@ class MacroChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
-        _chip(context, 'P', protein, proteinGoal, AppColors.protein),
-        _chip(context, 'C', carbs, carbsGoal, AppColors.carbs),
-        _chip(context, 'F', fat, fatGoal, AppColors.fat),
+        _chip(context, 'P', protein, proteinGoal, scheme.protein),
+        _chip(context, 'C', carbs, carbsGoal, scheme.carbs),
+        _chip(context, 'F', fat, fatGoal, scheme.fat),
       ],
     );
   }

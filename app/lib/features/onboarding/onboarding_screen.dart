@@ -15,6 +15,7 @@ import '../../data/repositories/profile_repository.dart';
 import '../../domain/models/goals.dart';
 import '../../domain/models/user_profile.dart';
 import '../../theme.dart';
+import '../../widgets/themed_artwork.dart';
 import '../../widgets/common.dart';
 import '../account/account_actions.dart';
 import '../consent/health_consent.dart';
@@ -1842,22 +1843,22 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 children: [
                   _MacroChip(
                     label: '${_grams(goals?.proteinGoal)} g protein',
-                    color: AppColors.protein,
+                    color: scheme.protein,
                     delayMs: 0,
                   ),
                   _MacroChip(
                     label: '${_grams(goals?.carbsGoal)} g carbs',
-                    color: AppColors.carbs,
+                    color: scheme.carbs,
                     delayMs: 60,
                   ),
                   _MacroChip(
                     label: '${_grams(goals?.fatGoal)} g fat',
-                    color: AppColors.fat,
+                    color: scheme.fat,
                     delayMs: 120,
                   ),
                   _MacroChip(
                     label: '${_grams(goals?.fiberGoal)} g fiber',
-                    color: AppColors.fiber,
+                    color: scheme.fiber,
                     delayMs: 180,
                   ),
                 ],
@@ -2075,6 +2076,9 @@ class _ChoiceCardState extends State<_ChoiceCard> {
                               style: AppText.ui(
                                 size: 15,
                                 weight: FontWeight.w600,
+                                color: widget.selected
+                                    ? scheme.onPrimaryContainer
+                                    : scheme.onSurface,
                               ),
                             ),
                             if (widget.subtitle != null) ...[
@@ -2083,7 +2087,9 @@ class _ChoiceCardState extends State<_ChoiceCard> {
                                 widget.subtitle!,
                                 style: AppText.ui(
                                   size: 12,
-                                  color: scheme.onSurfaceVariant,
+                                  color: widget.selected
+                                      ? scheme.onPrimaryContainer
+                                      : scheme.onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -2093,7 +2099,7 @@ class _ChoiceCardState extends State<_ChoiceCard> {
                       if (widget.selected)
                         Icon(
                           Icons.check_circle,
-                          color: scheme.primary,
+                          color: scheme.onPrimaryContainer,
                           size: 22,
                         ),
                     ],
@@ -2323,6 +2329,7 @@ class _OnboardingHeroState extends State<_OnboardingHero>
             child: SvgPicture.asset(
               widget.assetPath,
               fit: BoxFit.contain,
+              colorMapper: ThemedArtwork(Theme.of(context).colorScheme),
               excludeFromSemantics: true,
             ),
           ),

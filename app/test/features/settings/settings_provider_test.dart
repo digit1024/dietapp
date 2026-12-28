@@ -6,10 +6,8 @@ import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/data/repositories/settings_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
-import 'package:dietapp/domain/models/user_preferences.dart';
 import 'package:dietapp/domain/models/user_settings.dart';
 import 'package:dietapp/features/settings/settings_provider.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -237,36 +235,6 @@ void main() {
     expect(ok, isTrue);
     expect(container.read(goalsProvider).calorieGoal, 1800);
     expect(container.read(settingsProvider).error, isNull);
-  });
-
-  test(
-    'themeModeProvider maps the cached preference before any sync',
-    () async {
-      final container = buildContainer(
-        settings: EchoSettingsRepository(
-          preferences: const UserPreferences(themeMode: 'dark'),
-        ),
-        seed: const SettingsSeed(
-          token: harnessToken,
-          preferences: UserPreferences(themeMode: 'dark'),
-        ),
-      );
-      // From the cache seed synchronously — this is what prevents a theme
-      // flash on startup.
-      expect(container.read(themeModeProvider), ThemeMode.dark);
-      await pumpEventQueue();
-      expect(container.read(themeModeProvider), ThemeMode.dark);
-    },
-  );
-
-  test('themeModeProvider degrades unknown values to system', () async {
-    final container = buildContainer(
-      seed: const SettingsSeed(
-        token: harnessToken,
-        preferences: UserPreferences(),
-      ),
-    );
-    expect(container.read(themeModeProvider), ThemeMode.system);
   });
 
   test('a plan adopted during an in-flight GET is not overwritten', () async {

@@ -1,35 +1,44 @@
 import 'package:flutter/material.dart';
 
-/// Colour tokens.
-///
-/// Diet Tracker keeps its own Material 3 green identity; [colorSchemeFor] spells
-/// out the light and dark roles explicitly so the palette stays auditable.
-/// The named constants below are the few colours that must stay stable across
-/// brightnesses because they carry meaning (a nutrient is always the same hue).
+import 'core/theme/color_theme.dart';
+
+/// Layout tokens shared by every theme.
 class AppColors {
   const AppColors._();
-
-  static const seedLight = Color(0xFF2E7D32);
-  static const seedDark = Color(0xFF81C784);
-
-  static const protein = Color(0xFF1E88E5);
-  static const carbs = Color(0xFFFB8C00);
-  static const fat = Color(0xFF8E24AA);
-  static const fiber = Color(0xFF00897B);
-  static const sugar = Color(0xFFD81B60);
-
-  /// The page behind cards and inputs. Deliberately a step away from both
-  /// [ColorScheme.surface] and the card fill so no boundary disappears.
-  static const scaffoldLight = Color(0xFFF3F8F3);
-  static const scaffoldDark = Color(0xFF101A14);
 
   /// Corner radius shared by cards, sheets and buttons.
   static const radius = 16.0;
 }
 
+/// Colours that carry meaning and therefore keep their hue in every colour
+/// theme: a nutrient is always the same colour. Only the lightness follows the
+/// brightness, so that each one stays readable on a card and on a track.
+extension DataColors on ColorScheme {
+  bool get _dark => brightness == Brightness.dark;
+
+  Color get protein =>
+      _dark ? const Color(0xFF64B5F6) : const Color(0xFF1565C0);
+  Color get carbs => _dark ? const Color(0xFFFFB74D) : const Color(0xFFA34F00);
+  Color get fat => _dark ? const Color(0xFFD59FE0) : const Color(0xFF8E24AA);
+  Color get fiber => _dark ? const Color(0xFF4DB6AC) : const Color(0xFF00695C);
+
+  /// A logged day within, or over, the calorie goal.
+  Color get withinGoal =>
+      _dark ? const Color(0xFF7CD88F) : const Color(0xFF2E7D32);
+  Color get overGoal =>
+      _dark ? const Color(0xFFFFB74D) : const Color(0xFFB26A00);
+
+  /// The empty part of a ring or bar: visible on a card, quieter than any fill.
+  Color get track => Color.alphaBlend(
+    onSurface.withValues(alpha: _dark ? 0.2 : 0.13),
+    surfaceContainerLow,
+  );
+}
+
 /// Decorative accent colours for the onboarding hero and the reveal
-/// celebration. A nutrient hue keeps its meaning via [AppColors]; these exist
+/// celebration. A nutrient hue keeps its meaning via [DataColors]; these exist
 /// so artwork and confetti can be colourful without overloading those tokens.
+/// [green] and the ink follow the colour theme, the other hues are fixed.
 ///
 /// Registered as a [ThemeExtension] so the palette follows the active theme and
 /// `AppPalette.of(context)` always resolves, even on a bare `ThemeData`.
@@ -95,6 +104,15 @@ class AppPalette extends ThemeExtension<AppPalette> {
     ink: Color(0xFFE6F0E8),
     inkMuted: Color(0xFF9BB0A2),
   );
+
+  /// [light] or [dark] with the brand green replaced by the theme's own colour.
+  factory AppPalette.forScheme(ColorScheme scheme) =>
+      (scheme.brightness == Brightness.dark ? dark : light).copyWith(
+        green: scheme.primary,
+        greenSoft: scheme.primaryContainer,
+        ink: scheme.onSurface,
+        inkMuted: scheme.onSurfaceVariant,
+      );
 
   /// The palette for [context]'s brightness, with a stable fallback for a
   /// `ThemeData` that does not register the extension (e.g. a bare test theme).
@@ -188,109 +206,54 @@ class AppText {
   );
 }
 
-/// The explicit Material 3 roles for each brightness. Keeping the full set
-/// (rather than a generated seed) makes the palette auditable and stops a
-/// component silently falling back to a role that clashes with the artwork.
-ColorScheme colorSchemeFor(Brightness brightness) {
-  if (brightness == Brightness.light) {
-    return const ColorScheme(
-      brightness: Brightness.light,
-      primary: Color(0xFF2A7F4F),
-      onPrimary: Color(0xFFFFFFFF),
-      primaryContainer: Color(0xFFDDEEDF),
-      onPrimaryContainer: Color(0xFF14402A),
-      secondary: Color(0xFFA65314),
-      onSecondary: Color(0xFFFFFFFF),
-      secondaryContainer: Color(0xFFFBE3C8),
-      onSecondaryContainer: Color(0xFF5A3410),
-      tertiary: Color(0xFFB8462F),
-      onTertiary: Color(0xFFFFFFFF),
-      tertiaryContainer: Color(0xFFF8CFC2),
-      onTertiaryContainer: Color(0xFF6B2616),
-      error: Color(0xFFC23B3B),
-      onError: Color(0xFFFFFFFF),
-      errorContainer: Color(0xFFF8D7D4),
-      onErrorContainer: Color(0xFF5B1515),
-      surface: Color(0xFFFFFFFF),
-      onSurface: Color(0xFF14211A),
-      surfaceDim: Color(0xFFE4EFE6),
-      surfaceBright: Color(0xFFFFFFFF),
-      surfaceContainerLowest: Color(0xFFFFFFFF),
-      surfaceContainerLow: Color(0xFFFFFFFF),
-      surfaceContainer: Color(0xFFF7FBF7),
-      surfaceContainerHigh: Color(0xFFEFF6F0),
-      surfaceContainerHighest: Color(0xFFE8F3EA),
-      onSurfaceVariant: Color(0xFF52645A),
-      outline: Color(0xFF7D9283),
-      outlineVariant: Color(0xFFC9D8CC),
-      shadow: Color(0xFF000000),
-      scrim: Color(0xFF000000),
-      inverseSurface: Color(0xFF2A3A30),
-      onInverseSurface: Color(0xFFF3F8F3),
-      inversePrimary: Color(0xFF8FC9A2),
-      surfaceTint: Color(0xFF2A7F4F),
-    );
-  }
-  return const ColorScheme(
-    brightness: Brightness.dark,
-    primary: Color(0xFF8FC9A2),
-    onPrimary: Color(0xFF0E2A1A),
-    primaryContainer: Color(0xFF24382B),
-    onPrimaryContainer: Color(0xFFDDEEDF),
-    secondary: Color(0xFFF0B27A),
-    onSecondary: Color(0xFF3A2410),
-    secondaryContainer: Color(0xFF3A2F22),
-    onSecondaryContainer: Color(0xFFFBE3C8),
-    tertiary: Color(0xFFF09A85),
-    onTertiary: Color(0xFF4A1B0C),
-    tertiaryContainer: Color(0xFF3D2824),
-    onTertiaryContainer: Color(0xFFF8CFC2),
-    error: Color(0xFFF08080),
-    onError: Color(0xFF3A0F0F),
-    errorContainer: Color(0xFF4A1F1F),
-    onErrorContainer: Color(0xFFF8D7D4),
-    surface: Color(0xFF16241B),
-    onSurface: Color(0xFFE6F0E8),
-    surfaceDim: Color(0xFF101A14),
-    surfaceBright: Color(0xFF2F4A38),
-    surfaceContainerLowest: Color(0xFF101A14),
-    surfaceContainerLow: Color(0xFF1B2B21),
-    surfaceContainer: Color(0xFF22352A),
-    surfaceContainerHigh: Color(0xFF2A4232),
-    surfaceContainerHighest: Color(0xFF2F4A38),
-    onSurfaceVariant: Color(0xFF9BB0A2),
-    outline: Color(0xFF6F8F78),
-    outlineVariant: Color(0xFF2F4A38),
-    shadow: Color(0xFF000000),
-    scrim: Color(0xFF000000),
-    inverseSurface: Color(0xFFE6F0E8),
-    onInverseSurface: Color(0xFF16241B),
-    inversePrimary: Color(0xFF2A7F4F),
-    surfaceTint: Color(0xFF8FC9A2),
-  );
-}
+final Map<(ColorTheme, Brightness, bool), ThemeData> _themes = {};
 
-/// Builds the light or dark [ThemeData] from the shared tokens.
-ThemeData themeData({required Brightness brightness}) {
-  final scheme = colorSchemeFor(brightness);
-  final palette = brightness == Brightness.light
-      ? AppPalette.light
-      : AppPalette.dark;
+/// The [ThemeData] of a colour theme. [pureBlack] only affects the dark version.
+ThemeData themeData({
+  required Brightness brightness,
+  ColorTheme theme = ColorTheme.fallback,
+  bool pureBlack = false,
+}) => _themes.putIfAbsent((
+  theme,
+  brightness,
+  pureBlack && brightness == Brightness.dark,
+), () => _build(theme.scheme(brightness, pureBlack: pureBlack)));
+
+/// A component theme that sets a text style must also set its COLOUR: unlike
+/// text on a screen, it inherits none and would be painted black.
+ThemeData _build(ColorScheme scheme) {
   final base = ThemeData(useMaterial3: true, colorScheme: scheme);
+  // Component styles inherit no font either: take the platform's.
+  final body = base.textTheme.bodyMedium;
+  TextStyle styled(TextStyle style) => style.copyWith(
+    fontFamily: body?.fontFamily,
+    fontFamilyFallback: body?.fontFamilyFallback,
+  );
+  Color navigation(Set<WidgetState> states) =>
+      states.contains(WidgetState.selected)
+      ? scheme.onSurface
+      : scheme.onSurfaceVariant;
+  IconThemeData navigationIcon(Set<WidgetState> states) => IconThemeData(
+    color: states.contains(WidgetState.selected)
+        ? scheme.onPrimaryContainer
+        : scheme.onSurfaceVariant,
+  );
 
   return base.copyWith(
-    extensions: [palette],
-    scaffoldBackgroundColor: brightness == Brightness.light
-        ? AppColors.scaffoldLight
-        : AppColors.scaffoldDark,
+    extensions: [AppPalette.forScheme(scheme)],
+    scaffoldBackgroundColor: scheme.surfaceDim,
     appBarTheme: AppBarTheme(
       centerTitle: false,
-      backgroundColor: scheme.surface,
+      // The page's own colour: next to a rail or in a wide window the bar only
+      // spans the content column, and any other fill would look like a patch.
+      backgroundColor: scheme.surfaceDim,
       foregroundColor: scheme.onSurface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      scrolledUnderElevation: 1,
-      titleTextStyle: AppText.display(size: 20, color: scheme.onSurface),
+      scrolledUnderElevation: 0,
+      titleTextStyle: styled(
+        AppText.display(size: 20, color: scheme.onSurface),
+      ),
     ),
     cardTheme: CardThemeData(
       elevation: 0,
@@ -298,7 +261,12 @@ ThemeData themeData({required Brightness brightness}) {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppColors.radius),
+        side: BorderSide(color: scheme.outlineVariant),
       ),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: scheme.primary,
+      linearTrackColor: scheme.track,
     ),
     dividerTheme: DividerThemeData(
       color: scheme.outlineVariant,
@@ -309,7 +277,25 @@ ThemeData themeData({required Brightness brightness}) {
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, 48),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: AppText.ui(size: 15, weight: FontWeight.w600),
+        textStyle: styled(AppText.ui(size: 15, weight: FontWeight.w600)),
+      ),
+    ),
+    // As wide as the cards below it, and outlined like every other input.
+    searchBarTheme: SearchBarThemeData(
+      constraints: const BoxConstraints(minHeight: 52),
+      elevation: const WidgetStatePropertyAll(0),
+      backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerLow),
+      side: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? BorderSide(color: scheme.primary, width: 2)
+            : BorderSide(color: scheme.outline),
+      ),
+    ),
+    // One colour for "selected" everywhere: segments, chips, cards, navigation.
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        selectedBackgroundColor: scheme.primaryContainer,
+        selectedForegroundColor: scheme.onPrimaryContainer,
       ),
     ),
     inputDecorationTheme: InputDecorationThemeData(
@@ -339,17 +325,36 @@ ThemeData themeData({required Brightness brightness}) {
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: scheme.surface,
       indicatorColor: scheme.primaryContainer,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      labelTextStyle: WidgetStatePropertyAll(
-        AppText.ui(size: 12, weight: FontWeight.w600),
+      iconTheme: WidgetStateProperty.resolveWith(navigationIcon),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => styled(
+          AppText.ui(
+            size: 12,
+            weight: FontWeight.w600,
+            color: navigation(states),
+          ),
+        ),
       ),
     ),
     navigationRailTheme: NavigationRailThemeData(
+      backgroundColor: scheme.surface,
       indicatorColor: scheme.primaryContainer,
       labelType: NavigationRailLabelType.all,
-      selectedLabelTextStyle: AppText.ui(size: 12, weight: FontWeight.w700),
-      unselectedLabelTextStyle: AppText.ui(size: 12),
+      selectedIconTheme: navigationIcon({WidgetState.selected}),
+      unselectedIconTheme: navigationIcon({}),
+      selectedLabelTextStyle: styled(
+        AppText.ui(
+          size: 12,
+          weight: FontWeight.w700,
+          color: navigation({WidgetState.selected}),
+        ),
+      ),
+      unselectedLabelTextStyle: styled(
+        AppText.ui(size: 12, color: navigation({})),
+      ),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       showDragHandle: true,

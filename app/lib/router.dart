@@ -22,12 +22,14 @@ import 'features/scan/barcode_miss_screen.dart';
 import 'features/scan/review_product_screen.dart';
 import 'features/scan/scan_context_lost_screen.dart';
 import 'features/scan/scan_screen.dart';
+import 'features/settings/appearance_screen.dart';
 import 'features/settings/goals_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/today/today_screen.dart';
 import 'features/tokens/tokens_screen.dart';
 import 'features/trends/trends_screen.dart';
 import 'shell.dart';
+import 'widgets/page_frame.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -180,29 +182,35 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/health-consent',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, state) => HealthConsentScreen(
-          from: sanitizeFrom(state.uri.queryParameters['from']),
+        builder: (_, state) => PageFrame(
+          maxWidth: 560,
+          child: HealthConsentScreen(
+            from: sanitizeFrom(state.uri.queryParameters['from']),
+          ),
         ),
       ),
       GoRoute(
         path: '/goals',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, _) => const GoalsScreen(),
+        builder: (_, _) => const PageFrame(child: GoalsScreen()),
       ),
       GoRoute(
         path: '/tokens',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, _) => const TokensScreen(),
+        builder: (_, _) => const PageFrame(child: TokensScreen()),
       ),
       GoRoute(
         path: '/admin',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, _) => const AdminScreen(),
+        builder: (_, _) => const PageFrame(
+          child: AdminScreen(),
+          maxWidth: AppShell.wideContentWidth,
+        ),
         routes: [
           GoRoute(
             path: 'recipes/new',
             parentNavigatorKey: _rootNavigatorKey,
-            builder: (_, _) => const RecipeEditorScreen(),
+            builder: (_, _) => const PageFrame(child: RecipeEditorScreen()),
           ),
           GoRoute(
             path: 'recipes/:id',
@@ -213,12 +221,14 @@ final routerProvider = Provider<GoRouter>((ref) {
               final extra = state.extra is Recipe
                   ? state.extra as Recipe
                   : null;
-              return RecipeEditorScreen(
-                recipeId: id,
-                invalidId: rawId != null && id == null,
-                // Trust the path id over a stale `extra`: a deep link/reload
-                // arrives with no extra and must still edit the right row.
-                initialRecipe: extra?.id == id ? extra : null,
+              return PageFrame(
+                child: RecipeEditorScreen(
+                  recipeId: id,
+                  invalidId: rawId != null && id == null,
+                  // Trust the path id over a stale `extra`: a deep link/reload
+                  // arrives with no extra and must still edit the right row.
+                  initialRecipe: extra?.id == id ? extra : null,
+                ),
               );
             },
           ),
@@ -232,17 +242,20 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: _rootNavigatorKey,
         // ?pick=1 (composer-initiated scan, P6b): a hit pops the Food instead
         // of opening the review card.
-        builder: (_, state) =>
-            ScanScreen(pick: state.uri.queryParameters['pick'] == '1'),
+        builder: (_, state) => PageFrame(
+          child: ScanScreen(pick: state.uri.queryParameters['pick'] == '1'),
+        ),
       ),
       GoRoute(
         path: '/scan/review',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (_, state) {
           final extra = state.extra;
-          return extra is Food
-              ? ReviewProductScreen(food: extra)
-              : const ScanContextLostScreen();
+          return PageFrame(
+            child: extra is Food
+                ? ReviewProductScreen(food: extra)
+                : const ScanContextLostScreen(),
+          );
         },
       ),
       GoRoute(
@@ -250,9 +263,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: _rootNavigatorKey,
         builder: (_, state) {
           final extra = state.extra;
-          return extra is ScanMissPayload
-              ? BarcodeMissScreen(payload: extra)
-              : const ScanContextLostScreen();
+          return PageFrame(
+            child: extra is ScanMissPayload
+                ? BarcodeMissScreen(payload: extra)
+                : const ScanContextLostScreen(),
+          );
         },
       ),
       StatefulShellRoute.indexedStack(
@@ -306,6 +321,12 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/settings',
                 builder: (_, _) => const SettingsScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'appearance',
+                    builder: (_, _) => const AppearanceScreen(),
+                  ),
+                ],
               ),
             ],
           ),

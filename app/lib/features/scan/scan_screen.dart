@@ -391,7 +391,7 @@ class _CameraBody extends StatelessWidget {
                     icon: const Icon(Icons.keyboard),
                     label: const Text('Enter code'),
                     style: OutlinedButton.styleFrom(
-                      backgroundColor: scheme.surface.withValues(alpha: 0.9),
+                      backgroundColor: scheme.surface,
                     ),
                   ),
                 ),
@@ -422,7 +422,7 @@ class _ScanBanner extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Card(
-        color: scheme.surface.withValues(alpha: 0.95),
+        color: scheme.surface,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
           child: Row(

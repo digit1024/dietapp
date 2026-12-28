@@ -5,7 +5,7 @@ import 'config.dart';
 import 'core/auth/auth_provider.dart';
 import 'features/composer/composer_common.dart';
 import 'features/onboarding/profile_provider.dart';
-import 'features/settings/settings_provider.dart';
+import 'features/settings/appearance_provider.dart';
 import 'router.dart';
 import 'theme.dart';
 
@@ -29,14 +29,18 @@ class DietApp extends ConsumerWidget {
       (_, _) => ref.read(routerRefreshProvider).value++,
     );
 
+    final look = ref.watch(appearanceProvider);
     return MaterialApp.router(
       title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
-      theme: themeData(brightness: Brightness.light),
-      darkTheme: themeData(brightness: Brightness.dark),
-      // Server-backed preference (cached locally before the first frame, so
-      // there is no theme flash on startup).
-      themeMode: ref.watch(themeModeProvider),
+      theme: themeData(brightness: Brightness.light, theme: look.theme),
+      darkTheme: themeData(
+        brightness: Brightness.dark,
+        theme: look.theme,
+        pureBlack: look.pureBlack,
+      ),
+      // Read from the device before the first frame, so nothing flashes.
+      themeMode: look.mode,
       routerConfig: ref.watch(routerProvider),
     );
   }

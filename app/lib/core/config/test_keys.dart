@@ -416,6 +416,10 @@ abstract final class TestKeys {
   static const settingsTestConnection = Key('settings_test_connection');
   static const settingsGoals = Key('settings_goals');
   static const settingsTheme = Key('settings_theme');
+  static const appearanceScreen = Key('appearance_screen');
+  static const appearanceMode = Key('appearance_mode');
+  static const appearancePureBlack = Key('appearance_pure_black');
+  static Key appearanceTheme(String name) => Key('appearance_theme_$name');
   static const settingsLanguage = Key('settings_language');
   static const settingsUsername = Key('settings_username');
   static const settingsRole = Key('settings_role');

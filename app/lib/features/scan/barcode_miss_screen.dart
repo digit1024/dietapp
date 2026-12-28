@@ -153,18 +153,25 @@ class _BarcodeMissScreenState extends ConsumerState<BarcodeMissScreen> {
             key: TestKeys.missNote,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: scheme.tertiaryContainer.withValues(alpha: 0.6),
+              color: scheme.tertiaryContainer,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               children: [
-                Icon(Icons.help_outline, size: 16, color: scheme.onSurface),
+                Icon(
+                  Icons.help_outline,
+                  size: 16,
+                  color: scheme.onTertiaryContainer,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'This product is not in our database (code '
                     '${widget.payload.code}), so nothing could be prefilled.',
-                    style: AppText.ui(size: 12),
+                    style: AppText.ui(
+                      size: 12,
+                      color: scheme.onTertiaryContainer,
+                    ),
                   ),
                 ),
               ],

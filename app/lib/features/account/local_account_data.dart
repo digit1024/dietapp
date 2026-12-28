@@ -7,7 +7,8 @@ import '../onboarding/profile_provider.dart';
 /// Removes everything this device cached for an account: goals and preferences,
 /// the onboarding status and drafts, composer drafts, and the per-user hint
 /// flags. The token and the remembered username belong to the session and are
-/// cleared by `AuthNotifier`.
+/// cleared by `AuthNotifier`. The look of the app ([AppConfig.kAppearance]) stays:
+/// it belongs to the device, and the login screen that follows uses it.
 ///
 /// Signing out keeps most of this on purpose. Deleting the account must not, and
 /// neither may moving to another server. Pass null to drop the hint flags of ALL
