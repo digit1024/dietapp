@@ -353,6 +353,54 @@ void main() {
     expect(find.text('On'), findsOneWidget);
   });
 
+  // --- Approval mode ---------------------------------------------------------
+
+  testWidgets('an older server without the setting shows no approval choice', (
+    tester,
+  ) async {
+    await pumpAdmin(tester, FakeAdminRepository(registrationEnabled: true));
+    expect(find.byKey(TestKeys.adminRegistrationApproval), findsNothing);
+  });
+
+  testWidgets('switching to automatic asks first and keeps the switch', (
+    tester,
+  ) async {
+    final admin = FakeAdminRepository(registrationEnabled: true)
+      ..registrationAutomatic = false;
+    await pumpAdmin(tester, admin);
+
+    await tapFinder(tester, find.text('Work at once'));
+    expect(find.textContaining('without your review'), findsOneWidget);
+    expect(admin.setRegistrationFlagCalls, 0);
+
+    await tapFinder(
+      tester,
+      find.byKey(TestKeys.adminRegistrationApprovalConfirm),
+    );
+    expect(admin.registrationAutomatic, isTrue);
+    expect(admin.lastRegistrationFlag, isTrue); // still open
+    expect(
+      tester
+          .widget<SegmentedButton<bool>>(
+            find.byKey(TestKeys.adminRegistrationApproval),
+          )
+          .selected,
+      {true},
+    );
+  });
+
+  testWidgets('opening an automatic server warns that nobody reviews', (
+    tester,
+  ) async {
+    await pumpAdmin(
+      tester,
+      FakeAdminRepository(registrationEnabled: false)
+        ..registrationAutomatic = true,
+    );
+    await tapSwitch(tester);
+    expect(find.textContaining('use it at once'), findsOneWidget);
+  });
+
   // --- Audit invalidation --------------------------------------------------
 
   test('a successful toggle invalidates the audit list', () async {
@@ -372,7 +420,7 @@ void main() {
         .setRegistrationFlag(true);
     await pumpEventQueue();
 
-    expect(confirmed, isTrue);
+    expect(confirmed?.enabled, isTrue);
     expect(repository.lastRegistrationFlag, isTrue);
     expect(repository.listAuditCalls, greaterThan(before));
   });

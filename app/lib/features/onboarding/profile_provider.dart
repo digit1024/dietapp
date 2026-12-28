@@ -10,6 +10,7 @@ import '../../core/auth/auth_provider.dart';
 import '../../data/repositories/profile_repository.dart';
 import '../../domain/models/goals.dart';
 import '../../domain/models/user_profile.dart';
+import '../consent/health_consent.dart' show healthConsentVersion;
 import '../settings/settings_provider.dart';
 
 /// Where the gate currently stands.
@@ -456,6 +457,69 @@ class ProfileNotifier extends Notifier<ProfileState> {
       if (!_isCurrent(generation)) return false;
       _emit(state.copyWith(error: 'Could not save your plan', offline: true));
       return false;
+    } finally {
+      _writeInFlight = false;
+    }
+  }
+
+  /// Records the consent. Returns null on success, otherwise why it failed.
+  Future<String?> grantConsent() => _consentCall(() async {
+    final consent = await ref
+        .read(profileRepositoryProvider)
+        .grantConsent(healthConsentVersion);
+    return (state.bundle ?? const ProfileBundle()).withConsent(consent);
+  });
+
+  /// Withdraws the consent; the server deletes the health profile and the
+  /// targets that came from it. Local answers go too. Null on success.
+  Future<String?> withdrawConsent() => _consentCall(() async {
+    final repository = ref.read(profileRepositoryProvider);
+    await repository.withdrawConsent();
+    await _clearCurrentDraft();
+    _adoptGoals(const Goals());
+    try {
+      return await repository.fetch();
+    } on ApiException {
+      // Withdrawn all the same; show that rather than a failure.
+      return ProfileBundle(
+        onboarding: state.bundle?.onboarding ?? const OnboardingInfo(),
+        healthConsent: const HealthConsent(),
+      );
+    }
+  });
+
+  /// Finishes setup without a health profile. Null on success.
+  Future<String?> skipSetup() => _consentCall(() async {
+    final bundle = await ref.read(profileRepositoryProvider).skip();
+    await _clearCurrentDraft();
+    return bundle;
+  });
+
+  Future<String?> _consentCall(Future<ProfileBundle> Function() call) async {
+    if (_writeInFlight) return 'Still working on the last change';
+    _writeInFlight = true;
+    final generation = _generation;
+    try {
+      final bundle = await call();
+      if (!_isCurrent(generation)) return null;
+      final status = !bundle.hasOnboarding
+          ? state.status
+          : bundle.isCompleted
+          ? ProfileGateStatus.done
+          : ProfileGateStatus.pending;
+      _emit(
+        ProfileState(
+          status: status,
+          required: bundle.hasOnboarding
+              ? bundle.onboarding.required
+              : state.required,
+          bundle: bundle,
+        ),
+      );
+      await _persistStatus(status);
+      return null;
+    } on ApiException catch (e) {
+      return e.message;
     } finally {
       _writeInFlight = false;
     }

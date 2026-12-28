@@ -6,6 +6,7 @@ import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
 import '../../theme.dart';
 import '../../widgets/privacy_policy_link.dart';
+import '../login/login_provider.dart';
 import 'registration_provider.dart';
 
 /// Self-registration (`docs/REGISTRATION_FLOWS.md` §3–4).
@@ -129,6 +130,30 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
           confirmPassword: _confirm.text,
         );
     if (!mounted) return;
+
+    if (outcome == RegistrationSubmitOutcome.active) {
+      // Automatic approval: straight in. The router then opens the setup, which
+      // starts with the health-data consent.
+      final signedIn = await ref
+          .read(loginControllerProvider.notifier)
+          .signIn(username: _username.text, password: _password.text);
+      if (!mounted) return;
+      if (signedIn != LoginOutcome.signedIn) {
+        // The account exists; the login screen shows why signing in failed.
+        try {
+          await ref
+              .read(authStateProvider.notifier)
+              .rememberUsername(_username.text);
+        } catch (_) {
+          // Only the pre-fill is lost.
+        }
+        if (!mounted) return;
+        context.go('/login');
+        return;
+      }
+      context.go('/today');
+      return;
+    }
 
     if (outcome == RegistrationSubmitOutcome.registered) {
       final name = _username.text.trim();
@@ -341,9 +366,10 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
     ..._header(
       icon: Icons.person_add_alt,
       title: 'Create account',
-      body:
-          'An administrator reviews new accounts before they can sign in. '
-          'You will not be signed in automatically.',
+      body: state.needsApproval
+          ? 'An administrator reviews new accounts before they can sign in. '
+                'You will not be signed in automatically.'
+          : 'Your account works right away. Next you can set up your targets.',
     ),
     const SizedBox(height: 24),
     TextField(
@@ -430,6 +456,15 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
         ),
       ),
     ),
+    const SizedBox(height: 12),
+    Text(
+      'Keep your password safe: a forgotten password cannot be reset '
+      'automatically.\n'
+      'Diet Tracker is for adults. By creating an account you confirm that you '
+      'are 18 or older.',
+      key: TestKeys.registerNotes,
+      style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+    ),
     if (state.error != null) ...[
       const SizedBox(height: 12),
       Semantics(
@@ -454,7 +489,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
               width: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : const Text('Request account'),
+          : Text(state.needsApproval ? 'Request account' : 'Create account'),
     ),
     const SizedBox(height: 4),
     const PrivacyPolicyLink(),

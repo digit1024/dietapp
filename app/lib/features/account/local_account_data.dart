@@ -25,13 +25,13 @@ Future<void> clearLocalAccountData(String? username) async {
     for (final prefix in [
       '${AppConfig.kPersonalizeDismissed}.',
       '${AppConfig.kOffBatch}.',
+      // Key: `<username>/<consent version>`; a name cannot contain a slash.
+      '${AppConfig.kConsentLater}.',
     ]) {
-      if (username != null) {
-        await prefs.remove('$prefix$username');
-        continue;
-      }
       for (final key in prefs.getKeys().toList()) {
-        if (key.startsWith(prefix)) await prefs.remove(key);
+        if (!key.startsWith(prefix)) continue;
+        final owner = key.substring(prefix.length).split('/').first;
+        if (username == null || owner == username) await prefs.remove(key);
       }
     }
   } catch (_) {

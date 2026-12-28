@@ -4,6 +4,7 @@ import 'package:dietapp/data/repositories/admin_repository.dart';
 import 'package:dietapp/domain/models/admin_user.dart';
 import 'package:dietapp/domain/models/audit_entry.dart';
 import 'package:dietapp/domain/models/recipe.dart';
+import 'package:dietapp/domain/models/registration_flag.dart';
 
 /// An [AdminUser] fixture builder.
 AdminUser adminUser({
@@ -102,6 +103,9 @@ class FakeAdminRepository implements AdminRepository {
   /// requested value unless [registrationFlagConfirmsTo] overrides it (the
   /// "server-confirmed value wins" case).
   bool registrationEnabled;
+
+  /// Null mimics a server without the approval setting.
+  bool? registrationAutomatic;
 
   /// When set, a successful POST resolves to THIS value instead of the
   /// requested one, mirroring a server that resolves the flag differently.
@@ -254,21 +258,31 @@ class FakeAdminRepository implements AdminRepository {
   }
 
   @override
-  Future<bool> getRegistrationFlag() async {
+  Future<RegistrationFlag> getRegistrationFlag() async {
     getRegistrationFlagCalls++;
     if (registrationFlagGate != null) await registrationFlagGate!.future;
     if (registrationFlagError != null) throw registrationFlagError!;
-    return registrationEnabled;
+    return RegistrationFlag(
+      enabled: registrationEnabled,
+      automatic: registrationAutomatic,
+    );
   }
 
   @override
-  Future<bool> setRegistrationFlag(bool enabled) async {
+  Future<RegistrationFlag> setRegistrationFlag(
+    bool enabled, {
+    bool? automatic,
+  }) async {
     setRegistrationFlagCalls++;
     lastRegistrationFlag = enabled;
     if (registrationFlagGate != null) await registrationFlagGate!.future;
     if (registrationFlagSetError != null) throw registrationFlagSetError!;
     registrationEnabled = registrationFlagConfirmsTo ?? enabled;
-    return registrationEnabled;
+    registrationAutomatic = automatic ?? registrationAutomatic;
+    return RegistrationFlag(
+      enabled: registrationEnabled,
+      automatic: registrationAutomatic,
+    );
   }
 }
 

@@ -270,6 +270,37 @@ class FakeProfileRepository implements ProfileRepository {
     return bundle;
   }
 
+  Object? consentError;
+  String? grantedVersion;
+  int withdrawCalls = 0;
+  int skipCalls = 0;
+
+  @override
+  Future<HealthConsent> grantConsent(String version) async {
+    if (consentError != null) throw consentError!;
+    grantedVersion = version;
+    const consent = HealthConsent(
+      granted: true,
+      grantedAt: '2026-12-28T10:00:00',
+    );
+    bundle = bundle.withConsent(consent);
+    return consent;
+  }
+
+  @override
+  Future<void> withdrawConsent() async {
+    withdrawCalls++;
+    if (consentError != null) throw consentError!;
+    bundle = sampleLegacyBundle().withConsent(const HealthConsent());
+  }
+
+  @override
+  Future<ProfileBundle> skip() async {
+    skipCalls++;
+    if (consentError != null) throw consentError!;
+    return bundle = sampleLegacyBundle().withConsent(const HealthConsent());
+  }
+
   @override
   Future<void> reset() async {
     resetCalls++;

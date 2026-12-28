@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,7 +21,11 @@ class PrivacyPolicyLink extends ConsumerWidget {
     if (url.isEmpty) return const SizedBox.shrink();
     return TextButton.icon(
       key: TestKeys.privacyPolicyLink,
-      onPressed: () => openExternalUrl(context, url),
+      // A web build may use a path ("/privacy") on the server it came from.
+      onPressed: () => openExternalUrl(
+        context,
+        kIsWeb ? Uri.base.resolve(url).toString() : url,
+      ),
       icon: const Icon(Icons.privacy_tip_outlined, size: 18),
       label: const Text('Privacy policy'),
     );

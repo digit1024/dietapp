@@ -4,6 +4,7 @@ import '../../core/api/api_exception.dart';
 import '../../data/repositories/admin_repository.dart';
 import '../../domain/models/admin_user.dart';
 import '../../domain/models/recipe.dart';
+import '../../domain/models/registration_flag.dart';
 
 /// The per-page list providers. Each is a `family` keyed by page number; a
 /// refresh is `ref.invalidate(provider(page))`, and a mutation invalidates the
@@ -27,7 +28,7 @@ final adminRecipesProvider = FutureProvider.autoDispose
 /// The admin card renders only this server-confirmed value: a toggle calls
 /// `AdminActions.setRegistrationFlag`, which invalidates this provider, so the
 /// refetch — not the requested value — is what the switch ends up showing.
-final adminRegistrationProvider = FutureProvider.autoDispose<bool>(
+final adminRegistrationProvider = FutureProvider.autoDispose<RegistrationFlag>(
   (ref) => ref.watch(adminRepositoryProvider).getRegistrationFlag(),
 );
 
@@ -179,11 +180,14 @@ class AdminActions extends Notifier<AdminActionState> {
   ///
   /// The card re-reads [adminRegistrationProvider] for its switch and the audit
   /// log for the entry the server writes, so neither keeps a stale answer.
-  Future<bool?> setRegistrationFlag(bool enabled) async {
+  Future<RegistrationFlag?> setRegistrationFlag(
+    bool enabled, {
+    bool? automatic,
+  }) async {
     try {
       final confirmed = await ref
           .read(adminRepositoryProvider)
-          .setRegistrationFlag(enabled);
+          .setRegistrationFlag(enabled, automatic: automatic);
       ref.invalidate(adminRegistrationProvider);
       ref.invalidate(adminAuditProvider);
       state = const AdminActionState();

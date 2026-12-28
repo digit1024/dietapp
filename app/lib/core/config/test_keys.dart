@@ -38,6 +38,7 @@ abstract final class TestKeys {
   static const registerEmail = Key('register_email');
   static const registerPassword = Key('register_password');
   static const registerConfirmPassword = Key('register_confirm_password');
+  static const registerNotes = Key('register_notes');
   static const registerSubmit = Key('register_submit');
   static const registerError = Key('register_error');
   static const registerBackToLogin = Key('register_back_to_login');
@@ -74,6 +75,9 @@ abstract final class TestKeys {
   static const onboardingSafetyPregnancy = Key('onboarding_safety_pregnancy');
   static const onboardingSafetyEatingDisorder = Key(
     'onboarding_safety_eating_disorder',
+  );
+  static const onboardingSafetyUndisclosed = Key(
+    'onboarding_safety_undisclosed',
   );
   static const onboardingSafetyNone = Key('onboarding_safety_none');
   static const onboardingSafetyOverrideNote = Key(
@@ -411,7 +415,22 @@ abstract final class TestKeys {
   static const deleteAccountSubmit = Key('delete_account_submit');
   static const deleteAccountError = Key('delete_account_error');
 
-  /// Shared by Settings → About and the registration form.
+  // Consent to storing health data
+  static const healthConsent = Key('health_consent');
+  static const healthConsentCheckbox = Key('health_consent_checkbox');
+  static const healthConsentAgree = Key('health_consent_agree');
+  static const healthConsentDecline = Key('health_consent_decline');
+  static const healthConsentError = Key('health_consent_error');
+  static const healthConsentWithdraw = Key('health_consent_withdraw');
+  static const healthConsentWithdrawConfirm = Key(
+    'health_consent_withdraw_confirm',
+  );
+  static const todayConsentCard = Key('today_consent_card');
+  static const todayConsentReview = Key('today_consent_review');
+  static const todayConsentLater = Key('today_consent_later');
+  static const settingsHealthData = Key('settings_health_data');
+
+  /// Shared by Settings → About, the registration form and the consent.
   static const privacyPolicyLink = Key('privacy_policy_link');
   static const settingsPlan = Key('settings_plan');
   static const settingsPlanLoading = Key('settings_plan_loading');
@@ -469,6 +488,10 @@ abstract final class TestKeys {
   /// confirmation each direction requires.
   static const adminRegistrationCard = Key('admin_registration_card');
   static const adminRegistrationSwitch = Key('admin_registration_switch');
+  static const adminRegistrationApproval = Key('admin_registration_approval');
+  static const adminRegistrationApprovalConfirm = Key(
+    'admin_registration_approval_confirm',
+  );
   static const adminRegistrationError = Key('admin_registration_error');
   static const adminRegistrationRetry = Key('admin_registration_retry');
   static const adminRegistrationEnableConfirm = Key(

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/config/test_keys.dart';
+import '../../../domain/models/registration_flag.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
 import '../admin_providers.dart';
@@ -30,6 +31,19 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
       'Captcha and email confirmation are not enabled. Continue only on a '
       'private or trusted deployment.';
 
+  /// The same, when nobody reviews the sign-ups.
+  static const _enableAutomaticWarning =
+      'Anyone who can reach this server will be able to create an account and '
+      'use it at once. Captcha and email confirmation are not enabled; daily '
+      'sign-up limits apply.';
+
+  static const _automaticWarning =
+      'New accounts will work at once, without your review. Accounts already '
+      'waiting stay pending until you approve them.';
+  static const _manualWarning =
+      'New accounts will wait for your approval. Existing accounts are not '
+      'affected.';
+
   /// The disable confirmation (§7.3).
   static const _disableWarning =
       'New registrations will stop immediately. Accounts already pending '
@@ -48,7 +62,11 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
       title: enabled
           ? 'Enable self-registration?'
           : 'Disable self-registration?',
-      message: enabled ? _enableWarning : _disableWarning,
+      message: !enabled
+          ? _disableWarning
+          : ref.read(adminRegistrationProvider).value?.automatic == true
+          ? _enableAutomaticWarning
+          : _enableWarning,
       confirmLabel: enabled ? 'Enable registration' : 'Disable registration',
       confirmKey: enabled
           ? TestKeys.adminRegistrationEnableConfirm
@@ -59,13 +77,28 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
     await _apply(enabled);
   }
 
-  Future<void> _apply(bool enabled) async {
+  Future<void> _requestApproval(bool enabled, bool automatic) async {
+    final confirmed = await confirmDialog(
+      context,
+      title: automatic ? 'Approve automatically?' : 'Review new accounts?',
+      message: automatic ? _automaticWarning : _manualWarning,
+      confirmLabel: 'Change',
+      confirmKey: TestKeys.adminRegistrationApprovalConfirm,
+    );
+    if (!confirmed || !mounted) return;
+    await _apply(enabled, automatic: automatic);
+  }
+
+  Future<void> _apply(bool enabled, {bool? automatic}) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     final actions = ref.read(adminActionsProvider.notifier);
-    final confirmed = await actions.setRegistrationFlag(enabled);
+    final confirmed = await actions.setRegistrationFlag(
+      enabled,
+      automatic: automatic,
+    );
     if (!mounted) return;
     if (confirmed == null) {
       setState(() {
@@ -105,14 +138,15 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
       : "Couldn't reach the server. Check your connection and try again.";
 
   /// A fetch failure is reported as an error, not as "registration is off".
-  String? _loadError(AsyncValue<bool> flagAsync) =>
+  String? _loadError(AsyncValue<RegistrationFlag> flagAsync) =>
       flagAsync.hasError ? _messageFor(flagAsync.error!) : null;
 
   @override
   Widget build(BuildContext context) {
     final flagAsync = ref.watch(adminRegistrationProvider);
     final scheme = Theme.of(context).colorScheme;
-    final enabled = flagAsync.value;
+    final enabled = flagAsync.value?.enabled;
+    final automatic = flagAsync.value?.automatic;
     final error = _error ?? _loadError(flagAsync);
     // Nothing confirmed yet and nothing failed: the first fetch is in flight.
     final checking = enabled == null && error == null;
@@ -180,6 +214,27 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
             'Changes take effect immediately for new signups.',
             style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
           ),
+          // An older server has no approval mode to choose.
+          if (enabled != null && automatic != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'New accounts',
+              style: AppText.ui(size: 13, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            SegmentedButton<bool>(
+              key: TestKeys.adminRegistrationApproval,
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('Need approval')),
+                ButtonSegment(value: true, label: Text('Work at once')),
+              ],
+              selected: {automatic},
+              onSelectionChanged: _busy
+                  ? null
+                  : (choice) => _requestApproval(enabled, choice.first),
+            ),
+          ],
           if (error != null) ...[
             const SizedBox(height: 8),
             _ErrorBlock(message: error, onRetry: _busy ? null : _retry),

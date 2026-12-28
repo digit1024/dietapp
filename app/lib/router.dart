@@ -6,6 +6,7 @@ import 'core/auth/auth_provider.dart';
 import 'domain/models/food.dart';
 import 'domain/models/recipe.dart';
 import 'features/admin/admin_screen.dart';
+import 'features/consent/health_consent.dart';
 import 'features/login/login_screen.dart';
 import 'features/onboarding/gate_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -164,6 +165,13 @@ final routerProvider = Provider<GoRouter>((ref) {
               ? null
               : sanitizeFrom(state.uri.queryParameters['from']),
           edit: state.uri.queryParameters['edit'] == '1',
+        ),
+      ),
+      GoRoute(
+        path: '/health-consent',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, state) => HealthConsentScreen(
+          from: sanitizeFrom(state.uri.queryParameters['from']),
         ),
       ),
       GoRoute(

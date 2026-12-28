@@ -17,12 +17,17 @@ import '../../domain/models/user_profile.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../account/account_actions.dart';
+import '../consent/health_consent.dart';
 import '../settings/settings_provider.dart';
 import 'onboarding_provider.dart';
 import 'profile_provider.dart';
 
 const _pregnancyFlag = 'pregnancy_breastfeeding';
 const _eatingDisorderFlag = 'eating_disorder_history';
+
+/// The question was skipped. The server plans as if a deficit might be unsafe.
+const _undisclosedFlag = 'not_disclosed';
+const _minAge = 18;
 
 /// The first-run (and "Update plan") wizard: one question per page, a resumable
 /// draft, and a server-calculated reveal. The gate routes users here; the
@@ -101,9 +106,18 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       _loading = false;
       _syncHeightTexts();
     });
-    if (steps[index] == OnboardingStep.reveal) {
-      _loadPreview();
-    }
+    if (steps[index] == OnboardingStep.reveal) _loadPreviewIfAllowed();
+  }
+
+  /// Nothing about the user's body leaves the device before the server has said
+  /// that their consent is on file (or that it does not record one).
+  bool get _mayUseHealthData {
+    final bundle = ref.read(profileBundleProvider);
+    return bundle != null && !bundle.needsConsent;
+  }
+
+  void _loadPreviewIfAllowed() {
+    if (_mayUseHealthData && _preview == null) _loadPreview();
   }
 
   Future<void> _applyEditBundle(ProfileBundle bundle) async {
@@ -146,7 +160,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         case OnboardingStep.sex:
           if (draft.sex == null) return i;
         case OnboardingStep.age:
-          if (draft.age == null || draft.age! < 13 || draft.age! > 100) {
+          if (draft.age == null || draft.age! < _minAge || draft.age! > 100) {
             return i;
           }
         case OnboardingStep.safety:
@@ -224,7 +238,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           (next.isCompleted || next.isLegacy)) {
         unawaited(_applyEditBundle(next));
       }
+      // A resumed draft waited on the reveal for the consent.
+      if (!_loading && _steps[_index] == OnboardingStep.reveal) {
+        _loadPreviewIfAllowed();
+      }
     });
+    final bundle = ref.watch(profileBundleProvider);
+    final loadError = ref.watch(profileProvider.select((s) => s.error));
 
     if (_loading) {
       return Scaffold(
@@ -233,6 +253,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           child: CircularProgressIndicator(key: TestKeys.loading),
         ),
       );
+    }
+
+    if (bundle == null || bundle.needsConsent) {
+      return _beforeQuestions(bundle, loadError);
     }
 
     final step = _steps[_index];
@@ -320,6 +344,83 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         ),
       ),
     );
+  }
+
+  /// The consent question, or the wait for the server to say whether it is
+  /// needed. No health question is shown until then.
+  Widget _beforeQuestions(ProfileBundle? bundle, String? loadError) {
+    final palette = AppPalette.of(context);
+    return Scaffold(
+      key: TestKeys.onboardingScreen,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+                  child: Row(
+                    children: [
+                      if (widget.edit)
+                        IconButton(
+                          key: TestKeys.onboardingBack,
+                          color: palette.ink,
+                          tooltip: 'Close',
+                          onPressed: _closeEdit,
+                          icon: const Icon(Icons.close),
+                        ),
+                      const Spacer(),
+                      if (!widget.edit) const AccountMenuButton(),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: bundle != null
+                      ? HealthConsentView(
+                          declineLabel: widget.edit
+                              ? 'Not now'
+                              : 'Continue without a plan',
+                          onDecline: widget.edit
+                              ? () async => _closeEdit()
+                              : _skipSetup,
+                        )
+                      : Center(
+                          child: loadError == null
+                              ? const CircularProgressIndicator(
+                                  key: TestKeys.loading,
+                                )
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(loadError),
+                                    const SizedBox(height: 12),
+                                    FilledButton(
+                                      onPressed: () => ref
+                                          .read(profileProvider.notifier)
+                                          .retry(),
+                                      child: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _skipSetup() async {
+    final error = await ref.read(profileProvider.notifier).skipSetup();
+    if (!mounted) return;
+    if (error == null) {
+      context.go(_returnTarget);
+    } else {
+      showAppSnackBar(context, error, isError: true);
+    }
   }
 
   double _heroHeightFor(double width) {
@@ -552,7 +653,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   bool get _validAge =>
-      _draft.age != null && _draft.age! >= 13 && _draft.age! <= 100;
+      _draft.age != null && _draft.age! >= _minAge && _draft.age! <= 100;
 
   bool get _validHeight =>
       _draft.heightCm != null &&
@@ -585,8 +686,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   String? get _ageError {
     final age = _draft.age;
-    if (age == null || (age >= 13 && age <= 100)) return null;
-    return 'Enter an age between 13 and 100';
+    if (age == null || (age >= _minAge && age <= 100)) return null;
+    // While the first digit is being typed there is nothing to complain about.
+    if (age > 0 && age < 10) return null;
+    if (age < _minAge) return 'Diet Tracker is for people aged 18 or older';
+    return 'Enter an age between 18 and 100';
   }
 
   String? get _heightError {
@@ -1023,11 +1127,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             );
           },
         ),
-        const SizedBox(height: 12),
-        if (_draft.age != null && _draft.age! < 18)
-          _infoNote(
-            'At your age we set a maintenance plan instead of a deficit.',
-          ),
       ],
     );
   }
@@ -1053,6 +1152,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           value: flags.contains(_eatingDisorderFlag),
           onChanged: (value) => _toggleSafety(_eatingDisorderFlag, value),
         ),
+        // A server without the consent does not know this answer either.
+        if (ref.watch(profileBundleProvider)?.healthConsent != null)
+          _safetyTile(
+            key: TestKeys.onboardingSafetyUndisclosed,
+            title: 'Prefer not to say',
+            value: flags.contains(_undisclosedFlag),
+            onChanged: (value) => _toggleSafety(_undisclosedFlag, value),
+          ),
         _safetyTile(
           key: TestKeys.onboardingSafetyNone,
           title: 'None of these',
@@ -1074,7 +1181,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         if (_draft.isSafetyOverride) ...[
           const SizedBox(height: 12),
           _infoNote(
-            'We will set a maintenance plan instead of a deficit.',
+            flags.contains(_undisclosedFlag)
+                ? 'Without this answer we cannot tell whether a calorie '
+                      'deficit is safe for you, so we will set a maintenance '
+                      'plan. You can answer later.'
+                : 'We will set a maintenance plan instead of a deficit.',
             key: TestKeys.onboardingSafetyOverrideNote,
           ),
         ],
@@ -1101,6 +1212,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   void _toggleSafety(String flag, bool selected) {
     final flags = [..._draft.safetyFlags];
     if (selected) {
+      // "Prefer not to say" and an actual answer exclude each other.
+      flags.removeWhere(
+        (f) => (f == _undisclosedFlag) != (flag == _undisclosedFlag),
+      );
       if (!flags.contains(flag)) flags.add(flag);
     } else {
       flags.remove(flag);
@@ -1826,8 +1941,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           'qualified professional or a local eating-disorder support line. '
           'You can still track meals.';
     }
-    return "Calorie deficits aren't recommended at your age. The plan below is "
-        'maintenance; a professional can help if you want to change weight.';
+    return 'You chose not to answer the safety question, so the plan below is '
+        'maintenance. Answer it to get a plan for your weight goal.';
   }
 
   Widget _infoNote(String text, {Key? key}) => Container(

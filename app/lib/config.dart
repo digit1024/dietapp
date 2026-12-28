@@ -55,6 +55,10 @@ class AppConfig {
   /// keyed by the session token.
   static const kPersonalizeDismissed = 'dietapp.personalize.dismissed';
 
+  /// Prefix for "Not now" on the health-consent card, keyed by username and
+  /// consent version: existing users are asked once per version.
+  static const kConsentLater = 'dietapp.consent.later';
+
   /// Prefix for the composer's device-local drafts (P6b), keyed
   /// `dietapp.composer.draft.<username>.<date>.<slot>` — account-namespaced
   /// like the entries above. Drafts are NEVER sent anywhere; they die on

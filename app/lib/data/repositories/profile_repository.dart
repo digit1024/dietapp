@@ -40,6 +40,24 @@ class ProfileRepository {
         await _client.putMap('/api/v1/me/profile', body: draft.toBody()),
       );
 
+  /// Records explicit consent to the consent text [version].
+  Future<HealthConsent> grantConsent(String version) async =>
+      HealthConsent.fromJson(
+        await _client.postMap(
+          '/api/v1/me/health-consent',
+          body: {'version': version},
+        ),
+      );
+
+  /// Withdraws the consent and deletes the health profile. 204.
+  Future<void> withdrawConsent() =>
+      _client.deleteForEmpty('/api/v1/me/health-consent');
+
+  /// Finishes setup without a health profile.
+  Future<ProfileBundle> skip() async => ProfileBundle.fromJson(
+    await _client.postMap('/api/v1/me/onboarding/skip'),
+  );
+
   /// Removes the profile and completion flag, restoring default goals. 204.
   Future<void> reset() => _client.postForEmpty('/api/v1/me/onboarding/reset');
 }

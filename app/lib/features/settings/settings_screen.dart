@@ -10,6 +10,7 @@ import '../../core/config/test_keys.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../domain/models/food_meta.dart';
 import '../../domain/models/goals.dart';
+import '../../domain/models/user_profile.dart';
 import '../../features/onboarding/profile_provider.dart';
 import '../../features/scan/scan_provider.dart';
 import '../../theme.dart';
@@ -18,6 +19,7 @@ import '../../widgets/off_attribution.dart';
 import '../../widgets/privacy_policy_link.dart';
 import '../../widgets/server_url_dialog.dart';
 import '../account/account_actions.dart';
+import '../consent/health_consent.dart';
 import 'settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -352,6 +354,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onReset: _resetSetup,
               onRetry: () => ref.read(profileProvider.notifier).retry(),
             ),
+            if (profileState.bundle?.healthConsent case final consent?) ...[
+              const SizedBox(height: 20),
+              const SectionTitle('Health data'),
+              _healthDataCard(consent, profileState.bundle?.profile != null),
+            ],
             const SizedBox(height: 20),
             const SectionTitle('Targets'),
             AppCard(
@@ -453,6 +460,55 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             OffAttributionCard(vintageLine: _vintageLine(meta)),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _healthDataCard(HealthConsent consent, bool hasProfile) {
+    final scheme = Theme.of(context).colorScheme;
+    final since = formatVintageDate(consent.grantedAt);
+    return AppCard(
+      key: TestKeys.settingsHealthData,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            consent.granted
+                ? 'You agreed to storing your health data'
+                      '${since == null ? '' : ' on $since'}.'
+                : hasProfile
+                ? 'Your health profile is waiting for your consent. Until '
+                      'then your plan cannot be changed.'
+                : 'No health data is stored. You will be asked before you set '
+                      'up a plan.',
+            style: AppText.ui(size: 13, color: scheme.onSurfaceVariant),
+          ),
+          if (consent.granted || hasProfile)
+            Wrap(
+              spacing: 8,
+              children: [
+                if (!consent.granted)
+                  TextButton(
+                    key: TestKeys.todayConsentReview,
+                    onPressed: () =>
+                        context.push('/health-consent?from=/settings'),
+                    child: const Text('Review consent'),
+                  ),
+                TextButton(
+                  key: TestKeys.healthConsentWithdraw,
+                  onPressed: () async {
+                    if (await confirmWithdrawConsent(context, ref) && mounted) {
+                      showAppSnackBar(context, 'Health profile deleted');
+                    }
+                  },
+                  child: Text(
+                    'Withdraw consent and delete',
+                    style: AppText.ui(size: 14, color: scheme.error),
+                  ),
+                ),
+              ],
+            ),
+        ],
       ),
     );
   }

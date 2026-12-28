@@ -20,6 +20,9 @@ enum RegistrationSubmitOutcome {
   /// `201`: the account exists in `pending` state and the screen navigates on.
   registered,
 
+  /// `201` with automatic approval: the account can sign in right away.
+  active,
+
   /// Client-side validation stopped the request; nothing was sent.
   invalid,
 
@@ -70,9 +73,14 @@ class RegistrationState {
     this.error,
     this.fieldErrors = const {},
     this.disabledDuringSubmit = false,
+    this.needsApproval = true,
   });
 
   final RegistrationStatus status;
+
+  /// What the server said about new accounts; only the copy depends on it. What
+  /// really happens next is decided by the status of the created account.
+  final bool needsApproval;
 
   /// Secondary diagnostic for a failed status read (the server's own message,
   /// when it answered at all). Never says registration is disabled.
@@ -110,6 +118,7 @@ class RegistrationState {
     bool clearError = false,
     Map<RegistrationField, String>? fieldErrors,
     bool? disabledDuringSubmit,
+    bool? needsApproval,
   }) => RegistrationState(
     status: status ?? this.status,
     statusMessage: clearStatusMessage
@@ -119,6 +128,7 @@ class RegistrationState {
     error: clearError ? null : (error ?? this.error),
     fieldErrors: fieldErrors ?? this.fieldErrors,
     disabledDuringSubmit: disabledDuringSubmit ?? this.disabledDuringSubmit,
+    needsApproval: needsApproval ?? this.needsApproval,
   );
 }
 
@@ -142,9 +152,10 @@ class RegistrationController extends Notifier<RegistrationState> {
       disabledDuringSubmit: false,
     );
     try {
-      final enabled = await _repo.registrationStatus(_baseUrl);
+      final flag = await _repo.registrationStatus(_baseUrl);
       state = state.copyWith(
-        status: enabled
+        needsApproval: flag.needsApproval,
+        status: flag.enabled
             ? RegistrationStatus.enabled
             : RegistrationStatus.disabled,
       );
@@ -188,19 +199,26 @@ class RegistrationController extends Notifier<RegistrationState> {
       return RegistrationSubmitOutcome.invalid;
     }
 
-    state = const RegistrationState(
+    final needsApproval = state.needsApproval;
+    state = RegistrationState(
       status: RegistrationStatus.enabled,
       busy: true,
+      needsApproval: needsApproval,
     );
     try {
-      await _repo.register(
+      final created = await _repo.register(
         baseUrl: _baseUrl,
         username: username.trim(),
         password: password,
         email: email.trim(),
       );
-      state = const RegistrationState(status: RegistrationStatus.enabled);
-      return RegistrationSubmitOutcome.registered;
+      state = RegistrationState(
+        status: RegistrationStatus.enabled,
+        needsApproval: needsApproval,
+      );
+      return created.status == 'active'
+          ? RegistrationSubmitOutcome.active
+          : RegistrationSubmitOutcome.registered;
     } on ApiException catch (e) {
       _applySubmitError(e);
       return RegistrationSubmitOutcome.failed;
@@ -291,6 +309,12 @@ class RegistrationController extends Notifier<RegistrationState> {
           RegistrationField.password: registrationWeakPasswordMessage,
         },
       );
+      return;
+    }
+
+    // Sign-ups are used up for the day: "in a few minutes" would be untrue.
+    if (e.code == 'signup_limit_reached') {
+      state = state.copyWith(busy: false, error: e.message);
       return;
     }
 

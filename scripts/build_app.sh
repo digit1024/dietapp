@@ -7,7 +7,9 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/develop/flutter/bin:$PATH"
 
 echo "==> flutter build web (release)"
-( cd app && flutter build web --release )
+# Every server serves its own policy at /privacy (server/app/legal/).
+( cd app && flutter build web --release \
+    --dart-define=PRIVACY_URL="${PRIVACY_URL:-/privacy}" )
 
 echo "==> sync build/web -> server/static"
 # --exclude=.gitkeep: the tracked placeholder must survive --delete, or a fresh

@@ -11,6 +11,7 @@ import '../../data/repositories/auth_repository.dart';
 import '../../domain/models/daily_summary.dart';
 import '../../domain/models/goals.dart';
 import '../../domain/models/meal.dart';
+import '../consent/health_consent.dart' show healthConsentVersion;
 import '../../features/onboarding/profile_provider.dart';
 import '../settings/settings_provider.dart';
 import '../../theme.dart';
@@ -120,6 +121,7 @@ class _DayView extends ConsumerWidget {
                 ref.read(selectedDateProvider.notifier).set(picked),
           ),
           const SizedBox(height: 16),
+          const _HealthConsentCard(),
           const _LegacyPersonalizeCard(),
           // P7 UI pass: ring ABOVE the bars, not beside them. Side by side
           // the fixed label+value columns of MacroBars starved the track to
@@ -197,6 +199,98 @@ class _DayView extends ConsumerWidget {
     final per = (remaining / open.length).round();
     final nice = (per / 10).round() * 10;
     return '≈ $nice kcal fits';
+  }
+}
+
+/// Someone whose health profile is older than the consent is asked once, here,
+/// with the diary fully usable behind the question. "Not now" is remembered per
+/// account and consent version; Settings → Health data keeps the choice open.
+class _HealthConsentCard extends ConsumerStatefulWidget {
+  const _HealthConsentCard();
+
+  @override
+  ConsumerState<_HealthConsentCard> createState() => _HealthConsentCardState();
+}
+
+class _HealthConsentCardState extends ConsumerState<_HealthConsentCard> {
+  String? _identity;
+  bool? _later;
+
+  String _key(String identity) =>
+      '${AppConfig.kConsentLater}.$identity/$healthConsentVersion';
+
+  Future<void> _load(String identity) async {
+    bool later;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      later = prefs.getBool(_key(identity)) ?? false;
+    } catch (_) {
+      later = false;
+    }
+    if (mounted && _identity == identity) setState(() => _later = later);
+  }
+
+  Future<void> _notNow() async {
+    setState(() => _later = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_key(_identity!), true);
+    } catch (_) {
+      // Asked again next time; that is the safe direction.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final username = ref.watch(currentUsernameProvider).asData?.value ?? '';
+    final bundle = ref.watch(profileBundleProvider);
+    if (username.isEmpty || bundle?.profile == null || !bundle!.needsConsent) {
+      return const SizedBox.shrink();
+    }
+    if (_identity != username) {
+      _identity = username;
+      _later = null;
+      _load(username);
+    }
+    if (_later != false) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: AppCard(
+        key: TestKeys.todayConsentCard,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Your health data needs your consent',
+              style: AppText.ui(size: 14, weight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Your plan is based on your body data. Please agree to keep it, '
+              'or delete it. Your diary works either way.',
+              style: AppText.ui(size: 12, color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  key: TestKeys.todayConsentReview,
+                  onPressed: () => context.push('/health-consent'),
+                  child: const Text('Review'),
+                ),
+                TextButton(
+                  key: TestKeys.todayConsentLater,
+                  onPressed: _notNow,
+                  child: const Text('Not now'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

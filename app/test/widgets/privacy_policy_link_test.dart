@@ -4,6 +4,7 @@ import 'package:dietapp/features/registration/registration_screen.dart';
 import 'package:dietapp/features/settings/settings_screen.dart';
 import 'package:dietapp/widgets/common.dart';
 import 'package:dietapp/widgets/privacy_policy_link.dart';
+import 'package:dietapp/domain/models/registration_flag.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -15,7 +16,8 @@ void main() {
 
   setUp(() {
     auth = MockAuthRepository();
-    when(() => auth.registrationStatus(any())).thenAnswer((_) async => true);
+    when(() => auth.registrationStatus(any()))
+        .thenAnswer((_) async => const RegistrationFlag(enabled: true));
   });
 
   Future<void> pump(WidgetTester tester, Widget screen, String url) =>

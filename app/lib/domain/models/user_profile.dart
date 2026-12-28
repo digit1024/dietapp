@@ -43,6 +43,20 @@ class OnboardingInfo {
   );
 }
 
+/// The state of the explicit consent to storing health data.
+class HealthConsent {
+  const HealthConsent({this.granted = false, this.grantedAt});
+
+  /// False also after the server moved to a newer consent text.
+  final bool granted;
+  final String? grantedAt;
+
+  factory HealthConsent.fromJson(Map<String, dynamic> j) => HealthConsent(
+    granted: j['granted'] == true,
+    grantedAt: j['granted_at']?.toString(),
+  );
+}
+
 /// The stored body profile from `GET /api/v1/me/profile`. Geometry is canonical
 /// metric on the wire; imperial conversion is a client-only display concern.
 class UserProfile {
@@ -196,6 +210,7 @@ class ProfileBundle {
     this.profile,
     this.plan,
     this.hasOnboarding = true,
+    this.healthConsent,
   });
 
   final OnboardingInfo onboarding;
@@ -206,6 +221,20 @@ class ProfileBundle {
   /// A missing section is NOT "not onboarded": the gate must not fail open.
   final bool hasOnboarding;
 
+  /// Null when the server predates the consent and cannot record one.
+  final HealthConsent? healthConsent;
+
+  /// Body and health questions must wait for the user's consent.
+  bool get needsConsent => healthConsent != null && !healthConsent!.granted;
+
+  ProfileBundle withConsent(HealthConsent consent) => ProfileBundle(
+    onboarding: onboarding,
+    profile: profile,
+    plan: plan,
+    hasOnboarding: hasOnboarding,
+    healthConsent: consent,
+  );
+
   bool get hasSafetyFlags => profile?.hasSafetyFlags ?? false;
   bool get isCompleted => hasOnboarding && onboarding.isCompleted;
   bool get isLegacy => hasOnboarding && onboarding.isLegacy;
@@ -214,6 +243,7 @@ class ProfileBundle {
     final onboarding = j['onboarding'];
     final profile = j['profile'];
     final plan = j['plan'];
+    final consent = j['health_consent'];
     return ProfileBundle(
       onboarding: onboarding is Map
           ? OnboardingInfo.fromJson(Map<String, dynamic>.from(onboarding))
@@ -225,6 +255,9 @@ class ProfileBundle {
           ? PlanInfo.fromJson(Map<String, dynamic>.from(plan))
           : null,
       hasOnboarding: onboarding is Map,
+      healthConsent: consent is Map
+          ? HealthConsent.fromJson(Map<String, dynamic>.from(consent))
+          : null,
     );
   }
 }

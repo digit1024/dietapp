@@ -6,6 +6,8 @@ import 'package:dietapp/core/auth/memory_auth_storage.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/features/registration/registration_provider.dart';
 import 'package:dietapp/features/registration/registration_screen.dart';
+import 'package:dietapp/domain/models/registration_flag.dart';
+import 'package:dietapp/domain/models/user_account.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,8 +44,10 @@ void main() {
     settle: settle,
   );
 
-  void stubStatus(bool enabled) {
-    when(() => auth.registrationStatus(any())).thenAnswer((_) async => enabled);
+  void stubStatus(bool enabled, {bool? automatic}) {
+    when(() => auth.registrationStatus(any())).thenAnswer(
+      (_) async => RegistrationFlag(enabled: enabled, automatic: automatic),
+    );
   }
 
   void stubStatusError(ApiException error) {
@@ -95,7 +99,7 @@ void main() {
   testWidgets('shows a loading state while the status read is in flight', (
     tester,
   ) async {
-    final status = Completer<bool>();
+    final status = Completer<RegistrationFlag>();
     when(() => auth.registrationStatus(any())).thenAnswer((_) => status.future);
 
     await pumpRegister(tester, settle: false);
@@ -104,7 +108,7 @@ void main() {
     expect(find.byKey(TestKeys.registerUsername), findsNothing);
     expect(find.byKey(TestKeys.registerDisabled), findsNothing);
 
-    status.complete(true);
+    status.complete(const RegistrationFlag(enabled: true));
     await tester.pumpAndSettle();
 
     expect(find.byKey(TestKeys.registerUsername), findsOneWidget);
@@ -518,6 +522,96 @@ void main() {
       find.text('stub:/registration/pending?source=register&username=alice'),
       findsOneWidget,
     );
+  });
+
+  group('automatic approval', () {
+    void stubActive() => when(
+      () => auth.register(
+        baseUrl: any(named: 'baseUrl'),
+        username: any(named: 'username'),
+        password: any(named: 'password'),
+        email: any(named: 'email'),
+      ),
+    ).thenAnswer((_) async => (username: username, status: 'active'));
+
+    testWidgets(
+      'signs the new user in and goes on without the pending screen',
+      (tester) async {
+        stubStatus(true, automatic: true);
+        stubActive();
+        when(
+          () => auth.login(
+            baseUrl: any(named: 'baseUrl'),
+            username: any(named: 'username'),
+            password: any(named: 'password'),
+          ),
+        ).thenAnswer(
+          (_) async => (
+            accessToken: 'new-token',
+            username: username,
+            role: 'user',
+            expiresIn: 3600,
+          ),
+        );
+        when(() => auth.me())
+            .thenAnswer((_) async => const UserAccount(username: username));
+        await pumpRegister(tester);
+        expect(find.textContaining('administrator reviews'), findsNothing);
+        expect(find.textContaining('works right away'), findsOneWidget);
+
+        await fillForm(tester);
+        await tapFinder(tester, find.byKey(TestKeys.registerSubmit));
+
+        expectRoutedToToday(tester);
+        expect(await storage.getToken(), 'new-token');
+      },
+    );
+
+    testWidgets('a failed sign-in still leaves a usable login screen', (
+      tester,
+    ) async {
+      stubStatus(true, automatic: true);
+      stubActive();
+      when(
+        () => auth.login(
+          baseUrl: any(named: 'baseUrl'),
+          username: any(named: 'username'),
+          password: any(named: 'password'),
+        ),
+      ).thenThrow(ApiException('Too many requests', statusCode: 429));
+      await pumpRegister(tester);
+      await fillForm(tester);
+      await tapFinder(tester, find.byKey(TestKeys.registerSubmit));
+
+      expectRoutedToLogin(tester);
+      expect(await storage.getToken(), isNull);
+      expect(storage.getRememberedUsername(server), username);
+    });
+  });
+
+  testWidgets('says that passwords cannot be reset and that it is 18+', (
+    tester,
+  ) async {
+    stubStatus(true);
+    await pumpRegister(tester);
+    final notes = tester.widget<Text>(find.byKey(TestKeys.registerNotes)).data!;
+    expect(notes, contains('cannot be reset automatically'));
+    expect(notes, contains('18 or older'));
+  });
+
+  testWidgets('a used-up sign-up budget shows the server message', (
+    tester,
+  ) async {
+    const message = 'No more new accounts can be created right now.';
+    stubStatus(true);
+    stubRegisterError(
+      ApiException(message, code: 'signup_limit_reached', statusCode: 429),
+    );
+    await pumpRegister(tester);
+    await fillForm(tester);
+    await tapFinder(tester, find.byKey(TestKeys.registerSubmit));
+    expect(find.text(message), findsOneWidget);
+    expect(find.text(registrationRateLimitedMessage), findsNothing);
   });
 
   testWidgets('registration stores no token and remembers the username', (

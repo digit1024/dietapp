@@ -2,6 +2,7 @@ import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/config/test_keys.dart';
 import 'package:dietapp/domain/models/daily_summary.dart';
 import 'package:dietapp/router.dart';
+import 'package:dietapp/domain/models/registration_flag.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -76,7 +77,8 @@ void main() {
     );
 
     testWidgets('/register is reachable without a session', (tester) async {
-      when(() => auth.registrationStatus(any())).thenAnswer((_) async => true);
+      when(() => auth.registrationStatus(any()))
+          .thenAnswer((_) async => const RegistrationFlag(enabled: true));
 
       await pumpRoute(tester, '/register');
 

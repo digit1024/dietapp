@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
+import '../../domain/models/registration_flag.dart';
 import '../../domain/models/user_account.dart';
 
 /// The result of a successful `POST /api/v1/login`.
@@ -16,10 +17,9 @@ typedef Session = ({
 
 /// The result of a successful `POST /api/v1/register`.
 ///
-/// Deliberately carries no token: a self-registered account starts `pending`
-/// and cannot sign in until an admin approves it, so the client must not hold
-/// a session after registration. `status` is the server's account status
-/// (expected `pending`).
+/// Never carries a token. `status` is the server's account status: `pending`
+/// must wait for an administrator, `active` (automatic approval) can sign in
+/// with the password that was just chosen.
 typedef RegistrationResult = ({String username, String status});
 
 /// Authentication calls.
@@ -95,26 +95,25 @@ class AuthRepository {
   ///
   /// Throws [ApiException] when the answer cannot be obtained; callers must
   /// render that as a connection problem, never as "registration is disabled".
-  Future<bool> registrationStatus(String baseUrl) async {
+  Future<RegistrationFlag> registrationStatus(String baseUrl) async {
     final dio = buildDio(baseUrl);
     try {
       final response = await dio.get<dynamic>('/api/v1/registration/status');
       final body = response.data;
-      final enabled = body is Map ? body['enabled'] : null;
-      if (enabled is! bool) {
+      if (body is! Map || body['enabled'] is! bool) {
         throw ApiException('Server did not report registration availability');
       }
-      return enabled;
+      return RegistrationFlag.fromJson(Map<String, dynamic>.from(body));
     } on DioException catch (e) {
       throw ApiException.fromDioException(e);
     }
   }
 
-  /// `POST /api/v1/register` — creates a `pending` account.
+  /// `POST /api/v1/register` — creates an account.
   ///
   /// Sent on a fresh, token-less Dio: registration is a public call, so an
   /// existing session's bearer token must never leak into it. Nothing is
-  /// stored here; the account cannot sign in until an admin approves it.
+  /// stored here.
   Future<RegistrationResult> register({
     required String baseUrl,
     required String username,
