@@ -8,12 +8,14 @@ import 'domain/models/recipe.dart';
 import 'features/admin/admin_screen.dart';
 import 'features/consent/health_consent.dart';
 import 'features/login/login_screen.dart';
+import 'features/login/reset_password_screen.dart';
 import 'features/onboarding/gate_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/onboarding/profile_provider.dart';
 import 'features/recipes/recipe_editor_screen.dart';
 import 'features/recipes/recipes_screen.dart';
 import 'features/recipes/template_composer_screen.dart';
+import 'features/registration/confirm_email_screen.dart';
 import 'features/registration/pending_approval_screen.dart';
 import 'features/registration/registration_screen.dart';
 import 'features/scan/barcode_miss_screen.dart';
@@ -138,6 +140,14 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
+      GoRoute(
+        path: '/login/reset',
+        builder: (_, _) => const ResetPasswordScreen(),
+      ),
+      GoRoute(
+        path: '/registration/confirm',
+        builder: (_, _) => const ConfirmEmailScreen(),
+      ),
       // Public: a signed-out user must be able to register (and wait for
       // approval) without a session. The password never travels in the URL;
       // only the username does, URL-encoded by `Uri`.

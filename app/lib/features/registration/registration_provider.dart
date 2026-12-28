@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
+import '../../data/repositories/account_email_repository.dart';
 import '../../data/repositories/auth_repository.dart';
 
 /// Which view the registration screen is showing.
@@ -22,6 +23,9 @@ enum RegistrationSubmitOutcome {
 
   /// `201` with automatic approval: the account can sign in right away.
   active,
+
+  /// `201`, but the account needs the code that was just sent by email.
+  needsCode,
 
   /// Client-side validation stopped the request; nothing was sent.
   invalid,
@@ -74,6 +78,8 @@ class RegistrationState {
     this.fieldErrors = const {},
     this.disabledDuringSubmit = false,
     this.needsApproval = true,
+    this.emailVerification = false,
+    this.passwordReset = false,
   });
 
   final RegistrationStatus status;
@@ -81,6 +87,12 @@ class RegistrationState {
   /// What the server said about new accounts; only the copy depends on it. What
   /// really happens next is decided by the status of the created account.
   final bool needsApproval;
+
+  /// The server wants a proven address, so the email field is required.
+  final bool emailVerification;
+
+  /// The server can send mail; only the note about passwords depends on it.
+  final bool passwordReset;
 
   /// Secondary diagnostic for a failed status read (the server's own message,
   /// when it answered at all). Never says registration is disabled.
@@ -119,6 +131,8 @@ class RegistrationState {
     Map<RegistrationField, String>? fieldErrors,
     bool? disabledDuringSubmit,
     bool? needsApproval,
+    bool? emailVerification,
+    bool? passwordReset,
   }) => RegistrationState(
     status: status ?? this.status,
     statusMessage: clearStatusMessage
@@ -129,6 +143,8 @@ class RegistrationState {
     fieldErrors: fieldErrors ?? this.fieldErrors,
     disabledDuringSubmit: disabledDuringSubmit ?? this.disabledDuringSubmit,
     needsApproval: needsApproval ?? this.needsApproval,
+    emailVerification: emailVerification ?? this.emailVerification,
+    passwordReset: passwordReset ?? this.passwordReset,
   );
 }
 
@@ -155,6 +171,8 @@ class RegistrationController extends Notifier<RegistrationState> {
       final flag = await _repo.registrationStatus(_baseUrl);
       state = state.copyWith(
         needsApproval: flag.needsApproval,
+        emailVerification: flag.emailVerification,
+        passwordReset: flag.passwordReset,
         status: flag.enabled
             ? RegistrationStatus.enabled
             : RegistrationStatus.disabled,
@@ -189,6 +207,7 @@ class RegistrationController extends Notifier<RegistrationState> {
       email: email,
       password: password,
       confirmPassword: confirmPassword,
+      emailRequired: state.emailVerification,
     );
     if (errors.isNotEmpty) {
       state = state.copyWith(
@@ -199,23 +218,32 @@ class RegistrationController extends Notifier<RegistrationState> {
       return RegistrationSubmitOutcome.invalid;
     }
 
-    final needsApproval = state.needsApproval;
-    state = RegistrationState(
-      status: RegistrationStatus.enabled,
+    state = state.copyWith(
       busy: true,
-      needsApproval: needsApproval,
+      clearError: true,
+      clearStatusMessage: true,
+      fieldErrors: const {},
     );
     try {
+      if (state.emailVerification) {
+        await ref
+            .read(accountEmailRepositoryProvider)
+            .register(
+              baseUrl: _baseUrl,
+              username: username.trim(),
+              password: password,
+              email: email,
+            );
+        state = state.copyWith(busy: false);
+        return RegistrationSubmitOutcome.needsCode;
+      }
       final created = await _repo.register(
         baseUrl: _baseUrl,
         username: username.trim(),
         password: password,
         email: email.trim(),
       );
-      state = RegistrationState(
-        status: RegistrationStatus.enabled,
-        needsApproval: needsApproval,
-      );
+      state = state.copyWith(busy: false);
       return created.status == 'active'
           ? RegistrationSubmitOutcome.active
           : RegistrationSubmitOutcome.registered;
@@ -246,6 +274,7 @@ class RegistrationController extends Notifier<RegistrationState> {
       email: email,
       password: password,
       confirmPassword: confirmPassword,
+      emailRequired: state.emailVerification,
     );
     final current = state.fieldErrors[field];
     if (current == message) return;
@@ -312,8 +341,17 @@ class RegistrationController extends Notifier<RegistrationState> {
       return;
     }
 
-    // Sign-ups are used up for the day: "in a few minutes" would be untrue.
-    if (e.code == 'signup_limit_reached') {
+    if (e.code == 'invalid_email' || e.code == 'email_required') {
+      state = state.copyWith(
+        busy: false,
+        clearError: true,
+        fieldErrors: {RegistrationField.email: registrationInvalidEmailMessage},
+      );
+      return;
+    }
+
+    // Used up for the day: "in a few minutes" would be untrue.
+    if (e.code == 'signup_limit_reached' || e.code == 'mail_limit_reached') {
       state = state.copyWith(busy: false, error: e.message);
       return;
     }
@@ -360,22 +398,23 @@ String? validateRegistrationField({
   required String email,
   required String password,
   required String confirmPassword,
+  bool emailRequired = false,
 }) => switch (field) {
   RegistrationField.username =>
     _usernamePattern.hasMatch(username.trim())
         ? null
         : registrationInvalidUsernameMessage,
-  RegistrationField.email => _emailError(email),
+  RegistrationField.email => _emailError(email, required: emailRequired),
   RegistrationField.password =>
     password.length < 8 ? registrationWeakPasswordMessage : null,
   RegistrationField.confirmPassword =>
     confirmPassword == password ? null : registrationPasswordMismatchMessage,
 };
 
-/// Email is optional: only a non-empty value has to look like an address.
-String? _emailError(String email) {
+/// Unless the server requires it, only a non-empty value has to look like one.
+String? _emailError(String email, {required bool required}) {
   final address = email.trim();
-  if (address.isEmpty) return null;
+  if (address.isEmpty && !required) return null;
   if (address.length > 254 || !_emailPattern.hasMatch(address)) {
     return registrationInvalidEmailMessage;
   }
@@ -389,6 +428,7 @@ Map<RegistrationField, String> validateRegistrationForm({
   required String email,
   required String password,
   required String confirmPassword,
+  bool emailRequired = false,
 }) {
   final errors = <RegistrationField, String>{};
   for (final field in RegistrationField.values) {
@@ -398,6 +438,7 @@ Map<RegistrationField, String> validateRegistrationForm({
       email: email,
       password: password,
       confirmPassword: confirmPassword,
+      emailRequired: emailRequired,
     );
     if (message != null) errors[field] = message;
   }

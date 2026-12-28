@@ -37,6 +37,16 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
       'use it at once. Captcha and email confirmation are not enabled; daily '
       'sign-up limits apply.';
 
+  /// Both, on a server that wants a proven email address.
+  static const _enableConfirmedWarning =
+      'Anyone who can reach this server and confirms an email address will be '
+      'able to request an account. Captcha is not enabled; daily sign-up '
+      'limits apply.';
+  static const _enableConfirmedAutomaticWarning =
+      'Anyone who can reach this server and confirms an email address will be '
+      'able to use it at once. Captcha is not enabled; daily sign-up limits '
+      'apply.';
+
   static const _automaticWarning =
       'New accounts will work at once, without your review. Accounts already '
       'waiting stay pending until you approve them.';
@@ -57,6 +67,10 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
   String? _error;
 
   Future<void> _requestChange(bool enabled) async {
+    final automatic =
+        ref.read(adminRegistrationProvider).value?.automatic == true;
+    final confirmsEmail =
+        ref.read(adminMailProvider).value?.verificationRequired ?? false;
     final confirmed = await confirmDialog(
       context,
       title: enabled
@@ -64,9 +78,12 @@ class _AdminRegistrationCardState extends ConsumerState<AdminRegistrationCard> {
           : 'Disable self-registration?',
       message: !enabled
           ? _disableWarning
-          : ref.read(adminRegistrationProvider).value?.automatic == true
-          ? _enableAutomaticWarning
-          : _enableWarning,
+          : switch ((confirmsEmail, automatic)) {
+              (true, true) => _enableConfirmedAutomaticWarning,
+              (true, false) => _enableConfirmedWarning,
+              (false, true) => _enableAutomaticWarning,
+              (false, false) => _enableWarning,
+            },
       confirmLabel: enabled ? 'Enable registration' : 'Disable registration',
       confirmKey: enabled
           ? TestKeys.adminRegistrationEnableConfirm

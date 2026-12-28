@@ -1,7 +1,12 @@
 /// How a server handles self-registration: the answer of both
 /// `GET /api/v1/registration/status` and `/api/v1/admin/registration`.
 class RegistrationFlag {
-  const RegistrationFlag({required this.enabled, this.automatic});
+  const RegistrationFlag({
+    required this.enabled,
+    this.automatic,
+    this.emailVerification = false,
+    this.passwordReset = false,
+  });
 
   final bool enabled;
 
@@ -9,6 +14,12 @@ class RegistrationFlag {
   /// an administrator (`"manual"`). Null when the server predates the setting;
   /// such a server always asks for approval.
   final bool? automatic;
+
+  /// A new account must prove its email address with a code.
+  final bool emailVerification;
+
+  /// The server can send mail, so a forgotten password can be reset.
+  final bool passwordReset;
 
   bool get needsApproval => automatic != true;
 
@@ -25,5 +36,7 @@ class RegistrationFlag {
       'manual' => false,
       _ => null,
     },
+    emailVerification: j['email_verification'] == true,
+    passwordReset: j['password_reset'] == true,
   );
 }

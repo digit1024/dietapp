@@ -7,6 +7,7 @@ import '../../data/repositories/auth_repository.dart';
 import '../../theme.dart';
 import 'widgets/admin_audit_tab.dart';
 import 'widgets/admin_error_view.dart';
+import 'widgets/admin_mail_card.dart';
 import 'widgets/admin_recipes_tab.dart';
 import 'widgets/admin_registration_card.dart';
 import 'widgets/admin_users_tab.dart';
@@ -114,6 +115,7 @@ class AdminScreen extends ConsumerWidget {
               padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: AdminRegistrationCard(),
             ),
+            AdminMailCard(),
             Expanded(
               child: TabBarView(
                 children: [AdminUsersTab(), AdminRecipesTab(), AdminAuditTab()],

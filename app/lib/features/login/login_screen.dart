@@ -10,6 +10,7 @@ import '../../theme.dart';
 import '../../widgets/common.dart';
 import '../../widgets/server_url_dialog.dart';
 import '../account/account_actions.dart';
+import '../registration/confirm_email_screen.dart';
 import 'login_provider.dart';
 
 /// Username + password sign-in against `POST /api/v1/login`. Replaces the old
@@ -53,6 +54,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         context.go('/today');
       case LoginOutcome.pending:
         context.go(_pendingLocation(_username.text));
+      case LoginOutcome.unconfirmed:
+        ref
+            .read(pendingSignupProvider.notifier)
+            .set(_username.text, _password.text);
+        context.go('/registration/confirm');
       case LoginOutcome.failed:
         break;
     }
@@ -204,6 +210,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
+                  TextButton(
+                    key: TestKeys.loginForgotPassword,
+                    onPressed: state.busy
+                        ? null
+                        : () => context.go('/login/reset'),
+                    // The mails name this label.
+                    child: Text(
+                      'Forgot password?',
+                      style: AppText.ui(size: 14),
+                    ),
+                  ),
                   // Registration is always discoverable from here
                   // (docs/REGISTRATION_FLOWS.md §1). Secondary: signing in
                   // stays the only primary action on this screen.

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_exception.dart';
 import '../../data/repositories/admin_repository.dart';
 import '../../domain/models/admin_user.dart';
+import '../../domain/models/mail_status.dart';
 import '../../domain/models/recipe.dart';
 import '../../domain/models/registration_flag.dart';
 
@@ -30,6 +31,12 @@ final adminRecipesProvider = FutureProvider.autoDispose
 /// refetch — not the requested value — is what the switch ends up showing.
 final adminRegistrationProvider = FutureProvider.autoDispose<RegistrationFlag>(
   (ref) => ref.watch(adminRepositoryProvider).getRegistrationFlag(),
+);
+
+/// Outgoing mail. An older server has no such page; that reads as an error, which
+/// the panel simply does not show.
+final adminMailProvider = FutureProvider.autoDispose<MailStatus>(
+  (ref) => ref.watch(adminRepositoryProvider).mailStatus(),
 );
 
 /// Resolve one shared recipe by id from the paged admin list: the admin API

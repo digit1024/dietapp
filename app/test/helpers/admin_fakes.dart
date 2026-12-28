@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dietapp/data/repositories/admin_repository.dart';
 import 'package:dietapp/domain/models/admin_user.dart';
 import 'package:dietapp/domain/models/audit_entry.dart';
+import 'package:dietapp/domain/models/mail_status.dart';
 import 'package:dietapp/domain/models/recipe.dart';
 import 'package:dietapp/domain/models/registration_flag.dart';
 
@@ -96,6 +97,19 @@ class FakeAdminRepository implements AdminRepository {
   int? updatedRecipeId;
   Recipe? updatedRecipe;
   int? deletedRecipeId;
+
+  MailStatus mail = const MailStatus();
+  Object? mailTestError;
+  int mailTests = 0;
+
+  @override
+  Future<MailStatus> mailStatus() async => mail;
+
+  @override
+  Future<void> sendTestMail() async {
+    mailTests++;
+    if (mailTestError != null) throw mailTestError!;
+  }
 
   // --- Self-registration flag ------------------------------------------------
 

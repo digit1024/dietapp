@@ -2,6 +2,7 @@ import 'package:dietapp/app.dart';
 import 'package:dietapp/core/auth/auth_provider.dart';
 import 'package:dietapp/core/auth/auth_storage_base.dart';
 import 'package:dietapp/core/auth/memory_auth_storage.dart';
+import 'package:dietapp/data/repositories/account_email_repository.dart';
 import 'package:dietapp/data/repositories/admin_repository.dart';
 import 'package:dietapp/data/repositories/auth_repository.dart';
 import 'package:dietapp/data/repositories/food_repository.dart';
@@ -13,6 +14,7 @@ import 'package:dietapp/data/repositories/tokens_repository.dart';
 import 'package:dietapp/domain/models/goals.dart';
 import 'package:dietapp/domain/models/food.dart';
 import 'package:dietapp/domain/models/meal.dart';
+import 'package:dietapp/domain/models/user_account.dart';
 import 'package:dietapp/domain/models/user_preferences.dart';
 import 'package:dietapp/domain/models/user_profile.dart';
 import 'package:dietapp/domain/models/user_settings.dart';
@@ -40,6 +42,14 @@ class MockFoodRepository extends Mock implements FoodRepository {}
 class MockRecipesRepository extends Mock implements RecipesRepository {}
 
 class MockAuthRepository extends Mock implements AuthRepository {}
+
+/// Unless a test stubs more, a server that predates confirmed addresses.
+class MockAccountEmailRepository extends Mock
+    implements AccountEmailRepository {
+  MockAccountEmailRepository() {
+    when(account).thenAnswer((_) async => const UserAccount(username: 'admin'));
+  }
+}
 
 class MockSettingsRepository extends Mock implements SettingsRepository {}
 
@@ -109,6 +119,7 @@ Widget wrapWithProviders(
   RecipesRepository? recipes,
   AdminRepository? admin,
   AuthRepository? auth,
+  AccountEmailRepository? accountEmail,
   SettingsRepository? settings,
   ProfileRepository? profile,
   TokensRepository? tokens,
@@ -165,6 +176,9 @@ Widget wrapWithProviders(
     if (admin != null) adminRepositoryProvider.overrideWithValue(admin),
     if (tokens != null) tokensRepositoryProvider.overrideWithValue(tokens),
     if (auth != null) authRepositoryProvider.overrideWithValue(auth),
+    accountEmailRepositoryProvider.overrideWithValue(
+      accountEmail ?? MockAccountEmailRepository(),
+    ),
     settingsRepositoryProvider.overrideWithValue(
       settings ??
           EchoSettingsRepository(goals: goals, preferences: preferences),
@@ -192,6 +206,7 @@ Future<void> pumpScreen(
   RecipesRepository? recipes,
   AdminRepository? admin,
   AuthRepository? auth,
+  AccountEmailRepository? accountEmail,
   SettingsRepository? settings,
   ProfileRepository? profile,
   TokensRepository? tokens,
@@ -229,6 +244,10 @@ Future<void> pumpScreen(
       GoRoute(
         path: '/register',
         builder: (_, _) => const StubScreen('stub:/register'),
+      ),
+      GoRoute(
+        path: '/registration/confirm',
+        builder: (_, _) => const StubScreen('stub:/registration/confirm'),
       ),
       GoRoute(
         path: '/registration/pending',
@@ -313,6 +332,7 @@ Future<void> pumpScreen(
       recipes: recipes,
       admin: admin,
       auth: auth,
+      accountEmail: accountEmail,
       settings: settings,
       profile: profile,
       tokens: tokens,
@@ -346,6 +366,7 @@ Future<void> pumpApp(
   RecipesRepository? recipes,
   AdminRepository? admin,
   AuthRepository? auth,
+  AccountEmailRepository? accountEmail,
   SettingsRepository? settings,
   ProfileRepository? profile,
   AuthState? authState,
@@ -371,6 +392,7 @@ Future<void> pumpApp(
       recipes: recipes,
       admin: admin,
       auth: auth,
+      accountEmail: accountEmail,
       settings: settings,
       profile: profile,
       authState: authState,

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import '../../domain/models/admin_user.dart';
 import '../../domain/models/audit_entry.dart';
+import '../../domain/models/mail_status.dart';
 import '../../domain/models/recipe.dart';
 import '../../domain/models/registration_flag.dart';
 
@@ -135,6 +136,15 @@ class AdminRepository {
       },
     ),
   );
+
+  // --- Outgoing mail --------------------------------------------------------
+
+  Future<MailStatus> mailStatus() async =>
+      MailStatus.fromJson(await _client.getMap('/api/v1/admin/mail'));
+
+  /// Sends one mail to the acting admin's own address and waits for the result.
+  Future<void> sendTestMail() =>
+      _client.postForEmpty('/api/v1/admin/mail/test');
 
   // --- Global (shared) recipes ---------------------------------------------
 

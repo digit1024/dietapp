@@ -7,9 +7,11 @@ import '../../config.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/auth/auth_provider.dart';
 import '../../core/config/test_keys.dart';
+import '../../data/repositories/account_email_repository.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../domain/models/food_meta.dart';
 import '../../domain/models/goals.dart';
+import '../../domain/models/user_account.dart';
 import '../../domain/models/user_profile.dart';
 import '../../features/onboarding/profile_provider.dart';
 import '../../features/scan/scan_provider.dart';
@@ -19,6 +21,7 @@ import '../../widgets/off_attribution.dart';
 import '../../widgets/privacy_policy_link.dart';
 import '../../widgets/server_url_dialog.dart';
 import '../account/account_actions.dart';
+import '../account/email_dialog.dart';
 import '../consent/health_consent.dart';
 import 'settings_provider.dart';
 
@@ -134,6 +137,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _editEmail(UserAccount account) async {
+    final done = await showEmailDialog(context, current: account.email);
+    if (!done || !mounted) return;
+    ref.invalidate(accountEmailProvider);
+    showAppSnackBar(context, 'Email address confirmed');
+  }
+
   void _updatePlan() => context.push('/onboarding?edit=1');
 
   Future<void> _resetSetup() async {
@@ -170,6 +180,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // Role from the session when the login response carried it; otherwise
     // from the refetched account. Display-only (B5 builds the admin panel).
     final account = ref.watch(currentAccountProvider).asData?.value;
+    final emailAccount = ref.watch(accountEmailProvider).value;
     final role = auth.role.isNotEmpty ? auth.role : (account?.role ?? '');
     final serverLabel = kIsWeb
         ? 'Same origin (served by the API)'
@@ -214,6 +225,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                   ),
+                  // Absent on a server that predates confirmed addresses.
+                  if (emailAccount?.emailVerified case final verified?)
+                    ListTile(
+                      key: TestKeys.settingsEmail,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.mail_outline),
+                      title: Text(
+                        emailAccount!.email ?? 'Add an email address',
+                      ),
+                      subtitle: Text(
+                        verified
+                            ? 'Confirmed · can reset your password'
+                            : 'Confirm an address to be able to reset a '
+                                  'forgotten password',
+                        style: AppText.ui(
+                          size: 12,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _editEmail(emailAccount),
+                    ),
                   ListTile(
                     key: TestKeys.settingsTokens,
                     contentPadding: EdgeInsets.zero,

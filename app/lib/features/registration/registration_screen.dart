@@ -7,6 +7,7 @@ import '../../core/config/test_keys.dart';
 import '../../theme.dart';
 import '../../widgets/privacy_policy_link.dart';
 import '../login/login_provider.dart';
+import 'confirm_email_screen.dart';
 import 'registration_provider.dart';
 
 /// Self-registration (`docs/REGISTRATION_FLOWS.md` §3–4).
@@ -130,6 +131,14 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
           confirmPassword: _confirm.text,
         );
     if (!mounted) return;
+
+    if (outcome == RegistrationSubmitOutcome.needsCode) {
+      ref
+          .read(pendingSignupProvider.notifier)
+          .set(_username.text, _password.text);
+      context.go('/registration/confirm');
+      return;
+    }
 
     if (outcome == RegistrationSubmitOutcome.active) {
       // Automatic approval: straight in. The router then opens the setup, which
@@ -362,6 +371,15 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
     _backToSignIn(),
   ];
 
+  /// What happens with a forgotten password differs per server.
+  String _passwordNote(RegistrationState state) => state.emailVerification
+      ? 'If you forget your password, you can reset it with your email address.'
+      : state.passwordReset
+      ? 'To be able to reset a forgotten password, confirm an email address in '
+            'Settings after signing in.'
+      : 'Keep your password safe: a forgotten password cannot be reset '
+            'automatically.';
+
   List<Widget> _form(RegistrationState state, ColorScheme scheme) => [
     ..._header(
       icon: Icons.person_add_alt,
@@ -397,7 +415,10 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
       autofillHints: const [AutofillHints.email],
       onChanged: (_) => _clearErrorWhileEditing(RegistrationField.email),
       decoration: InputDecoration(
-        labelText: 'Email (optional)',
+        labelText: state.emailVerification ? 'Email' : 'Email (optional)',
+        helperText: state.emailVerification
+            ? 'We send a code to it to confirm your account.'
+            : null,
         prefixIcon: const Icon(Icons.mail_outline),
         errorText: _errorFor(state, RegistrationField.email),
       ),
@@ -458,8 +479,7 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen> {
     ),
     const SizedBox(height: 12),
     Text(
-      'Keep your password safe: a forgotten password cannot be reset '
-      'automatically.\n'
+      '${_passwordNote(state)}\n'
       'Diet Tracker is for adults. By creating an account you confirm that you '
       'are 18 or older.',
       key: TestKeys.registerNotes,

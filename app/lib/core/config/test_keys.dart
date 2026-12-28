@@ -26,6 +26,25 @@ abstract final class TestKeys {
 
   /// The secondary "Create account" action on the login screen.
   static const loginCreateAccount = Key('login_create_account');
+  static const loginForgotPassword = Key('login_forgot_password');
+
+  // Forgotten password (public flow).
+  static const resetScreen = Key('reset_screen');
+  static const resetEmail = Key('reset_email');
+  static const resetCode = Key('reset_code');
+  static const resetPassword = Key('reset_password');
+  static const resetSubmit = Key('reset_submit');
+  static const resetAgain = Key('reset_again');
+  static const resetError = Key('reset_error');
+  static const resetBack = Key('reset_back');
+
+  // The code from the sign-up email.
+  static const confirmEmailScreen = Key('confirm_email_screen');
+  static const confirmEmailCode = Key('confirm_email_code');
+  static const confirmEmailSubmit = Key('confirm_email_submit');
+  static const confirmEmailResend = Key('confirm_email_resend');
+  static const confirmEmailError = Key('confirm_email_error');
+  static const confirmEmailBack = Key('confirm_email_back');
 
   // Self-registration (public flow). The admin registration card keys above are
   // a different surface and stay untouched.
@@ -402,6 +421,13 @@ abstract final class TestKeys {
   static const settingsRole = Key('settings_role');
   static const settingsLogout = Key('settings_logout');
   static const settingsTokens = Key('settings_tokens');
+  static const settingsEmail = Key('settings_email');
+  static const emailDialog = Key('email_dialog');
+  static const emailDialogAddress = Key('email_dialog_address');
+  static const emailDialogPassword = Key('email_dialog_password');
+  static const emailDialogCode = Key('email_dialog_code');
+  static const emailDialogSubmit = Key('email_dialog_submit');
+  static const emailDialogError = Key('email_dialog_error');
   static const settingsDeleteAccount = Key('settings_delete_account');
   static const settingsHealthNote = Key('settings_health_note');
   static const settingsServerConfirm = Key('settings_server_confirm');
@@ -458,6 +484,8 @@ abstract final class TestKeys {
   static const settingsAdmin = Key('settings_admin');
   static const adminScreen = Key('admin_screen');
   static const adminAccessDenied = Key('admin_access_denied');
+  static const adminMailCard = Key('admin_mail_card');
+  static const adminMailTest = Key('admin_mail_test');
   static const adminUsersTab = Key('admin_users_tab');
   static const adminRecipesTab = Key('admin_recipes_tab');
   static const adminAuditTab = Key('admin_audit_tab');

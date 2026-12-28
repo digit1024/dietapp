@@ -16,6 +16,10 @@ enum LoginOutcome {
   /// remembering; the user belongs on the approval-pending screen.
   pending,
 
+  /// `403 email_unconfirmed`: the password was correct, but the address still has
+  /// to be proven with the code from the sign-up email.
+  unconfirmed,
+
   /// Anything else: show the error and stay on the login screen.
   failed,
 }
@@ -88,6 +92,10 @@ class LoginController extends Notifier<LoginState> {
         }
         state = const LoginState();
         return LoginOutcome.pending;
+      }
+      if (e.code == 'email_unconfirmed') {
+        state = const LoginState();
+        return LoginOutcome.unconfirmed;
       }
       // 401 = bad credentials; the other 403 (account_suspended) carries a
       // server message meant for the user, so only the 401 is replaced with
