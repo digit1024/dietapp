@@ -1,0 +1,14 @@
+# Google Play upload key. Copy to key.properties (gitignored) and fill in.
+# NEVER commit key.properties or the keystore, and keep a backup of both.
+#
+# Create the keystore once, outside the repository; keytool asks for the passwords:
+#   keytool -genkeypair -v -keystore ~/keys/dietapp-upload.jks \
+#     -keyalg RSA -keysize 4096 -validity 10000 -alias upload
+#
+# This is a Java properties file: write a backslash in a password as \\ .
+
+# Absolute path, or relative to app/android/ ("~" is not expanded).
+storeFile=
+storePassword=
+keyAlias=upload
+keyPassword=

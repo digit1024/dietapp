@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../core/config/server_url_policy.dart';
 import '../core/config/test_keys.dart';
 import '../theme.dart';
 
 /// Asks for a new API origin. Returns the trimmed value, or `null` when the
 /// user cancels or leaves it empty.
+///
+/// A URL this build may not use (http:// in a release build) keeps the dialog
+/// open and says why.
 ///
 /// Only reachable on native targets: on web the bundle is served by the API
 /// itself, so the origin is never configurable.
@@ -37,6 +41,18 @@ class _ServerUrlDialogState extends State<_ServerUrlDialog> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.current,
   );
+  String? _error;
+
+  void _save() {
+    final url = _controller.text;
+    // Empty means "no change", as before.
+    final error = url.trim().isEmpty ? null : serverUrlError(url);
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    Navigator.pop(context, url);
+  }
 
   @override
   void dispose() {
@@ -53,7 +69,14 @@ class _ServerUrlDialogState extends State<_ServerUrlDialog> {
         controller: _controller,
         autofocus: true,
         keyboardType: TextInputType.url,
-        decoration: InputDecoration(hintText: widget.hint),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          errorText: _error,
+          errorMaxLines: 3,
+        ),
       ),
       actions: [
         TextButton(
@@ -62,7 +85,7 @@ class _ServerUrlDialogState extends State<_ServerUrlDialog> {
         ),
         FilledButton(
           key: TestKeys.settingsServerSave,
-          onPressed: () => Navigator.pop(context, _controller.text),
+          onPressed: _save,
           child: const Text('Save'),
         ),
       ],

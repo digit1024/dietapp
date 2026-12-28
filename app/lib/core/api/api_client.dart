@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_provider.dart';
+import '../config/server_url_policy.dart';
 import 'api_exception.dart';
 
 /// Builds the Dio used for API calls. The single place a Dio is constructed.
@@ -25,6 +26,14 @@ Dio buildDio(
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (options, handler) {
+        // The one place every request passes, so a stored or built-in http://
+        // origin is refused before anything (a password included) is sent.
+        final blocked = serverUrlError(options.uri.toString());
+        if (blocked != null) {
+          return handler.reject(
+            DioException(requestOptions: options, message: blocked),
+          );
+        }
         if (token != null && token.isNotEmpty) {
           options.headers['Authorization'] = 'Bearer $token';
         }

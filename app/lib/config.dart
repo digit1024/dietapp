@@ -7,12 +7,21 @@ class AppConfig {
 
   static const appName = 'Diet Tracker';
 
+  /// Keep in sync with `applicationId` in android/app/build.gradle.kts (a test
+  /// compares the two).
+  static const androidApplicationId = 'io.github.digit1024.dietapp';
+
+  /// The public privacy policy, set with `--dart-define=PRIVACY_URL=https://…`.
+  /// Empty hides the link. scripts/build_play.sh requires it.
+  static const privacyUrl = String.fromEnvironment('PRIVACY_URL');
+
   /// On web the bundle is served *by* the FastAPI server (`server/static/`, see
   /// `scripts/build_app.sh`), so the API is same-origin and the base URL is
   /// empty. Native targets need an absolute origin: the Android emulator
   /// reaches the host machine at `10.0.2.2`, and 8000 is the uvicorn/Docker
   /// default port. Override at build time with
-  /// `--dart-define=DIET_SERVER=http://<host>:8000`.
+  /// `--dart-define=DIET_SERVER=http://<host>:8000`. A release build only
+  /// accepts an `https://` origin (core/config/server_url_policy.dart).
   static String get defaultServer => kIsWeb
       ? ''
       : const String.fromEnvironment(

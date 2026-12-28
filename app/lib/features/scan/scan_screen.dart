@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../config.dart';
 import '../../core/config/test_keys.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
@@ -487,8 +488,7 @@ class _KeyboardEntryState extends ConsumerState<_KeyboardEntry> {
   /// details screen via a standard ACTION_VIEW intent; when no handler
   /// answers, spell out the manual path instead of failing silently.
   Future<void> _openAppSettings() async {
-    // Keep in sync with android/app/build.gradle.kts applicationId.
-    final uri = Uri.parse('package:com.dietapp.dietapp_mobile');
+    final uri = Uri.parse('package:${AppConfig.androidApplicationId}');
     try {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (opened) return;

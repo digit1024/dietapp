@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'core/auth/auth_provider.dart';
 import 'core/auth/auth_storage.dart';
+import 'core/auth/auth_storage_base.dart';
+import 'core/config/server_url_policy.dart';
 import 'data/repositories/settings_repository.dart';
 import 'features/composer/composer_draft.dart';
 import 'features/onboarding/profile_provider.dart';
@@ -21,14 +23,7 @@ Future<void> bootstrapApp() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   final storage = await AuthStorage.create();
-  final baseUrl = storage.getBaseUrl();
-  final session = AuthState(
-    baseUrl: baseUrl,
-    token: await storage.getToken(),
-    // Read once, before `runApp`, so the login form is already pre-filled on
-    // the very first frame (there is no loading state on that screen).
-    rememberedUsername: storage.getRememberedUsername(baseUrl) ?? '',
-  );
+  final (:session, :notice) = await restoreSession(storage);
   const cache = SettingsCache();
   final seed = SettingsSeed(
     token: session.token,
@@ -45,10 +40,35 @@ Future<void> bootstrapApp() async {
       overrides: [
         authStorageProvider.overrideWithValue(storage),
         authStateProvider.overrideWith(() => AuthNotifier(session)),
+        sessionNoticeProvider.overrideWith(() => SessionNotice(notice)),
         settingsProvider.overrideWith(() => SettingsNotifier(seed)),
         profileProvider.overrideWith(() => ProfileNotifier(profileSeed)),
       ],
       child: const DietApp(),
     ),
+  );
+}
+
+/// The session as stored on this device, plus a login-screen notice when it had
+/// to be dropped.
+///
+/// A stored origin this build may not use (http:// in a release build) ends the
+/// session: no request could succeed, and the login screen is where the user
+/// can both read why and change the URL.
+Future<({AuthState session, String? notice})> restoreSession(
+  AuthStorageBase storage,
+) async {
+  final baseUrl = storage.getBaseUrl();
+  final notice = serverUrlError(baseUrl);
+  if (notice != null) await storage.clearToken();
+  return (
+    session: AuthState(
+      baseUrl: baseUrl,
+      token: await storage.getToken(),
+      // Read once, before `runApp`, so the login form is already pre-filled on
+      // the very first frame (there is no loading state on that screen).
+      rememberedUsername: storage.getRememberedUsername(baseUrl) ?? '',
+    ),
+    notice: notice,
   );
 }

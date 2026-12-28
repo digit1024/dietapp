@@ -1,15 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- android:usesCleartextTraffic="true" is LOCAL DEVELOPMENT ONLY.
-         The app talks plain HTTP to the dev server (http://10.0.2.2:8000 from
-         the emulator, http://<lan-ip>:8000 from a phone on the same Wi-Fi).
-         Android blocks cleartext by default from API 28; a production build
-         must serve HTTPS and drop this attribute (see docs/STACK.md §5). -->
+    <!-- Release builds are HTTPS only. The debug and profile manifests turn
+         cleartext on for a local dev server (http://10.0.2.2:8000, or
+         http://<lan-ip>:8000). Dart sockets do not honour this attribute, so
+         lib/core/config/server_url_policy.dart enforces the same rule. -->
     <application
         android:label="Diet Tracker"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
