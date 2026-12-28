@@ -109,8 +109,8 @@ when you tap them.</p>
 <h2>What stays on your device</h2>
 <p>The app keeps your sign-in token (not your password), the server address, the last
 username, and copies of your goals, settings and unfinished entries. They are in the
-app's private storage and are removed when you uninstall the app. If Android's own
-backup is switched on, your device may include them in your Google backup.</p>
+app's private storage, are left out of Android's cloud backup and device transfer, and are
+removed when you uninstall the app.</p>
 
 <h2>Security</h2>
 <p>The Android app from Google Play connects to servers over HTTPS only. Passwords and
@@ -119,7 +119,8 @@ API tokens are stored as hashes. No system is perfectly secure.</p>
 <h2>How long it is kept</h2>
 <ul>
 <li>Account, profile and diary: until you delete them or your account.</li>
-<li>Unknown barcodes (anonymous): removed after 90 days.</li>
+<li>Unknown barcodes (anonymous): no fixed period. They are not deleted automatically;
+we clear old entries from time to time.</li>
 <li>Server access logs: <mark>LOG_RETENTION_TODO</mark>.</li>
 <li>Database backups: <mark>BACKUP_RETENTION_TODO</mark>. Deleted data disappears from
 backups when they expire.</li>
@@ -130,8 +131,8 @@ backups when they expire.</li>
 deletes your account, email, profile, goals, meals, saved meals, custom foods and API
 tokens. What remains is one administration-log entry with your former account number and
 counts of what was deleted, the anonymous unknown barcodes, and access logs and backups
-until they expire. If you no longer have the app, see
-<a href="delete-account.html">how to delete your account without it</a>.</p>
+for the periods above. If you no longer have the app, see
+<a href="/delete-account">how to delete your account without it</a>.</p>
 
 <h2>Your choices and rights</h2>
 <p>Email, the pregnancy and eating-disorder questions, notes and the camera are optional.

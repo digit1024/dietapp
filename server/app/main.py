@@ -16,7 +16,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import SECURITY_HEADERS, RateLimitMiddleware, SecurityHeadersMiddleware
-from .routers import admin, auth, foods, meals, templates
+from .routers import admin, auth, foods, legal, meals, templates
 from .routers import profile as profile_router
 from .routers import settings as settings_router
 from .routers import tokens as tokens_router
@@ -168,6 +168,7 @@ def create_app() -> FastAPI:
     # account-side allowlist test pins both mounts).
     app.include_router(admin.admin_alias_router(), prefix="/api/v1",
                        tags=["admin"])
+    app.include_router(legal.router)
 
     @app.get("/healthz")
     async def healthz():

@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # Build the signed Android App Bundle for Google Play. Uploads nothing.
 #
-#   PRIVACY_URL=https://example.com/privacy.html scripts/build_play.sh
+#   scripts/build_play.sh
 #
-# The app's default server is https://diet.digit1024.win; set DIET_SERVER to
-# another public https:// origin to override it.
+# Defaults: DIET_SERVER=https://diet.digit1024.win (the app's server) and
+# PRIVACY_URL=https://diet.digit1024.win/privacy. Set either in the environment
+# to another public https:// URL to override it.
 #
 # Needs app/android/key.properties (see key.properties.example). Before the
 # upload key exists, verify the build itself with:
 #
 #   scripts/build_play.sh --unsigned-check
 #
-# That mode signs with the debug key and may use a placeholder URL, so its output
-# is NOT uploadable: Google Play rejects debug-signed bundles.
+# That mode signs with the debug key, so its output is NOT uploadable: Google
+# Play rejects debug-signed bundles.
 set -euo pipefail
 
-usage() { sed -n '2,15s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,16s/^# \{0,1\}//p' "$0"; }
 die() { echo "build_play: $*" >&2; exit 1; }
 
 CHECK=0
@@ -73,15 +74,14 @@ PY
 }
 
 DIET_SERVER="${DIET_SERVER:-https://diet.digit1024.win}"
-if [ "$CHECK" = 1 ]; then
-  PRIVACY_URL="${PRIVACY_URL:-https://diet.example.com/privacy.html}"
-else
+PRIVACY_URL="${PRIVACY_URL:-https://diet.digit1024.win/privacy}"
+if [ "$CHECK" = 0 ]; then
   [ -f "$ANDROID/key.properties" ] ||
     die "$ANDROID/key.properties is missing. Create it from key.properties.example," \
       "or run with --unsigned-check to verify the build only."
 fi
 check_url DIET_SERVER "$DIET_SERVER" 0
-check_url PRIVACY_URL "${PRIVACY_URL:-}" 1
+check_url PRIVACY_URL "$PRIVACY_URL" 1
 if [ "$CHECK" = 0 ]; then
   case "$DIET_SERVER $PRIVACY_URL" in
     *example.com*) die "replace the example.com placeholders with the real URLs" ;;
