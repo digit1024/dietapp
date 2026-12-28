@@ -191,6 +191,9 @@ EXPECTED_ADMIN_ROUTES = {
     ("GET", "/api/v1/admin/audit-log"),
     ("GET", "/api/v1/admin/registration"),
     ("POST", "/api/v1/admin/registration"),
+    # Outgoing mail: state, counts and an error class; a test to the admin only.
+    ("GET", "/api/v1/admin/mail"),
+    ("POST", "/api/v1/admin/mail/test"),
     # B4 shared-library surface, renamed to /admin/templates by P6a…
     ("GET", "/api/v1/admin/templates"),
     ("POST", "/api/v1/admin/templates"),
@@ -274,7 +277,7 @@ def test_admin_user_list_exposes_account_metadata_only(client, tenants):
     allowed_keys = {
         "id", "username", "email", "role", "status", "created_at",
         "approved_at", "suspended_at", "max_private_recipes", "meal_count",
-        "setup",
+        "setup", "email_verified",
     }
     for username, item in items.items():
         assert set(item) == allowed_keys, username
