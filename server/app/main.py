@@ -13,10 +13,11 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 
+from .account_email import running as mail_running
 from .config import get_settings
 from .db import close_pool, ensure_admin_user, get_pool, init_pool, run_migrations
 from .deps import SECURITY_HEADERS, RateLimitMiddleware, SecurityHeadersMiddleware
-from .routers import admin, auth, foods, legal, meals, templates
+from .routers import admin, auth, email, foods, legal, meals, templates
 from .routers import profile as profile_router
 from .routers import settings as settings_router
 from .routers import tokens as tokens_router
@@ -95,7 +96,7 @@ async def lifespan(app: FastAPI):
             # in-process cache this fills.
             await load_runtime_flags(conn)
         mcp = getattr(app.state, "mcp", None)
-        async with mcp.run() if mcp else nullcontext():
+        async with mail_running(settings), mcp.run() if mcp else nullcontext():
             yield
     finally:
         await close_pool()
@@ -141,6 +142,7 @@ def create_app() -> FastAPI:
     # REGISTRATION_ENABLED default. GET /registration/status (on auth.router) is
     # the ONLY public disclosure of the state and always exists.
     app.include_router(auth.registration_router, prefix="/api/v1", tags=["auth"])
+    app.include_router(email.router, prefix="/api/v1", tags=["auth"])
     app.include_router(meals.router, prefix="/api/v1", tags=["meals"])
     app.include_router(foods.router, prefix="/api/v1", tags=["foods"])
     # Recipes (reusable meal templates): own private + global library, with the

@@ -21,7 +21,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
-from .. import aggregate, foods, profile, templates, tokens, users
+from .. import account_email, aggregate, foods, profile, templates, tokens, users
 
 
 def error_envelope(code: str, message: str, details: dict | None = None) -> dict:
@@ -76,8 +76,19 @@ def translate_user_error(exc: users.UserError) -> HTTPException:
             ),
             headers={"Cache-Control": "no-store", "Retry-After": "3600"},
         )
+    if isinstance(exc, account_email.EmailError):
+        return _translate_email_error(exc)
     if isinstance(exc, users.InvalidCredentials):
         return HTTPException(401, error_envelope("unauthorized", "Invalid credentials"))
+    if isinstance(exc, users.AccountNotActive) and exc.status == "unconfirmed":
+        return HTTPException(
+            403,
+            error_envelope(
+                "email_unconfirmed",
+                "Confirm your email address first. If you see no place for the code,"
+                " update the app or use the web version.",
+            ),
+        )
     if isinstance(exc, users.AccountNotActive):
         suspended = exc.status == "suspended"
         return HTTPException(
@@ -101,6 +112,30 @@ def translate_user_error(exc: users.UserError) -> HTTPException:
         return HTTPException(409, error_envelope("invalid_state", str(exc)))
     # Unknown domain error: generic 500 envelope, no internals.
     return HTTPException(500, error_envelope("internal_error", "Internal server error"))
+
+
+_EMAIL_ERRORS = {
+    account_email.MailDisabled: (
+        503, "mail_disabled", "This server cannot send email"),
+    account_email.EmailRequired: (
+        422, "email_required", "An email address is required"),
+    account_email.InvalidEmail: (
+        422, "invalid_email", "This is not an address we can send mail to"),
+    account_email.InvalidCode: (
+        400, "invalid_code", "The code is wrong or no longer valid"),
+    account_email.CodeCooldown: (
+        429, "code_cooldown", "Please wait a minute before asking for another code"),
+    account_email.MailLimitReached: (
+        429, "mail_limit_reached",
+        "No more emails can be sent today. Please try again tomorrow."),
+}
+
+
+def _translate_email_error(exc: account_email.EmailError) -> HTTPException:
+    status, code, message = _EMAIL_ERRORS[type(exc)]
+    headers = {"Retry-After": "60" if code == "code_cooldown" else "3600"}
+    return HTTPException(status, error_envelope(code, message),
+                         headers=headers if status == 429 else None)
 
 
 def translate_profile_error(exc: profile.ProfileError) -> HTTPException:

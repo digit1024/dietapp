@@ -35,7 +35,7 @@ def effective_admin_hash(settings) -> str:
 
 
 def create_token(username: str, settings, *, uid: int | None = None,
-                 role: str | None = None) -> str:
+                 role: str | None = None, epoch: int = 0) -> str:
     """HS256 access token for `username`.
 
     `uid`/`role` ride along as convenience claims (clients, log correlation),
@@ -54,6 +54,10 @@ def create_token(username: str, settings, *, uid: int | None = None,
         payload["uid"] = uid
     if role is not None:
         payload["role"] = role
+    if epoch:
+        # Only after a password reset; an absent claim means epoch 0, so tokens
+        # issued before the claim existed stay valid.
+        payload["ver"] = epoch
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_alg)
 
 

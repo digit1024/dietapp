@@ -817,7 +817,7 @@ def main(argv=None):
                "reset without migrating; 05_load requires head 0012+ "
                "(run 05_load.sh or start the server once)")
     head = head_row[0]
-    if head not in ("0012", "0013", "0014"):
+    if head not in ("0012", "0013", "0014", "0015"):
         # P6c head gate (N3): the loader accepts ONLY the composite-meal
         # schema (0011) + the templates rename (0012) — i.e. head >= 0012.
         # The pre-0012 heads are retired deliberately: their object sets
@@ -829,7 +829,7 @@ def main(argv=None):
         # describe the object set; range-acceptance would hide drift).
         oc.die(f"target DB is at revision {head}, but 05_load accepts ONLY "
                "migration head 0012+ (composite meals + templates rename; "
-               "currently exactly: 0012, 0013, 0014). Run 05_load.sh (it migrates a fresh "
+               "currently exactly: 0012 to 0015). Run 05_load.sh (it migrates a fresh "
                "DB to head); a later head must be re-derived against this "
                "script's CANONICAL/pin constants before it is accepted")
     # Identifier preflight (N3): the head row alone can lie (a manually

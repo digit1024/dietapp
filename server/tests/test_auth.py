@@ -27,7 +27,7 @@ from app.security import (
 
 # Fields every account object on the wire carries (users.account_dict).
 ACCOUNT_FIELDS = {
-    "id", "username", "email", "role", "status",
+    "id", "username", "email", "email_verified", "role", "status",
     "created_at", "approved_at", "suspended_at", "max_private_recipes",
 }
 

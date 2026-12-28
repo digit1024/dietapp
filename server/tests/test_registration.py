@@ -29,6 +29,8 @@ from app.main import app
 REGISTER = {"username": "signup", "password": "signup-pass-1", "email": "signup@example.com"}
 STATUS = "/api/v1/registration/status"
 ADMIN_FLAG = "/api/v1/admin/registration"
+# What the public answer adds; both are off without mail settings.
+PUBLIC = {"email_verification": False, "password_reset": False}
 
 
 def _enable_registration(monkeypatch, enabled: bool = True) -> None:
@@ -114,7 +116,7 @@ def test_status_endpoint_is_public_and_disabled_by_default(client):
     r = client.get(STATUS)
     assert r.status_code == 200
     # The switch and the approval mode: no actor, timestamp, or reason leaks.
-    assert r.json() == {"enabled": False, "approval": "manual"}
+    assert r.json() == {**PUBLIC, "enabled": False, "approval": "manual"}
     assert r.headers["cache-control"] == "no-store"
 
 
@@ -122,7 +124,7 @@ def test_status_endpoint_reports_enabled_without_authentication(client, monkeypa
     _enable_registration(monkeypatch)
     r = client.get(STATUS)
     assert r.status_code == 200
-    assert r.json() == {"enabled": True, "approval": "manual"}
+    assert r.json() == {**PUBLIC, "enabled": True, "approval": "manual"}
     assert r.headers["cache-control"] == "no-store"
 
 
@@ -142,7 +144,7 @@ def test_non_admin_cannot_read_or_write_the_registration_flag(client, auth):
         }
     # The rejected write changed nothing anywhere.
     assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": False, "approval": "manual"}
-    assert client.get(STATUS).json() == {"enabled": False, "approval": "manual"}
+    assert client.get(STATUS).json() == {**PUBLIC, "enabled": False, "approval": "manual"}
 
 
 def test_admin_get_reflects_the_resolved_state(client, auth):
@@ -158,7 +160,7 @@ def test_admin_toggle_takes_effect_immediately_everywhere(client, auth):
     assert r.status_code == 200
     assert r.json() == {"enabled": True, "approval": "manual"}
     assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": True, "approval": "manual"}
-    assert client.get(STATUS).json() == {"enabled": True, "approval": "manual"}
+    assert client.get(STATUS).json() == {**PUBLIC, "enabled": True, "approval": "manual"}
     assert "/api/v1/register" in client.get("/openapi.json").json()["paths"]
     enabled_signup = client.post("/api/v1/register", json=REGISTER)
     assert enabled_signup.status_code == 201, enabled_signup.text
@@ -170,7 +172,7 @@ def test_admin_toggle_takes_effect_immediately_everywhere(client, auth):
     assert r.status_code == 200
     assert r.json() == {"enabled": False, "approval": "manual"}
     assert client.get(ADMIN_FLAG, headers=auth).json() == {"enabled": False, "approval": "manual"}
-    assert client.get(STATUS).json() == {"enabled": False, "approval": "manual"}
+    assert client.get(STATUS).json() == {**PUBLIC, "enabled": False, "approval": "manual"}
     assert "/api/v1/register" not in client.get("/openapi.json").json()["paths"]
     disabled = client.post("/api/v1/register", json={**REGISTER, "username": "second"})
     unknown = client.post(
@@ -284,7 +286,7 @@ async def test_persisted_toggle_wins_over_the_env_default_after_a_restart():
 
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
-            assert (await ac.get(STATUS)).json() == {"enabled": True, "approval": "manual"}
+            assert (await ac.get(STATUS)).json() == {**PUBLIC, "enabled": True, "approval": "manual"}
             # The advertised surface follows the override too: a restart must
             # not leave /register callable but missing from /openapi.json.
             assert "/api/v1/register" in app.openapi()["paths"]
@@ -405,8 +407,6 @@ def test_captcha_stub_accepts_by_default():
 
     assert users_module.verify_captcha(None, None) is True
     assert users_module.verify_captcha("anything", None) is True
-    # The email-confirmation stub is a documented no-op that must not raise.
-    assert users_module.queue_email_confirmation({"username": "x"}) is None
 
 
 @pytest.mark.anyio

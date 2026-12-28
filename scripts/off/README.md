@@ -349,8 +349,8 @@ names the expected revision — re-derive `CANONICAL` if a future migration
 changes the shape; the loader refuses to guess).
 
 **P6c (N3) head gate:** since the composite-meal work the loader accepts ONLY
-migration head **0012+** (currently 0012 to 0014 — 0013 only adds OAuth/MCP tables, 0014 only
-health consent: 0011 meal_items + 0012 the
+migration head **0012+** (currently 0012 to 0015 — 0013 to 0015 only add OAuth/MCP, health
+consent and email tables: 0011 meal_items + 0012 the
 templates rename). Pre-0012 targets REFUSE with wording (the script names
 `template_items`/`meal_items` identifiers that do not exist there), and an
 explicit identifier preflight (`to_regclass` over meal_items, templates,

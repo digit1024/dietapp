@@ -44,7 +44,8 @@ RESERVED_USERNAMES = frozenset({
     "privacy", "root", "security", "staff", "support", "sysadmin", "system",
     "team", "user", "webmaster",
 })
-STATUSES = ("pending", "active", "suspended")
+# unconfirmed: signed up, email address not proven yet (account_email.py).
+STATUSES = ("pending", "active", "suspended", "unconfirmed")
 
 # Minimum length for every password the service accepts (creation, change,
 # admin reset, CLI). One constant, one place — never re-derive it per call
@@ -171,7 +172,8 @@ async def _require_user(conn, user_id: int) -> dict:
     return row
 
 
-async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User | None:
+async def load_for_auth(conn, *, uid=None, username: str | None = None,
+                        epoch=None) -> User | None:
     """The per-request authorisation load used by ``deps.current_user``.
 
     One indexed lookup per request: the primary key when the token carries
@@ -196,6 +198,10 @@ async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User 
     username fallback is for an ABSENT uid only (pre-B2 tokens). The
     comparison is a plain one — both sides come from a validly-signed token,
     so there is no secret whose timing could leak.
+
+    ``epoch`` is the JWT's session epoch (0 for tokens without the claim). A
+    password reset raises the account's, and every older token stops working.
+    None skips the check, for credentials that are revoked in their own table.
     """
     row = None
     if uid is not None:
@@ -219,7 +225,7 @@ async def load_for_auth(conn, *, uid=None, username: str | None = None) -> User 
             return None
     elif username:
         row = await get_by_username(conn, username)
-    if row is None:
+    if row is None or (epoch is not None and row["session_epoch"] != epoch):
         return None
     return User(
         id=row["id"],
@@ -244,13 +250,12 @@ async def verify_current_password(conn, user_id: int, password: str) -> bool:
     return verify_password(password, row["password_hash"])
 
 
-async def authenticate(conn, username: str, password: str) -> dict:
-    """Verify credentials against the users table and return the row.
+async def check_credentials(conn, username: str, password: str) -> dict:
+    """The row for a correct username and password, WHATEVER its status.
 
     Raises InvalidCredentials for BOTH an unknown username and a wrong
     password (same exception, same message, same PBKDF2 cost), so login is
-    not a username-enumeration oracle. AccountNotActive is raised only after
-    the password checked out — see the enumeration note in routers/auth.py.
+    not a username-enumeration oracle.
     """
     row = await get_by_username(conn, username)
     if row is None:
@@ -258,6 +263,14 @@ async def authenticate(conn, username: str, password: str) -> dict:
         raise InvalidCredentials("invalid credentials")
     if not verify_password(password, row["password_hash"]):
         raise InvalidCredentials("invalid credentials")
+    return row
+
+
+async def authenticate(conn, username: str, password: str) -> dict:
+    """check_credentials for an ACTIVE account. AccountNotActive is raised only
+    after the password checked out — see the enumeration note in routers/auth.py.
+    """
+    row = await check_credentials(conn, username, password)
     if row["status"] != "active":
         raise AccountNotActive(row["status"])
     return row
@@ -298,6 +311,7 @@ def account_dict(row, meal_count: int | None = None, setup: str | None = None) -
         "id": row["id"],
         "username": row["username"],
         "email": row.get("email"),
+        "email_verified": row.get("email_verified_at") is not None,
         "role": row["role"],
         "status": row["status"],
         "created_at": ts("created_at"),
@@ -697,24 +711,11 @@ def verify_captcha(token: str | None, settings) -> bool:
     return True
 
 
-def queue_email_confirmation(row: dict) -> None:
-    """EXTENSION POINT — email confirmation. Deliberately a no-op today: no
-    mail transport is configured (docs/REGISTRATION.md §4).
-
-    The intended flow stores a single-use, expiring confirmation token hash
-    against the pending account and mails the link; the account only becomes
-    visible for admin approval once the address is confirmed. When
-    implemented this must QUEUE the mail (never send inline in the request
-    path) and must never raise for a successfully created user.
-    """
-    return None
-
-
 async def register(conn, *, username: str, password: str, email: str | None = None,
                    captcha_token: str | None = None, settings,
-                   auto_approve: bool = False) -> dict:
-    """Public self-registration. With ``auto_approve`` the account is active at
-    once; otherwise it is `pending` and cannot log in until an admin approves it.
+                   status: str = "pending") -> dict:
+    """Public self-registration. ``active`` works at once, ``pending`` waits for an
+    admin, ``unconfirmed`` for a code sent by email (account_email.register).
     Only reachable while the self-registration runtime switch resolves to true
     (checked by the router through app/runtime_flags); see docs/REGISTRATION.md
     for what is stubbed."""
@@ -741,10 +742,8 @@ async def register(conn, *, username: str, password: str, email: str | None = No
         if (await cur.fetchone())["n"] >= settings.register_daily_max:
             raise SignupLimitReached("daily sign-up cap reached")
         row = await create_user(
-            conn, username=username, password=password, email=email,
-            status="active" if auto_approve else "pending",
+            conn, username=username, password=password, email=email, status=status,
         )
-    queue_email_confirmation(row)
     return row
 
 
@@ -759,7 +758,7 @@ async def list_users(conn, page: int = 1, limit: int = 20) -> dict:
     cur = await conn.execute("SELECT COUNT(*) AS c FROM users")
     total = (await cur.fetchone())["c"]
     cur = await conn.execute(
-        "SELECT u.id, u.username, u.email, u.role, u.status, u.created_at, u.approved_at,"
+        "SELECT u.id, u.username, u.email, u.email_verified_at, u.role, u.status, u.created_at, u.approved_at,"
         " u.suspended_at, u.max_private_recipes,"
         " u.onboarding_completed_at, u.onboarding_version,"
         " (SELECT COUNT(*) FROM meals m WHERE m.user_id = u.id) AS meal_count"

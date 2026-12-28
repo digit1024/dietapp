@@ -59,7 +59,10 @@ def visitor(ip):
 
 
 def test_automatic_approval_gives_a_working_account(open_signup):
-    assert open_signup.get(STATUS).json() == {"enabled": True, "approval": "automatic"}
+    assert open_signup.get(STATUS).json() == {
+        "enabled": True, "approval": "automatic",
+        "email_verification": False, "password_reset": False,
+    }
     r = signup(open_signup, "newbie")
     assert r.status_code == 201 and r.json()["status"] == "active"
     assert r.json()["role"] == "user" and "access_token" not in r.json()

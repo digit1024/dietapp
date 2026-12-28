@@ -277,6 +277,66 @@ class RegisterIn(BaseModel):
     password: str = Field(min_length=1)
     email: Optional[str] = Field(default=None, max_length=254, pattern=EMAIL_RE.pattern)
     captcha_token: Optional[str] = None
+    # The app can show the code step. Apps from before it existed do not send
+    # this, and are told to update instead of being left on a dead end.
+    email_code: bool = False
+    language: Optional[str] = Field(default=None, max_length=35)
+
+
+class SignupCredentialsIn(BaseModel):
+    """POST /registration/resend: the password proves who is asking."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1)
+    language: Optional[str] = Field(default=None, max_length=35)
+
+
+EmailCode = Annotated[str, Field(pattern=r"^[0-9]{6}$")]
+
+
+class SignupConfirmIn(BaseModel):
+    """POST /registration/confirm."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1)
+    code: EmailCode
+
+
+class PasswordResetIn(BaseModel):
+    """POST /password-reset. The answer never depends on the address."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=254)
+    language: Optional[str] = Field(default=None, max_length=35)
+
+
+class PasswordResetConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=254)
+    code: EmailCode
+    new_password: str = Field(min_length=1)
+
+
+class EmailChangeIn(BaseModel):
+    """POST /me/email: a new or first address, with the current password."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=1, max_length=254)
+    current_password: str = Field(min_length=1)
+    language: Optional[str] = Field(default=None, max_length=35)
+
+
+class EmailCodeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: EmailCode
 
 
 RegistrationApproval = Literal["automatic", "manual"]
@@ -292,6 +352,13 @@ class RegistrationStatusOut(BaseModel):
 
     enabled: bool
     approval: RegistrationApproval
+
+
+class PublicRegistrationStatusOut(RegistrationStatusOut):
+    """The public answer adds what the sign-up and sign-in screens must offer."""
+
+    email_verification: bool
+    password_reset: bool
 
 
 class RegistrationToggleIn(BaseModel):

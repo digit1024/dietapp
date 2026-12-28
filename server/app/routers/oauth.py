@@ -426,8 +426,9 @@ class McpHttp:
                 return retry("Invalid username or password.", 401)
             except users.AccountNotActive as exc:
                 return retry(
-                    "Account suspended." if exc.status == "suspended"
-                    else "Account pending approval.",
+                    {"suspended": "Account suspended.",
+                     "unconfirmed": "Confirm your email address in the app first."}
+                    .get(exc.status, "Account pending approval."),
                     403,
                 )
             clear_login_failures(username)

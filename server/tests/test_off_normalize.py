@@ -767,7 +767,7 @@ def test_loader_swaps_the_alias_table_too():
     # retired (the script names meal_items / template identifiers they lack);
     # a future 0013+ must be re-validated against CANONICAL and LISTED, never
     # range-accepted. Behavioural refusals are pinned in test_off_merge.py.
-    assert 'if head not in ("0012", "0013", "0014"):' in loader_src
+    assert 'if head not in ("0012", "0013", "0014", "0015"):' in loader_src
     assert "accepts ONLY" in loader_src
     # and the identifier preflight that catches a manually-stamped head:
     assert "required identifiers are absent" in loader_src

@@ -31,7 +31,8 @@ with a NULL target. It reads and writes nothing about any user.
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 
-from .. import runtime_flags, templates, users
+from .. import account_email, mailer, runtime_flags, templates, users
+from ..config import get_settings
 from ..deps import db_conn, require_admin
 from ..models import (
     AdminPasswordResetIn,
@@ -47,7 +48,7 @@ from ..models import (
     SuspendIn,
 )
 from ..users import User
-from .errors import translate_template_error, translate_user_error
+from .errors import error_envelope, translate_template_error, translate_user_error
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
@@ -228,6 +229,29 @@ async def set_registration_flag(
         await runtime_flags.set_registration_enabled(conn, actor.id, body.enabled)
         _invalidate_openapi_schema(request.app)
     return _registration_state()
+
+
+@router.get("/mail")
+async def mail_status(conn=Depends(db_conn)):
+    """Is outgoing mail working? `state` is off, unknown (nothing sent since the
+    start), ok or failing. No address appears here."""
+    return await account_email.status(conn, get_settings())
+
+
+@router.post("/mail/test")
+async def send_test_mail(actor: User = Depends(require_admin), conn=Depends(db_conn)):
+    """Send one mail to the acting admin's own address and wait for the result.
+    502 `mail_failed` says why it did not work."""
+    settings = get_settings()
+    try:
+        await account_email.send_test(conn, settings, actor.id, None)
+    except mailer.MailError as exc:
+        raise HTTPException(
+            502, detail=error_envelope("mail_failed", f"Not sent: {exc.reason}")
+        )
+    except users.UserError as exc:
+        raise translate_user_error(exc)
+    return await account_email.status(conn, settings)
 
 
 # ---------------------------------------------------------------------------

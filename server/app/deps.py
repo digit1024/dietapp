@@ -75,7 +75,8 @@ async def current_user(
         except jwt.PyJWTError:
             raise _unauthorized("Invalid or expired token")
         user = await users.load_for_auth(
-            conn, uid=payload.get("uid"), username=payload.get("sub")
+            conn, uid=payload.get("uid"), username=payload.get("sub"),
+            epoch=payload.get("ver", 0),
         )
     if user is None:
         # Account deleted since the token/PAT was minted — same generic 401 as
@@ -248,6 +249,9 @@ ACCOUNT_DELETE_LIMITER = SlidingWindowLimiter()
 # Accounts CREATED per client address (REGISTER_PER_IP_MAX a day), on top of the
 # attempt budget in RateLimitMiddleware.
 SIGNUP_LIMITER = SlidingWindowLimiter()
+# Requests that make the server send a mail, per client address or signed-in user
+# (MAIL_PER_IP_MAX a day). The caps on mails themselves are in account_email.py.
+MAIL_LIMITER = SlidingWindowLimiter()
 # Per-USER scan-miss budget (OFF P2 / N2): every capture is an INSERT, so an
 # authenticated flood (buggy client loop, scripted PAT abuse) is a write
 # amplifier. Keyed by user id like PAT_CREATE_LIMITER; the cap is deliberately
@@ -278,6 +282,7 @@ def reset_rate_limits() -> None:
     PAT_CREATE_LIMITER.reset()
     ACCOUNT_DELETE_LIMITER.reset()
     SIGNUP_LIMITER.reset()
+    MAIL_LIMITER.reset()
     SCAN_MISS_LIMITER.reset()
     CUSTOM_FOOD_LIMITER.reset()
     TEMPLATE_WRITE_LIMITER.reset()

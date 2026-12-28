@@ -3,7 +3,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # db_schema is interpolated into DDL and into the libpq `options` string, so it
@@ -23,7 +23,11 @@ SQL_IDENTIFIER_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore",
+        # A failed validation would otherwise print the values, passwords included.
+        hide_input_in_errors=True,
+    )
 
     # Postgres DSN in URL form, e.g.
     #   postgresql://dietapp:secret@localhost:5432/dietapp
@@ -110,6 +114,27 @@ class Settings(BaseSettings):
     # every new account on the server and is the backstop against many addresses.
     register_per_ip_max: int = Field(default=5, ge=1)
     register_daily_max: int = Field(default=50, ge=1)
+
+    # Outgoing mail (docs/EMAIL.md). Any SMTP provider; nothing is sent while
+    # smtp_host is empty. TLS is mandatory and always verified.
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_tls: Literal["starttls", "implicit"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    mail_from_address: str = ""
+    mail_from_name: str = "Diet Tracker"
+    # The public origin, for the link in a mail's footer. Never from a header.
+    public_base_url: str = ""
+    # Sign-up needs a working email address, proven with a code.
+    email_verification_required: bool = False
+    # Caps over a sliding 24 hours. The daily one must stay below the provider's
+    # limit; sign-ups may use two thirds of it, so resets keep working.
+    mail_daily_max: int = Field(default=90, ge=3)
+    mail_per_address_max: int = Field(default=5, ge=1)
+    mail_per_ip_max: int = Field(default=10, ge=1)
+    # Accounts whose address is never confirmed are deleted after this long.
+    unconfirmed_account_hours: int = Field(default=24, ge=1)
 
     # First-run onboarding (docs/ONBOARDING.md). The gate is a CLIENT redirect
     # keyed on users.onboarding_completed_at; the server does not block other
@@ -248,6 +273,38 @@ class Settings(BaseSettings):
             )
         self.mcp_public_url = f"{url.scheme}://{url.netloc.lower()}"
         return self
+
+    @model_validator(mode="after")
+    def _validate_mail(self):
+        used = self.smtp_host or self.smtp_username or self.mail_from_address
+        if not used and not self.email_verification_required:
+            return self
+        problems = []
+        if not self.smtp_host:
+            problems.append("SMTP_HOST is empty")
+        if bool(self.smtp_username) != bool(self.smtp_password.get_secret_value()):
+            problems.append("SMTP_USERNAME and SMTP_PASSWORD belong together")
+        if not re.fullmatch(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+",
+                            self.mail_from_address):
+            problems.append("MAIL_FROM_ADDRESS is not an email address")
+        if any(not c.isprintable() for c in self.mail_from_name):
+            problems.append("MAIL_FROM_NAME has control characters")
+        url = urlsplit(self.public_base_url.rstrip("/"))
+        local = url.hostname in ("localhost", "127.0.0.1")
+        if (
+            not url.hostname
+            or not (url.scheme == "https" or (url.scheme == "http" and local))
+            or url.path or url.query or url.fragment or "@" in url.netloc
+        ):
+            problems.append("PUBLIC_BASE_URL must be an https origin without a path")
+        if problems:
+            raise ValueError("mail settings are incomplete: " + "; ".join(problems))
+        self.public_base_url = f"{url.scheme}://{url.netloc.lower()}"
+        return self
+
+    @property
+    def mail_enabled(self) -> bool:
+        return bool(self.smtp_host)
 
     @property
     def mcp_resource_url(self) -> str:

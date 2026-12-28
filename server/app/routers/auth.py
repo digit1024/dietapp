@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from starlette.routing import Match
 
-from .. import runtime_flags, users
+from .. import account_email, runtime_flags, users
 from ..config import get_settings
 from ..deps import (
     ACCOUNT_DELETE_LIMITER,
@@ -21,7 +21,7 @@ from ..models import (
     LoginIn,
     PasswordChangeIn,
     RegisterIn,
-    RegistrationStatusOut,
+    PublicRegistrationStatusOut,
     TokenOut,
 )
 from ..security import create_token
@@ -115,9 +115,15 @@ async def login(body: LoginIn, conn=Depends(db_conn)):
             record_login_failure(body.username)
         raise translate_user_error(exc)
     clear_login_failures(body.username)
-    token = create_token(row["username"], settings, uid=row["id"], role=row["role"])
+    return session_for(row, settings)
+
+
+def session_for(row, settings) -> TokenOut:
     return TokenOut(
-        access_token=token,
+        access_token=create_token(
+            row["username"], settings, uid=row["id"], role=row["role"],
+            epoch=row["session_epoch"],
+        ),
         expires_in=settings.jwt_ttl_seconds,
         user=users.account_dict(row),
     )
@@ -194,23 +200,27 @@ async def delete_my_account(
     return Response(status_code=204)
 
 
-@router.get("/registration/status", response_model=RegistrationStatusOut)
+@router.get("/registration/status", response_model=PublicRegistrationStatusOut)
 async def registration_status():
     """Public availability probe for self-registration (docs/REGISTRATION.md).
 
     Always served, whatever the switch currently says: the client needs a
     truthful answer to choose between the signup form and the "administrator
     disabled registration" state, and to say whether the account will wait for
-    approval. It reveals only those two — never who changed them, when, or why — and `Cache-Control: no-store` comes from the /api
-    middleware so a flip is visible immediately.
+    approval or needs a proven email address. It never reveals who changed a
+    switch, when, or why. `Cache-Control: no-store` comes from the /api middleware,
+    so a flip is visible immediately.
 
     The value comes from the shared resolver (runtime_flags), never from
     get_settings() directly: the env variable is only the startup default, and
     an admin override wins.
     """
+    settings = get_settings()
     return {
         "enabled": runtime_flags.registration_enabled(),
         "approval": runtime_flags.registration_approval(),
+        "email_verification": settings.email_verification_required,
+        "password_reset": settings.mail_enabled,
     }
 
 
@@ -221,37 +231,55 @@ async def register(body: RegisterIn, request: Request, conn=Depends(db_conn)):
     admin (`pending`, manual approval). Never returns a token: the client signs in
     with the password it still has.
 
+    With EMAIL_VERIFICATION_REQUIRED the status is `unconfirmed` and a code is on
+    its way (POST /registration/confirm). The answer is the same when the address
+    already has an account; its owner gets a notice instead of a code.
+
     429 `signup_limit_reached` when this address or the whole server has used up
     its new accounts for the day.
 
     This route only exists while self-registration is enabled — see
     `_RegistrationRoute`. The switch is resolved from runtime_flags, so it is
     the admin override when one is stored and the REGISTRATION_ENABLED env
-    default otherwise. The captcha and email-confirmation steps are still
-    extension points (`users.verify_captcha`,
-    `users.queue_email_confirmation`) and both must be implemented before the
-    switch is turned on for a public deployment.
+    default otherwise. The captcha step is still an extension point
+    (`users.verify_captcha`).
 
     While disabled this handler is unreachable AND the route is invisible: it
     answers exactly like an unknown path, so `/register` never discloses the
     disabled state. That disclosure belongs to GET /registration/status alone.
     """
     settings = get_settings()
+    verify = settings.email_verification_required
+    if verify and not body.email_code:
+        raise HTTPException(
+            status_code=403,
+            detail=error_envelope(
+                "update_required",
+                "Update the app, or use the web version, to create an account here.",
+            ),
+        )
     key = f"signup:{_client_ip(request.scope)}"
     # Reserved up front and given back below, so parallel requests cannot share it.
     if not SIGNUP_LIMITER.allow(key, settings.register_per_ip_max, SIGNUP_WINDOW_SECONDS):
         raise translate_user_error(users.SignupLimitReached("per address"))
     created = False
     try:
-        row = await users.register(
-            conn,
-            username=body.username,
-            password=body.password,
-            email=body.email,
-            captcha_token=body.captcha_token,
-            settings=settings,
-            auto_approve=runtime_flags.registration_approval() == "automatic",
-        )
+        if verify:
+            row = await account_email.register(
+                conn, settings, username=body.username, password=body.password,
+                email=body.email, captcha_token=body.captcha_token, lang=body.language,
+            )
+        else:
+            automatic = runtime_flags.registration_approval() == "automatic"
+            row = await users.register(
+                conn,
+                username=body.username,
+                password=body.password,
+                email=body.email,
+                captcha_token=body.captcha_token,
+                settings=settings,
+                status="active" if automatic else "pending",
+            )
         created = True
     except users.UserError as exc:
         raise translate_user_error(exc)
