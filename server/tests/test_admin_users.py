@@ -438,6 +438,7 @@ def test_audit_vocabulary_is_pinned():
                         # by tests/test_manage_users.py)
         "registration.enable",
         "registration.disable",
+        "registration.approval",
     )
 
 
