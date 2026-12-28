@@ -1,0 +1,10 @@
+<!-- Launcher icon foreground: the leaf and tomato of welcome_plate.svg, enlarged
+     so they still read at 48 px. 108 x 108 adaptive canvas; the plate stays
+     inside the 66-unit safe circle. Rendered by scripts/render_icons.py. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <circle cx="54" cy="54" r="31" fill="#FFFFFF" stroke="#14211A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M34.5 60.5 C52.5 65 61.5 56 57 38 C39 33.5 30 42.5 34.5 60.5 Z" fill="#2A7F4F" stroke="#14211A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M39 56 C44 52.5 48.5 47.5 51.5 43" fill="none" stroke="#14211A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="65" cy="62.5" r="10.5" fill="#D9654B" stroke="#14211A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M65 52 C66.5 47.5 71 46.5 74 48.5 C72 52.5 68.5 53.5 65 52 Z" fill="#2A7F4F" stroke="#14211A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

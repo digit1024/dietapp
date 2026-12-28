@@ -1,0 +1,11 @@
+<!-- Google Play feature graphic, 1024 x 500. The {plate} group is
+     welcome_plate.svg, inserted by scripts/render_icons.py. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 500" width="1024" height="500">
+  <rect width="1024" height="500" fill="#F3F8F3"/>
+  <circle cx="930" cy="470" r="150" fill="#FBE3C8" fill-opacity="0.6"/>
+  <circle cx="560" cy="20" r="90" fill="#F8CFC2" fill-opacity="0.45"/>
+  <g transform="translate(572 40) scale(1.75)">{plate}</g>
+  <text x="80" y="232" font-family="Noto Sans" font-weight="700" font-size="76" fill="#14211A">Diet Tracker</text>
+  <text x="82" y="296" font-family="Noto Sans" font-weight="400" font-size="31" fill="#52645A">Log meals. See your macros.</text>
+  <text x="82" y="340" font-family="Noto Sans" font-weight="400" font-size="31" fill="#52645A">Follow the trend.</text>
+</svg>
