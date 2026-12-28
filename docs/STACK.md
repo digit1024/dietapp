@@ -176,7 +176,10 @@ Rules:
   every successful server read/write refreshes it, and a connectivity failure
   falls back to the cached values with a non-blocking offline indication. A
   failed SAVE surfaces an error and keeps the previous values — it never
-  pretends it succeeded.
+  pretends it succeeded. The LOOK is the exception (`appearanceProvider`): it
+  applies at once, stays on the device when the server cannot store it (offline,
+  or too old for the key), is sent again later, and survives signing out so that
+  the login screen has it.
 - **Release builds are HTTPS only.** `core/config/server_url_policy.dart` is the
   single rule: native release builds accept only `https://` origins, debug and
   profile builds and web are unaffected. `buildDio` checks every request, the
@@ -362,7 +365,8 @@ GET /api/v1/me/settings   (bearer required)
 200 → {"goals": {"calorie_goal": 2000, "protein_goal": 150, "carbs_goal": 200,
                  "fat_goal": 65, "fiber_goal": 28, "sugar_goal": 50},
        "preferences": {"language": "en", "theme_mode": "system",
-                       "units": "metric", "week_start_day": 1},
+                       "units": "metric", "week_start_day": 1,
+                       "color_theme": "garden", "pure_black": false},
        "updated_at": "2026-12-10T09:00:00"}
 
 PUT /api/v1/me/settings   (bearer required)
@@ -387,11 +391,12 @@ body: {"goals": {…}, "preferences": {…}}   ← both sections optional
   fat 0–1 000 g; fiber 0–200 g; sugar 0–500 g — storage sanity, not diet
   advice; rationale in `models.GoalsIn`). Preferences are a **closed
   allowlist**: keys `language` (`en`|`pl`), `theme_mode` (`light`|`dark`|
-  `system`), `units` (`metric`|`imperial`), `week_start_day` (ISO 1–7,
+  `system`), `color_theme` (13 names, docs/BRAND_AND_GRAPHIC_GUIDELINES.md §3.1),
+  `pure_black` (boolean), `units` (`metric`|`imperial`), `week_start_day` (ISO 1–7,
   Monday=1). Unknown keys and bad enum values are **rejected** with the
   standard 422 envelope — never silently dropped, never stored. The
   vocabulary lives in BOTH `models.PreferencesIn` and
-  `user_settings.PREFERENCE_ENUMS`/`PREFERENCE_INT_RANGES`, pinned equal by a
+  `user_settings.PREFERENCE_ENUMS`/`_INT_RANGES`/`_BOOLS`, pinned equal by a
   test; adding a key is a one-commit change in both files, never a migration.
 - **Canonical defaults live on the SERVER** (`user_settings.DEFAULT_GOALS` /
   `DEFAULT_PREFERENCES`): 2000 kcal / 150 P / 200 C / 65 F (matching the
