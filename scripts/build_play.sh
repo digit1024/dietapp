@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # Build the signed Android App Bundle for Google Play. Uploads nothing.
 #
-#   DIET_SERVER=https://diet.example.com \
-#   PRIVACY_URL=https://example.com/privacy.html \
-#     scripts/build_play.sh
+#   PRIVACY_URL=https://example.com/privacy.html scripts/build_play.sh
+#
+# The app's default server is https://diet.digit1024.win; set DIET_SERVER to
+# another public https:// origin to override it.
 #
 # Needs app/android/key.properties (see key.properties.example). Before the
 # upload key exists, verify the build itself with:
 #
 #   scripts/build_play.sh --unsigned-check
 #
-# That mode signs with the debug key and may use placeholder URLs, so its output
+# That mode signs with the debug key and may use a placeholder URL, so its output
 # is NOT uploadable: Google Play rejects debug-signed bundles.
 set -euo pipefail
 
-usage() { sed -n '2,14s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,15s/^# \{0,1\}//p' "$0"; }
 die() { echo "build_play: $*" >&2; exit 1; }
 
 CHECK=0
@@ -71,15 +72,15 @@ else:
 PY
 }
 
+DIET_SERVER="${DIET_SERVER:-https://diet.digit1024.win}"
 if [ "$CHECK" = 1 ]; then
-  DIET_SERVER="${DIET_SERVER:-https://diet.example.com}"
   PRIVACY_URL="${PRIVACY_URL:-https://diet.example.com/privacy.html}"
 else
   [ -f "$ANDROID/key.properties" ] ||
     die "$ANDROID/key.properties is missing. Create it from key.properties.example," \
       "or run with --unsigned-check to verify the build only."
 fi
-check_url DIET_SERVER "${DIET_SERVER:-}" 0
+check_url DIET_SERVER "$DIET_SERVER" 0
 check_url PRIVACY_URL "${PRIVACY_URL:-}" 1
 if [ "$CHECK" = 0 ]; then
   case "$DIET_SERVER $PRIVACY_URL" in

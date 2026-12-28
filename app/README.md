@@ -75,8 +75,7 @@ flag, `lib/core/config/server_url_policy.dart` checks every request too.
 ## Google Play build
 
 ```bash
-DIET_SERVER=https://<public-server> PRIVACY_URL=https://<policy-page> \
-  ../scripts/build_play.sh                    # signed AAB; uploads nothing
+PRIVACY_URL=https://<policy-page> ../scripts/build_play.sh   # signed AAB; uploads nothing
 ../scripts/build_play.sh --unsigned-check     # verify the build without the upload key
 ```
 
