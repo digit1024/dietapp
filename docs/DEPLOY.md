@@ -325,7 +325,7 @@ FORWARDED_ALLOW_IPS=<the proxy's address as this container sees it>
   (e.g. `172.18.0.1`), not as `127.0.0.1`. Cloudflare appends the visitor's
   address to `X-Forwarded-For` without any setting, so limits are per visitor.
   Publish the port on `127.0.0.1` only: other ways into it can also look like the
-  gateway. Worked example: [PLAY_DEPLOY.md](PLAY_DEPLOY.md) §2.
+  gateway.
 - **TLS is the proxy's job.** uvicorn here serves plain HTTP; terminate TLS in
   the proxy and forward `X-Forwarded-Proto: https`. Do not add `--ssl-*` flags
   to the container.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dump one schema of a Postgres that runs in a container, and delete dumps that
-# have reached their retention age. For a daily timer; see docs/PLAY_DEPLOY.md.
+# have reached their retention age. For a daily timer.
 #
 #   scripts/backup_db.sh --container nextcloud-db --db dietapp --schema dietapp \
 #     --dir /srv/dietapp-backups [--keep-days 14]

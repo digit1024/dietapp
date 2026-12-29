@@ -195,7 +195,7 @@ async def delete_my_account(
     except users.UserError as exc:
         raise translate_user_error(exc)
     # Outlives the database: after restoring an older backup this line is how the
-    # operator knows which deletions to repeat (docs/PLAY_DEPLOY.md).
+    # operator knows which deletions to repeat.
     log.warning("account deleted user_id=%s", user.id)
     return Response(status_code=204)
 

@@ -85,7 +85,7 @@ debug key so `flutter run --release` works, and the script refuses the result.
 `DIET_SERVER` and `PRIVACY_URL` default to the public server and its `/privacy`
 page. In any other build the privacy link is hidden unless you pass
 `--dart-define=PRIVACY_URL=…`. Icons and store images come from
-`../scripts/render_icons.py`, listing drafts are in `../store/listing.md`, and the
+`../scripts/render_icons.py`, and the
 public pages in `../server/app/legal/`.
 
 ## Signing in

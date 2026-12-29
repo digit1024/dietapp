@@ -100,7 +100,7 @@ have that, set `MCP_CIMD_HOSTS=` and Claude registers dynamically instead.
 Limits are in-process and, except where noted, keyed on the socket peer. Behind
 a tunnel or docker proxy without `TRUST_PROXY_HEADERS` / `FORWARDED_ALLOW_IPS`
 ([DEPLOY §8](DEPLOY.md)), **every visitor shares one address**. Setting both, as in
-[PLAY_DEPLOY §2](PLAY_DEPLOY.md), removes every effect in the last column:
+[DEPLOY §8](DEPLOY.md), removes every effect in the last column:
 
 | Budget | Key | Shared-IP effect |
 |---|---|---|
