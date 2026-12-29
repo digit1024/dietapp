@@ -203,8 +203,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/admin',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (_, _) => const PageFrame(
-          child: AdminScreen(),
           maxWidth: AppShell.wideContentWidth,
+          child: AdminScreen(),
         ),
         routes: [
           GoRoute(
