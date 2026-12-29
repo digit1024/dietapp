@@ -3,7 +3,7 @@ uvicorn[standard]>=0.54.0
 pydantic>=2.14.4
 pydantic-settings>=2.16.4
 PyJWT>=2.15.1
-psycopg[binary,pool]>=3.3.9
+psycopg[binary,pool]>=3.3.11
 alembic>=1.20.1
 # Remote MCP server (/mcp) and the OAuth 2.1 protocol handlers (docs/MCP.md).
 mcp>=2.4.1
